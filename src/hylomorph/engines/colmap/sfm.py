@@ -7,12 +7,15 @@ dependencies. `is_available()` must be checked before calling `align_photos`.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from hylomorph.core.chunk import Chunk
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.core.image import AlignmentStatus
+
+ProgressCallback = Callable[[str], None]
 
 
 def is_available() -> bool:
@@ -32,13 +35,19 @@ class AlignmentResult:
     sparse_path: Path
 
 
-def align_photos(chunk: Chunk, workspace_dir: Path) -> AlignmentResult:
+def align_photos(
+    chunk: Chunk, workspace_dir: Path, progress: ProgressCallback | None = None
+) -> AlignmentResult:
     """Run COLMAP feature extraction, matching and incremental SfM.
 
     `workspace_dir` is the chunk's data directory (project_data/sparse/<chunk_id>).
     Mutates `chunk.images[*].alignment_status` and `chunk.camera_count_aligned`
-    in place based on the reconstructed cameras.
+    in place based on the reconstructed cameras. If given, `progress` is called
+    with a short human-readable message before each stage — this function does
+    not log on its own so it stays usable from both the GUI and a future CLI.
     """
+    report = progress or (lambda _msg: None)
+
     if not is_available():
         raise EngineNotAvailableError(
             "pycolmap is not installed. Install it with: pip install hylomorph[colmap]"
@@ -48,17 +57,24 @@ def align_photos(chunk: Chunk, workspace_dir: Path) -> AlignmentResult:
     if chunk.photo_count == 0:
         raise ValueError("Chunk has no photos to align")
 
+    report(f"Preparing workspace for {chunk.photo_count} photo(s)…")
     workspace_dir.mkdir(parents=True, exist_ok=True)
     database_path = workspace_dir / "database.db"
     image_dir = _stage_images(chunk, workspace_dir / "images")
     sparse_path = workspace_dir / "sparse"
     sparse_path.mkdir(exist_ok=True)
 
+    report("Extracting SIFT features…")
     pycolmap.extract_features(database_path, image_dir)
+
+    report("Matching features across all image pairs (exhaustive)…")
     pycolmap.match_exhaustive(database_path)
+
+    report("Running incremental Structure-from-Motion — this is the slow step…")
     reconstructions = pycolmap.incremental_mapping(database_path, image_dir, sparse_path)
 
     if not reconstructions:
+        report("No reconstruction produced — alignment failed for all cameras.")
         for image in chunk.images.values():
             image.alignment_status = AlignmentStatus.FAILED
         return AlignmentResult(0, chunk.photo_count, 0, database_path, sparse_path)
@@ -73,6 +89,11 @@ def align_photos(chunk: Chunk, workspace_dir: Path) -> AlignmentResult:
 
     chunk.camera_count_aligned = len(aligned_names)
     chunk.sparse_point_count = best.num_points3D()
+
+    report(
+        f"Done: {len(aligned_names)}/{chunk.photo_count} cameras aligned, "
+        f"{best.num_points3D():,} sparse points."
+    )
 
     return AlignmentResult(
         cameras_aligned=len(aligned_names),

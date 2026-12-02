@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QDockWidget,
@@ -16,15 +16,17 @@ from PySide6.QtWidgets import (
     QTabWidget,
 )
 
-from hylomorph.core.exceptions import EngineNotAvailableError, ImageImportError, ProjectError
+from hylomorph.core.exceptions import ImageImportError, ProjectError
 from hylomorph.core.project import Project
 from hylomorph.engines.colmap import sfm
+from hylomorph.engines.colmap.sfm import AlignmentResult
 from hylomorph.resources import sample_photo_paths
 from hylomorph.ui.panels.console_panel import ConsolePanel
 from hylomorph.ui.panels.photos_panel import PhotosPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
 from hylomorph.ui.viewport import Viewport
+from hylomorph.ui.workers import AlignWorker
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,9 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.project: Project | None = None
+        self._align_thread: QThread | None = None
+        self._align_worker: AlignWorker | None = None
+        self._progress: QProgressDialog | None = None
 
         self.setWindowTitle("Hylomorph Studio — Beyond Geometry")
         self.resize(1440, 900)
@@ -68,11 +73,11 @@ class MainWindow(QMainWindow):
         properties_dock.setWidget(self.properties_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, properties_dock)
 
-        bottom_tabs = QTabWidget()
-        bottom_tabs.addTab(self.photos_panel, "Photos")
-        bottom_tabs.addTab(self.console_panel, "Console")
+        self.bottom_tabs = QTabWidget()
+        self.bottom_tabs.addTab(self.photos_panel, "Photos")
+        self.bottom_tabs.addTab(self.console_panel, "Console")
         bottom_dock = QDockWidget("Dock", self)
-        bottom_dock.setWidget(bottom_tabs)
+        bottom_dock.setWidget(self.bottom_tabs)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, bottom_dock)
 
         self._docks = {
@@ -283,25 +288,40 @@ class MainWindow(QMainWindow):
         if chunk.photo_count == 0:
             QMessageBox.information(self, "Align Photos", "Import photos before aligning.")
             return
+        if self._align_thread is not None:
+            return  # already running
 
-        progress = QProgressDialog("Running COLMAP feature extraction and SfM…", None, 0, 0, self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setCancelButton(None)
-        progress.show()
-        try:
-            workspace = self.project.data_dir / "sparse" / chunk.id
-            result = sfm.align_photos(chunk, workspace)
-        except EngineNotAvailableError as exc:
-            QMessageBox.warning(self, "Engine unavailable", str(exc))
-            return
-        except Exception as exc:  # pycolmap raises plain exceptions on failure
-            logger.exception("Alignment failed")
-            QMessageBox.critical(self, "Alignment failed", str(exc))
-            return
-        finally:
-            progress.close()
+        # Make it unmistakable that something is happening, not frozen:
+        # a live progress dialog, a status-bar message, the Console tab
+        # raised so log lines stream in, and both triggering actions disabled.
+        self.bottom_tabs.setCurrentWidget(self.console_panel)
+        self.console_panel.append_line(f"— Aligning {chunk.photo_count} photo(s) in {chunk.name} —")
+        self.statusBar().showMessage("Processing: Align Photos — see Console for progress…")
+        self.act_align.setEnabled(False)
+        self.act_import_photos.setEnabled(False)
 
-        self.project.mark_dirty()
+        self._progress = QProgressDialog("Running COLMAP feature extraction and SfM…", None, 0, 0, self)
+        self._progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._progress.setCancelButton(None)
+        self._progress.setMinimumDuration(0)
+        self._progress.show()
+
+        workspace = self.project.processing_dir / "sparse" / chunk.id
+        self._align_thread = QThread(self)
+        self._align_worker = AlignWorker(chunk, workspace)
+        self._align_worker.moveToThread(self._align_thread)
+
+        self._align_thread.started.connect(self._align_worker.run)
+        self._align_worker.log.connect(self.console_panel.append_line)
+        self._align_worker.succeeded.connect(self._on_align_succeeded)
+        self._align_worker.failed.connect(self._on_align_failed)
+        self._align_worker.finished.connect(self._on_align_finished)
+
+        self._align_thread.start()
+
+    def _on_align_succeeded(self, result: AlignmentResult) -> None:
+        if self.project is not None:
+            self.project.mark_dirty()
         logger.info(
             "Aligned %d/%d cameras, %d sparse points",
             result.cameras_aligned,
@@ -309,6 +329,23 @@ class MainWindow(QMainWindow):
             result.sparse_point_count,
         )
         self._refresh_all()
+
+    def _on_align_failed(self, message: str) -> None:
+        logger.error("Alignment failed: %s", message)
+        QMessageBox.critical(self, "Alignment failed", message)
+
+    def _on_align_finished(self) -> None:
+        self._progress.close()
+        self.act_align.setEnabled(sfm.is_available())
+        self.act_import_photos.setEnabled(True)
+        self.statusBar().showMessage("Ready")
+
+        if self._align_thread is not None:
+            self._align_thread.quit()
+            self._align_thread.wait()
+            self._align_thread.deleteLater()
+        self._align_thread = None
+        self._align_worker = None
 
     def _show_about(self) -> None:
         QMessageBox.about(

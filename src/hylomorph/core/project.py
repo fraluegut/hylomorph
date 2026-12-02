@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -47,6 +48,7 @@ class Project:
         self.manifest = manifest
         self.manifest_path = manifest_path
         self.dirty = False
+        self._scratch_dir: Path | None = None
 
     # -- construction -----------------------------------------------------
 
@@ -100,6 +102,21 @@ class Project:
         if self.manifest_path is None:
             raise ProjectError("Project has no path yet; use save_as()")
         return self.manifest_path.parent / f"{self.manifest_path.stem}_data"
+
+    @property
+    def processing_dir(self) -> Path:
+        """Scratch space for engine runs (COLMAP databases, sparse/dense output).
+
+        Uses the saved project's data directory once it has a path; before
+        the first save, reconstruction can still run against a process-local
+        temp directory so the user isn't forced to save before trying
+        Workflow > Align Photos.
+        """
+        if self.manifest_path is not None:
+            return self.data_dir
+        if self._scratch_dir is None:
+            self._scratch_dir = Path(tempfile.mkdtemp(prefix="hylomorph_"))
+        return self._scratch_dir
 
     @property
     def name(self) -> str:

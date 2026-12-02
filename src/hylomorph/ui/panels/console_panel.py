@@ -31,7 +31,13 @@ class ConsolePanel(QWidget):
         self.handler.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s  %(message)s", "%H:%M:%S"))
 
     def append_line(self, line: str) -> None:
-        self.text.appendPlainText(line)
+        color = "#E5E7EB"
+        if " ERROR" in line or "Traceback" in line or line.startswith("  "):
+            color = "#E06464"
+        elif " WARNING" in line:
+            color = "#E9B44C"
+        escaped = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        self.text.appendHtml(f'<span style="color:{color}">{escaped}</span>')
 
     def install_as_root_handler(self, level: int = logging.INFO) -> None:
         root = logging.getLogger()
