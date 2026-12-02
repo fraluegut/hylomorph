@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph.opengl as gl
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
-from PySide6.QtWidgets import QLabel, QStackedLayout, QWidget
+from PySide6.QtWidgets import QLabel, QRubberBand, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import SparsePointCloud
@@ -63,6 +63,10 @@ class Viewport(QWidget):
     #: relying on the main window's dragEnterEvent/dropEvent.
     files_dropped = Signal(list)
 
+    #: Emitted with the indices (into the currently displayed point cloud's
+    #: xyz/rgb lists) the user box-selected then pressed Delete on.
+    points_delete_requested = Signal(list)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setStyleSheet("background-color: #14171B;")
@@ -85,6 +89,17 @@ class Viewport(QWidget):
         self._up_axis = "+Z"
         self._roi: tuple[np.ndarray, np.ndarray] | None = None  # (center, size)
         self._roi_box: gl.GLLinePlotItem | None = None
+
+        # Box-select state (Ctrl+drag): screen-space xyz/colors/original-index
+        # for whatever point cloud is currently drawn, plus the current
+        # selection into it — see _displayed_world_xyz's docstring below.
+        self._displayed_world_xyz: np.ndarray | None = None
+        self._displayed_base_rgba: np.ndarray | None = None
+        self._displayed_original_indices: np.ndarray | None = None
+        self._selected_mask: np.ndarray | None = None
+        self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self.gl_view)
+        self._rubber_band_origin = QPoint()
+        self._box_selecting = False
 
         self._stack = QStackedLayout(self)
         self._stack.addWidget(self.caption)
@@ -133,9 +148,15 @@ class Viewport(QWidget):
         rgb = np.asarray(point_cloud.rgb, dtype=np.float32) / 255.0
         rgba = np.concatenate([rgb, np.ones((rgb.shape[0], 1), dtype=np.float32)], axis=1)
 
+        original_indices = np.arange(xyz.shape[0])
         mask = self._roi_mask(xyz)
         if mask is not None:
-            xyz, rgba = xyz[mask], rgba[mask]
+            xyz, rgba, original_indices = xyz[mask], rgba[mask], original_indices[mask]
+
+        self._displayed_world_xyz = xyz
+        self._displayed_base_rgba = rgba
+        self._displayed_original_indices = original_indices
+        self._selected_mask = np.zeros(xyz.shape[0], dtype=bool)
 
         if self._scatter is None:
             self._scatter = gl.GLScatterPlotItem(pos=xyz, color=rgba, size=4.0, pxMode=True)
@@ -169,6 +190,11 @@ class Viewport(QWidget):
         mesh = o3d.io.read_triangle_mesh(mesh_path)
         if not mesh.has_vertices():
             return False
+
+        # Box-select/delete only targets point clouds for now — mesh vertex
+        # editing is a separate, harder tool (re-triangulation on removal).
+        self._displayed_world_xyz = None
+        self._selected_mask = None
 
         vertices = np.asarray(mesh.vertices, dtype=np.float32)
         vertices = vertices @ rotation_for_up_axis(self._up_axis).T
@@ -241,9 +267,97 @@ class Viewport(QWidget):
             if event.type() == event.Type.Drop:
                 self.dropEvent(event)
                 return event.isAccepted()
-            if event.type() == event.Type.KeyPress and self._handle_numpad_view(event):
+            if event.type() == event.Type.KeyPress:
+                if self._handle_numpad_view(event):
+                    return True
+                if event.key() == Qt.Key.Key_Delete:
+                    self._delete_selected_points()
+                    return True
+            if event.type() == event.Type.MouseButtonPress and self._box_select_press(event):
+                return True
+            if event.type() == event.Type.MouseMove and self._box_select_move(event):
+                return True
+            if event.type() == event.Type.MouseButtonRelease and self._box_select_release(event):
                 return True
         return super().eventFilter(watched, event)
+
+    def _box_select_press(self, event) -> bool:
+        if not (
+            event.button() == Qt.MouseButton.LeftButton
+            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            and self._displayed_world_xyz is not None
+        ):
+            return False
+        self._box_selecting = True
+        self._rubber_band_origin = event.position().toPoint()
+        self._rubber_band.setGeometry(QRect(self._rubber_band_origin, QPoint()))
+        self._rubber_band.show()
+        return True
+
+    def _box_select_move(self, event) -> bool:
+        if not self._box_selecting:
+            return False
+        rect = QRect(self._rubber_band_origin, event.position().toPoint()).normalized()
+        self._rubber_band.setGeometry(rect)
+        return True
+
+    def _box_select_release(self, event) -> bool:
+        if not self._box_selecting:
+            return False
+        self._box_selecting = False
+        rect = self._rubber_band.geometry()
+        self._rubber_band.hide()
+        self._apply_box_selection(rect)
+        return True
+
+    def _apply_box_selection(self, rect: QRect) -> None:
+        if self._displayed_world_xyz is None or self._displayed_world_xyz.shape[0] == 0:
+            return
+        screen = self._project_to_screen(self._displayed_world_xyz)
+        if screen is None:
+            return
+        sx, sy, visible = screen
+        inside = visible & (sx >= rect.left()) & (sx <= rect.right())
+        inside &= (sy >= rect.top()) & (sy <= rect.bottom())
+        self._selected_mask = inside
+        self._refresh_selection_colors()
+
+    def _project_to_screen(self, xyz: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        """World -> widget-pixel coordinates, for hit-testing the rubber
+        band rectangle against the points actually drawn (after ground-plane
+        rotation and ROI clipping, matching what the user sees)."""
+        w, h = self.gl_view.width(), self.gl_view.height()
+        if w <= 0 or h <= 0:
+            return None
+        viewport = (0, 0, w, h)
+        proj = self.gl_view.projectionMatrix(viewport, viewport)
+        view = self.gl_view.viewMatrix()
+        mvp = proj * view
+        m = np.array([[mvp[i, j] for j in range(4)] for i in range(4)], dtype=np.float64)
+
+        homogeneous = np.concatenate([xyz, np.ones((xyz.shape[0], 1), dtype=np.float32)], axis=1)
+        clip = homogeneous @ m.T
+        visible = clip[:, 3] > 1e-6
+        safe_w = np.where(visible, clip[:, 3], 1.0)
+        ndc_x, ndc_y = clip[:, 0] / safe_w, clip[:, 1] / safe_w
+        screen_x = (ndc_x * 0.5 + 0.5) * w
+        screen_y = (1.0 - (ndc_y * 0.5 + 0.5)) * h
+        return screen_x, screen_y, visible
+
+    def _refresh_selection_colors(self) -> None:
+        if self._scatter is None or self._displayed_base_rgba is None or self._selected_mask is None:
+            return
+        rgba = self._displayed_base_rgba.copy()
+        rgba[self._selected_mask] = np.array([1.0, 0.15, 0.15, 1.0], dtype=np.float32)
+        self._scatter.setData(color=rgba)
+
+    def _delete_selected_points(self) -> None:
+        if self._selected_mask is None or self._displayed_original_indices is None:
+            return
+        if not self._selected_mask.any():
+            return
+        indices = self._displayed_original_indices[self._selected_mask].tolist()
+        self.points_delete_requested.emit(indices)
 
     def _handle_numpad_view(self, event) -> bool:
         key = event.key()

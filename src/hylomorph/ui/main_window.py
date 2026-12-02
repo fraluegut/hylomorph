@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import ClassVar
 
+import numpy as np
 from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
@@ -68,6 +69,7 @@ class MainWindow(QMainWindow):
 
         self.viewport = Viewport()
         self.viewport.files_dropped.connect(self._import_photo_paths)
+        self.viewport.points_delete_requested.connect(self._delete_points)
         self.setCentralWidget(self.viewport)
 
         self.workspace_panel = WorkspacePanel()
@@ -602,8 +604,6 @@ class MainWindow(QMainWindow):
             return
         chunk = self.project.active_chunk
 
-        import numpy as np
-
         from hylomorph.ui.viewport import rotation_for_up_axis
 
         cloud = self._dense_clouds.get(chunk.id) or self._sparse_clouds.get(chunk.id)
@@ -740,6 +740,29 @@ class MainWindow(QMainWindow):
             "Open-source photogrammetry, semantic reconstruction and material "
             "intelligence.",
         )
+
+    def _delete_points(self, indices: list[int]) -> None:
+        """Permanently remove box-selected points (Ctrl+drag then Delete in
+        the viewport) from whichever cloud is currently displayed — dense
+        if built, else sparse, matching _refresh_all's own priority."""
+        if self.project is None or self.project.active_chunk is None or not indices:
+            return
+        chunk = self.project.active_chunk
+        cloud = self._dense_clouds.get(chunk.id) if chunk.id in self._dense_clouds else self._sparse_clouds.get(chunk.id)
+        if cloud is None:
+            return
+        keep = np.ones(len(cloud.xyz), dtype=bool)
+        keep[indices] = False
+        cloud.xyz = [p for p, k in zip(cloud.xyz, keep, strict=True) if k]
+        cloud.rgb = [c for c, k in zip(cloud.rgb, keep, strict=True) if k]
+
+        if chunk.id in self._dense_clouds:
+            chunk.dense_point_count = len(cloud.xyz)
+        else:
+            chunk.sparse_point_count = len(cloud.xyz)
+        self.project.mark_dirty()
+        logger.info("Deleted %d point(s)", len(indices))
+        self._refresh_all()
 
     def _refresh_all(self) -> None:
         chunk = self.project.active_chunk if self.project else None
