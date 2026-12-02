@@ -16,10 +16,14 @@ from PySide6.QtWidgets import (
     QTabWidget,
 )
 
+from hylomorph.core.chunk import ReconstructionStatus
 from hylomorph.core.exceptions import ImageImportError, ProjectError
 from hylomorph.core.project import Project
-from hylomorph.engines.colmap import sfm
+from hylomorph.engines.colmap import mvs, sfm
+from hylomorph.engines.colmap.mvs import DenseResult
 from hylomorph.engines.colmap.sfm import AlignmentResult, SparsePointCloud
+from hylomorph.reconstruction import meshing
+from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
 from hylomorph.ui.panels.console_panel import ConsolePanel
 from hylomorph.ui.panels.photos_panel import PhotosPanel
@@ -27,7 +31,7 @@ from hylomorph.ui.panels.properties_panel import PropertiesPanel
 from hylomorph.ui.panels.quality_panel import QualityPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
 from hylomorph.ui.viewport import Viewport
-from hylomorph.ui.workers import AlignWorker
+from hylomorph.ui.workers import StageWorker
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +40,11 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.project: Project | None = None
-        self._align_thread: QThread | None = None
-        self._align_worker: AlignWorker | None = None
+        self._stage_thread: QThread | None = None
+        self._stage_worker: StageWorker | None = None
         self._progress: QProgressDialog | None = None
-        self._point_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> sparse cloud
+        self._sparse_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> sparse cloud
+        self._dense_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> dense cloud
 
         self.setWindowTitle("Hylomorph Studio — Beyond Geometry")
         self.resize(1440, 900)
@@ -64,6 +69,7 @@ class MainWindow(QMainWindow):
         logger.info("Hylomorph Studio started")
 
         self._new_project_with_sample_data()
+        self._update_action_states()
 
     # -- layout ---------------------------------------------------------
 
@@ -121,13 +127,13 @@ class MainWindow(QMainWindow):
         self.act_import_photos.triggered.connect(self._import_photos)
 
         self.act_align = QAction("Align Photos", self)
-        self.act_align.setEnabled(sfm.is_available())
-        self.act_align.setToolTip(
-            "Run COLMAP feature extraction, matching and SfM"
-            if sfm.is_available()
-            else "Requires pycolmap — install with: pip install hylomorph[colmap]"
-        )
         self.act_align.triggered.connect(self._align_photos)
+
+        self.act_build_dense = QAction("Build Dense Cloud", self)
+        self.act_build_dense.triggered.connect(self._build_dense_cloud)
+
+        self.act_build_mesh = QAction("Build Mesh", self)
+        self.act_build_mesh.triggered.connect(self._build_mesh)
 
         self.act_exit = QAction("Exit", self, shortcut=QKeySequence.StandardKey.Quit)
         self.act_exit.triggered.connect(self.close)
@@ -136,9 +142,6 @@ class MainWindow(QMainWindow):
         self.unimplemented_actions: list[QAction] = []
         for label in (
             "Optimize Cameras",
-            "Build Depth Maps",
-            "Build Point Cloud",
-            "Build Mesh",
             "Refine Mesh",
             "Build Texture",
             "Batch Process",
@@ -180,6 +183,8 @@ class MainWindow(QMainWindow):
         workflow_menu = menubar.addMenu("&Workflow")
         workflow_menu.addAction(self.act_import_photos)
         workflow_menu.addAction(self.act_align)
+        workflow_menu.addAction(self.act_build_dense)
+        workflow_menu.addAction(self.act_build_mesh)
         for action in self.unimplemented_actions:
             workflow_menu.addAction(action)
 
@@ -201,6 +206,8 @@ class MainWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addAction(self.act_import_photos)
         toolbar.addAction(self.act_align)
+        toolbar.addAction(self.act_build_dense)
+        toolbar.addAction(self.act_build_mesh)
 
     # -- project operations -------------------------------------------------
 
@@ -285,6 +292,58 @@ class MainWindow(QMainWindow):
         logger.info("Imported %d photo(s)", len(added))
         self._refresh_all()
 
+    def _run_stage(self, label: str, fn, args: tuple, on_succeeded) -> None:
+        """Run an engine stage (align / dense / mesh) off the GUI thread.
+
+        Makes it unmistakable that something is happening, not frozen: an
+        animated progress dialog (it can only animate because the event loop
+        stays free), a status-bar message, the Console tab raised so log
+        lines stream in live, and the workflow actions disabled meanwhile.
+        """
+        if self._stage_thread is not None:
+            QMessageBox.information(self, label, "Another stage is already running.")
+            return
+
+        self.bottom_tabs.setCurrentWidget(self.console_panel)
+        self.console_panel.append_line(f"— {label} —")
+        self.statusBar().showMessage(f"Processing: {label} — see Console for progress…")
+        self._set_workflow_actions_enabled(False)
+
+        self._progress = QProgressDialog(f"{label}…", None, 0, 0, self)
+        self._progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._progress.setCancelButton(None)
+        self._progress.setMinimumDuration(0)
+        self._progress.show()
+
+        self._stage_thread = QThread(self)
+        self._stage_worker = StageWorker(fn, *args)
+        self._stage_worker.moveToThread(self._stage_thread)
+
+        self._stage_thread.started.connect(self._stage_worker.run)
+        self._stage_worker.log.connect(self.console_panel.append_line)
+        self._stage_worker.succeeded.connect(on_succeeded)
+        self._stage_worker.failed.connect(lambda msg: self._on_stage_failed(label, msg))
+        self._stage_worker.finished.connect(self._on_stage_finished)
+
+        self._stage_thread.start()
+
+    def _on_stage_failed(self, label: str, message: str) -> None:
+        logger.error("%s failed: %s", label, message)
+        QMessageBox.critical(self, f"{label} failed", message)
+
+    def _on_stage_finished(self) -> None:
+        if self._progress is not None:
+            self._progress.close()
+        self.statusBar().showMessage("Ready")
+
+        if self._stage_thread is not None:
+            self._stage_thread.quit()
+            self._stage_thread.wait()
+            self._stage_thread.deleteLater()
+        self._stage_thread = None
+        self._stage_worker = None
+        self._update_action_states()
+
     def _align_photos(self) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
@@ -292,42 +351,19 @@ class MainWindow(QMainWindow):
         if chunk.photo_count == 0:
             QMessageBox.information(self, "Align Photos", "Import photos before aligning.")
             return
-        if self._align_thread is not None:
-            return  # already running
-
-        # Make it unmistakable that something is happening, not frozen:
-        # a live progress dialog, a status-bar message, the Console tab
-        # raised so log lines stream in, and both triggering actions disabled.
-        self.bottom_tabs.setCurrentWidget(self.console_panel)
-        self.console_panel.append_line(f"— Aligning {chunk.photo_count} photo(s) in {chunk.name} —")
-        self.statusBar().showMessage("Processing: Align Photos — see Console for progress…")
-        self.act_align.setEnabled(False)
-        self.act_import_photos.setEnabled(False)
-
-        self._progress = QProgressDialog("Running COLMAP feature extraction and SfM…", None, 0, 0, self)
-        self._progress.setWindowModality(Qt.WindowModality.WindowModal)
-        self._progress.setCancelButton(None)
-        self._progress.setMinimumDuration(0)
-        self._progress.show()
-
         workspace = self.project.processing_dir / "sparse" / chunk.id
-        self._align_thread = QThread(self)
-        self._align_worker = AlignWorker(chunk, workspace)
-        self._align_worker.moveToThread(self._align_thread)
-
-        self._align_thread.started.connect(self._align_worker.run)
-        self._align_worker.log.connect(self.console_panel.append_line)
-        self._align_worker.succeeded.connect(self._on_align_succeeded)
-        self._align_worker.failed.connect(self._on_align_failed)
-        self._align_worker.finished.connect(self._on_align_finished)
-
-        self._align_thread.start()
+        self._run_stage(
+            f"Aligning {chunk.photo_count} photo(s) in {chunk.name}",
+            sfm.align_photos,
+            (chunk, workspace),
+            self._on_align_succeeded,
+        )
 
     def _on_align_succeeded(self, result: AlignmentResult) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
         self.project.mark_dirty()
-        self._point_clouds[self.project.active_chunk.id] = result.point_cloud
+        self._sparse_clouds[self.project.active_chunk.id] = result.point_cloud
         logger.info(
             "Aligned %d/%d cameras, %d sparse points",
             result.cameras_aligned,
@@ -337,22 +373,92 @@ class MainWindow(QMainWindow):
         self._refresh_all()
         self.bottom_tabs.setCurrentWidget(self.quality_panel)
 
-    def _on_align_failed(self, message: str) -> None:
-        logger.error("Alignment failed: %s", message)
-        QMessageBox.critical(self, "Alignment failed", message)
+    def _build_dense_cloud(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        if chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
+            QMessageBox.information(self, "Build Dense Cloud", "Align photos first.")
+            return
+        workspace = self.project.processing_dir / "sparse" / chunk.id
+        self._run_stage(
+            f"Building dense cloud for {chunk.name}",
+            mvs.dense_reconstruct,
+            (chunk, workspace),
+            self._on_dense_succeeded,
+        )
 
-    def _on_align_finished(self) -> None:
-        self._progress.close()
+    def _on_dense_succeeded(self, result: DenseResult) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        self.project.mark_dirty()
+        self._dense_clouds[self.project.active_chunk.id] = result.point_cloud
+        logger.info("Dense cloud: %d points fused", result.point_count)
+        self._refresh_all()
+        self.bottom_tabs.setCurrentWidget(self.quality_panel)
+
+    def _build_mesh(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        point_cloud = self._dense_clouds.get(chunk.id) or self._sparse_clouds.get(chunk.id)
+        if point_cloud is None:
+            QMessageBox.information(self, "Build Mesh", "Build a dense cloud first.")
+            return
+        output_path = self.project.processing_dir / "meshes" / chunk.id / "poisson.ply"
+        self._run_stage(
+            f"Building mesh for {chunk.name}",
+            meshing.build_mesh,
+            (chunk, point_cloud, output_path),
+            self._on_mesh_succeeded,
+        )
+
+    def _on_mesh_succeeded(self, result: MeshResult) -> None:
+        if self.project is None:
+            return
+        self.project.mark_dirty()
+        logger.info("Mesh: %d vertices, %d faces", result.vertex_count, result.face_count)
+        self._refresh_all()
+        self.bottom_tabs.setCurrentWidget(self.quality_panel)
+
+    def _set_workflow_actions_enabled(self, enabled: bool) -> None:
+        for action in (self.act_import_photos, self.act_align, self.act_build_dense, self.act_build_mesh):
+            action.setEnabled(enabled)
+        if enabled:
+            self._update_action_states()
+
+    def _update_action_states(self) -> None:
+        """Enable each stage only when its engine is installed and its
+        prerequisite stage has actually completed — never guess."""
+        chunk = self.project.active_chunk if self.project else None
+
         self.act_align.setEnabled(sfm.is_available())
-        self.act_import_photos.setEnabled(True)
-        self.statusBar().showMessage("Ready")
+        self.act_align.setToolTip(
+            "Run COLMAP feature extraction, matching and SfM"
+            if sfm.is_available()
+            else "Requires pycolmap — install with: pip install hylomorph[colmap]"
+        )
 
-        if self._align_thread is not None:
-            self._align_thread.quit()
-            self._align_thread.wait()
-            self._align_thread.deleteLater()
-        self._align_thread = None
-        self._align_worker = None
+        sparse_built = chunk is not None and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+        self.act_build_dense.setEnabled(mvs.is_available() and sparse_built)
+        if not mvs.is_available():
+            self.act_build_dense.setToolTip(
+                "Requires a CUDA-enabled pycolmap build — "
+                "install with: pip install hylomorph[colmap-cuda] (needs an NVIDIA GPU)"
+            )
+        elif not sparse_built:
+            self.act_build_dense.setToolTip("Run Align Photos first")
+        else:
+            self.act_build_dense.setToolTip("Run COLMAP dense stereo (GPU) and point fusion")
+
+        has_cloud = chunk is not None and chunk.id in (self._dense_clouds | self._sparse_clouds)
+        self.act_build_mesh.setEnabled(meshing.is_available() and has_cloud)
+        if not meshing.is_available():
+            self.act_build_mesh.setToolTip("Requires Open3D — install with: pip install hylomorph[mesh]")
+        elif not has_cloud:
+            self.act_build_mesh.setToolTip("Build a dense cloud first")
+        else:
+            self.act_build_mesh.setToolTip("Screened Poisson surface reconstruction")
 
     def _show_about(self) -> None:
         QMessageBox.about(
@@ -365,9 +471,10 @@ class MainWindow(QMainWindow):
 
     def _refresh_all(self) -> None:
         chunk = self.project.active_chunk if self.project else None
-        point_cloud = self._point_clouds.get(chunk.id) if chunk else None
+        point_cloud = (self._dense_clouds.get(chunk.id) or self._sparse_clouds.get(chunk.id)) if chunk else None
         self.workspace_panel.refresh(self.project)
         self.photos_panel.refresh(chunk)
         self.quality_panel.refresh(chunk)
         self.viewport.refresh(chunk, point_cloud)
         self.properties_panel.clear()
+        self._update_action_states()

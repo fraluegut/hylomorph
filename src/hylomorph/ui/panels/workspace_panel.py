@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
+from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.project import Project
 
 
@@ -40,12 +41,39 @@ class WorkspacePanel(QWidget):
                 img_item.setData(0, Qt.ItemDataRole.UserRole, image.id)
                 cameras_item.addChild(img_item)
 
-            for label in ("Tie Points", "Dense Cloud", "Mesh", "Texture", "Materials"):
-                placeholder = QTreeWidgetItem([label])
-                placeholder.setDisabled(True)
-                chunk_item.addChild(placeholder)
+            for label, built in self._stage_rows(chunk):
+                item = QTreeWidgetItem([label])
+                item.setDisabled(not built)
+                chunk_item.addChild(item)
 
         self.tree.expandAll()
+
+    @staticmethod
+    def _stage_rows(chunk: Chunk) -> list[tuple[str, bool]]:
+        def suffix(status: ReconstructionStatus) -> str:
+            return {
+                ReconstructionStatus.NOT_BUILT: "not built",
+                ReconstructionStatus.BUILDING: "building…",
+                ReconstructionStatus.BUILT: "built",
+                ReconstructionStatus.FAILED: "failed",
+            }[status]
+
+        return [
+            (
+                f"Sparse Cloud ({chunk.sparse_point_count:,}) — {suffix(chunk.sparse_cloud_status)}",
+                chunk.sparse_cloud_status == ReconstructionStatus.BUILT,
+            ),
+            (
+                f"Dense Cloud ({chunk.dense_point_count:,}) — {suffix(chunk.dense_cloud_status)}",
+                chunk.dense_cloud_status == ReconstructionStatus.BUILT,
+            ),
+            (
+                f"Mesh ({chunk.mesh_face_count:,} faces) — {suffix(chunk.mesh_status)}",
+                chunk.mesh_status == ReconstructionStatus.BUILT,
+            ),
+            ("Texture — not built", False),
+            ("Materials — not built", False),
+        ]
 
     def _on_selection_changed(self) -> None:
         items = self.tree.selectedItems()

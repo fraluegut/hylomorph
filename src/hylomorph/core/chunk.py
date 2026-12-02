@@ -12,11 +12,18 @@ from hylomorph.core.exceptions import ImageImportError
 from hylomorph.core.image import Image
 
 
-class SparseCloudStatus(str, Enum):
+class ReconstructionStatus(str, Enum):
+    """Shared status for each pipeline stage (sparse cloud, dense cloud, mesh)."""
+
     NOT_BUILT = "not_built"
     BUILDING = "building"
     BUILT = "built"
     FAILED = "failed"
+
+
+# Kept as an alias: existing saved projects and any external code may still
+# reference the original, sparse-cloud-specific name.
+SparseCloudStatus = ReconstructionStatus
 
 
 class Chunk(BaseModel):
@@ -25,11 +32,20 @@ class Chunk(BaseModel):
     id: str = Field(default_factory=lambda: uuid4().hex[:8])
     name: str = "Chunk 1"
     images: dict[str, Image] = Field(default_factory=dict)
-    sparse_cloud_status: SparseCloudStatus = SparseCloudStatus.NOT_BUILT
+
+    sparse_cloud_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
     sparse_point_count: int = 0
     camera_count_aligned: int = 0
     mean_reprojection_error: float = 0.0
     mean_track_length: float = 0.0
+
+    dense_cloud_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
+    dense_point_count: int = 0
+
+    mesh_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
+    mesh_vertex_count: int = 0
+    mesh_face_count: int = 0
+    mesh_path: str | None = None
 
     def add_photos(self, paths: list[Path]) -> list[Image]:
         """Import photographs into this chunk, reading EXIF metadata."""

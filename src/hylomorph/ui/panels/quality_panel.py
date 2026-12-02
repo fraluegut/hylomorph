@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from hylomorph.core.chunk import Chunk, SparseCloudStatus
+from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.image import AlignmentStatus
 from hylomorph.ui.theme import COLORS
 
@@ -56,20 +56,35 @@ class QualityPanel(QWidget):
             self.summary_label.setText("No photos imported yet")
             return
 
-        if chunk.sparse_cloud_status != SparseCloudStatus.BUILT:
+        if chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
             state = {
-                SparseCloudStatus.NOT_BUILT: "not aligned yet — run Workflow > Align Photos",
-                SparseCloudStatus.BUILDING: "aligning…",
-                SparseCloudStatus.FAILED: "alignment failed",
+                ReconstructionStatus.NOT_BUILT: "not aligned yet — run Workflow > Align Photos",
+                ReconstructionStatus.BUILDING: "aligning…",
+                ReconstructionStatus.FAILED: "alignment failed",
             }.get(chunk.sparse_cloud_status, "")
             self.summary_label.setText(f"{chunk.photo_count} photos, {state}")
         else:
-            self.summary_label.setText(
-                f"{chunk.camera_count_aligned}/{chunk.photo_count} cameras aligned · "
-                f"{chunk.sparse_point_count:,} sparse points · "
-                f"mean reprojection error {chunk.mean_reprojection_error:.2f}px · "
-                f"mean track length {chunk.mean_track_length:.1f} photos/point"
-            )
+            lines = [
+                (
+                    f"{chunk.camera_count_aligned}/{chunk.photo_count} cameras aligned · "
+                    f"{chunk.sparse_point_count:,} sparse points · "
+                    f"mean reprojection error {chunk.mean_reprojection_error:.2f}px · "
+                    f"mean track length {chunk.mean_track_length:.1f} photos/point"
+                ),
+            ]
+            if chunk.dense_cloud_status == ReconstructionStatus.BUILT:
+                lines.append(f"Dense cloud: {chunk.dense_point_count:,} points")
+            elif chunk.dense_cloud_status == ReconstructionStatus.BUILDING:
+                lines.append("Dense cloud: building…")
+            elif chunk.dense_cloud_status == ReconstructionStatus.FAILED:
+                lines.append("Dense cloud: failed")
+            if chunk.mesh_status == ReconstructionStatus.BUILT:
+                lines.append(f"Mesh: {chunk.mesh_vertex_count:,} vertices, {chunk.mesh_face_count:,} faces")
+            elif chunk.mesh_status == ReconstructionStatus.BUILDING:
+                lines.append("Mesh: building…")
+            elif chunk.mesh_status == ReconstructionStatus.FAILED:
+                lines.append("Mesh: failed")
+            self.summary_label.setText("\n".join(lines))
 
         images = sorted(chunk.images.values(), key=lambda img: img.name)
         self.table.setRowCount(len(images))

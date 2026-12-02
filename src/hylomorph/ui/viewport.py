@@ -13,7 +13,7 @@ import pyqtgraph.opengl as gl
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QStackedLayout, QWidget
 
-from hylomorph.core.chunk import Chunk, SparseCloudStatus
+from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import SparsePointCloud
 
 
@@ -30,6 +30,7 @@ class Viewport(QWidget):
         self.gl_view.setBackgroundColor("#14171B")
         self.gl_view.setCameraPosition(distance=10)
         self._scatter: gl.GLScatterPlotItem | None = None
+        self._mesh_item: gl.GLMeshItem | None = None
         self._grid_added = False
 
         self._stack = QStackedLayout(self)
@@ -48,12 +49,15 @@ class Viewport(QWidget):
             self.caption.setText(f"{chunk.name}: no photos imported yet")
             return
 
-        if chunk.sparse_cloud_status == SparseCloudStatus.BUILT and point_cloud and point_cloud.xyz:
+        if chunk.mesh_status == ReconstructionStatus.BUILT and chunk.mesh_path and self._show_mesh(chunk.mesh_path):
+            return
+
+        if chunk.sparse_cloud_status == ReconstructionStatus.BUILT and point_cloud and point_cloud.xyz:
             self._show_point_cloud(point_cloud)
             return
 
         self._stack.setCurrentWidget(self.caption)
-        if chunk.sparse_cloud_status == SparseCloudStatus.FAILED:
+        if chunk.sparse_cloud_status == ReconstructionStatus.FAILED:
             self.caption.setText(f"{chunk.name}: alignment failed — see Console for details")
         else:
             self.caption.setText(
@@ -73,6 +77,9 @@ class Viewport(QWidget):
             self.gl_view.addItem(self._scatter)
         else:
             self._scatter.setData(pos=xyz, color=rgba, size=4.0)
+        self._scatter.show()
+        if self._mesh_item is not None:
+            self._mesh_item.hide()
 
         if not self._grid_added:
             grid = gl.GLGridItem()
@@ -85,3 +92,40 @@ class Viewport(QWidget):
         spread = float(np.abs(xyz).max()) if xyz.size else 5.0
         self.gl_view.setCameraPosition(distance=max(spread * 2.5, 1.0))
         self._stack.setCurrentWidget(self.gl_view)
+
+    def _show_mesh(self, mesh_path: str) -> bool:
+        try:
+            import open3d as o3d
+        except ImportError:
+            return False
+
+        mesh = o3d.io.read_triangle_mesh(mesh_path)
+        if not mesh.has_vertices():
+            return False
+
+        vertices = np.asarray(mesh.vertices, dtype=np.float32)
+        vertices = vertices - vertices.mean(axis=0)
+        faces = np.asarray(mesh.triangles, dtype=np.int32)
+        if not mesh.has_vertex_colors():
+            mesh.paint_uniform_color([0.62, 0.58, 0.52])
+        colors = np.asarray(mesh.vertex_colors, dtype=np.float32)
+        face_colors = colors[faces].mean(axis=1)
+        face_colors = np.concatenate(
+            [face_colors, np.ones((face_colors.shape[0], 1), dtype=np.float32)], axis=1
+        )
+
+        mesh_data = gl.MeshData(vertexes=vertices, faces=faces, faceColors=face_colors)
+        if self._mesh_item is None:
+            self._mesh_item = gl.GLMeshItem(
+                meshdata=mesh_data, smooth=False, shader="shaded", drawEdges=False
+            )
+            self.gl_view.addItem(self._mesh_item)
+        else:
+            self._mesh_item.setMeshData(meshdata=mesh_data)
+        if self._scatter is not None:
+            self._scatter.hide()
+
+        spread = float(np.abs(vertices).max()) if vertices.size else 5.0
+        self.gl_view.setCameraPosition(distance=max(spread * 2.5, 1.0))
+        self._stack.setCurrentWidget(self.gl_view)
+        return True

@@ -19,6 +19,10 @@ dependencies = [
 
 [project.optional-dependencies]
 colmap = ["pycolmap>=0.6"]
+colmap-cuda = ["pycolmap-cuda12>=4.0"]
+mesh = [
+    "open3d>=0.18",
+]
 dev = [
     "pytest>=8.0",
     "pytest-qt>=4.4",

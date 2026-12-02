@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hylomorph.core.chunk import Chunk, SparseCloudStatus
+from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.core.image import AlignmentStatus
 
@@ -90,7 +90,7 @@ def align_photos(
         report("No reconstruction produced — alignment failed for all cameras.")
         for image in chunk.images.values():
             image.alignment_status = AlignmentStatus.FAILED
-        chunk.sparse_cloud_status = SparseCloudStatus.FAILED
+        chunk.sparse_cloud_status = ReconstructionStatus.FAILED
         return AlignmentResult(0, chunk.photo_count, 0, database_path, sparse_path)
 
     best = max(reconstructions.values(), key=lambda rec: rec.num_reg_images())
@@ -116,7 +116,7 @@ def align_photos(
     chunk.sparse_point_count = best.num_points3D()
     chunk.mean_reprojection_error = statistics.fmean(errors) if errors else 0.0
     chunk.mean_track_length = statistics.fmean(track_lengths) if track_lengths else 0.0
-    chunk.sparse_cloud_status = SparseCloudStatus.BUILT
+    chunk.sparse_cloud_status = ReconstructionStatus.BUILT
 
     report(
         f"Done: {len(aligned_names)}/{chunk.photo_count} cameras aligned, "

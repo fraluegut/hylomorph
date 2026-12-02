@@ -1,38 +1,37 @@
-"""Background workers that keep long-running engine calls off the GUI thread.
+"""Generic background worker that keeps long-running engine calls off the
+GUI thread. Running COLMAP/Open3D synchronously on the main thread would
+freeze the whole window (no repaint, no animated progress bar, no way to
+tell "processing" apart from "hung"). This QObject runs inside a QThread
+instead and reports back via signals, which Qt auto-marshals onto the GUI
+thread.
 
-Running COLMAP synchronously on the main thread would freeze the whole
-window (no repaint, no animated progress bar, no way to tell "processing"
-apart from "hung"). These QObjects run inside a QThread instead and report
-back via signals, which Qt auto-marshals onto the GUI thread.
+Every engine function this wraps must accept a `progress: Callable[[str],
+None]` keyword argument.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
-from hylomorph.core.chunk import Chunk
-from hylomorph.engines.colmap import sfm
-from hylomorph.engines.colmap.sfm import AlignmentResult
 
-
-class AlignWorker(QObject):
+class StageWorker(QObject):
     log = Signal(str)
-    succeeded = Signal(object)  # AlignmentResult
+    succeeded = Signal(object)
     failed = Signal(str)
     finished = Signal()
 
-    def __init__(self, chunk: Chunk, workspace_dir: Path) -> None:
+    def __init__(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
         super().__init__()
-        self._chunk = chunk
-        self._workspace_dir = workspace_dir
+        self._fn = fn
+        self._args = args
+        self._kwargs = kwargs
 
     def run(self) -> None:
         try:
-            result: AlignmentResult = sfm.align_photos(
-                self._chunk, self._workspace_dir, progress=self.log.emit
-            )
+            result = self._fn(*self._args, progress=self.log.emit, **self._kwargs)
         except Exception as exc:  # noqa: BLE001 — must not crash the worker thread
             self.failed.emit(str(exc))
         else:
