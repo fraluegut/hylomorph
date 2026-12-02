@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import Qt, QThread
+from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
@@ -50,6 +51,10 @@ class MainWindow(QMainWindow):
         self._stage_thread: QThread | None = None
         self._stage_worker: StageWorker | None = None
         self._progress: QProgressDialog | None = None
+        self._progress_timer: QTimer | None = None
+        self._progress_base_text: str = ""
+        self._progress_determinate: bool = False
+        self._progress_stage_start: float = 0.0
         self._sparse_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> sparse cloud
         self._dense_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> dense cloud
 
@@ -345,6 +350,12 @@ class MainWindow(QMainWindow):
         self._progress.setCancelButton(None)
         self._progress.setMinimumDuration(0)
         self._progress.show()
+        self._progress_base_text = f"{label}…"
+        self._progress_determinate = False
+        self._progress_stage_start = time.monotonic()
+        self._progress_timer = QTimer(self)
+        self._progress_timer.timeout.connect(self._tick_progress_dialog)
+        self._progress_timer.start(1000)
 
         self._stage_thread = QThread(self)
         self._stage_worker = StageWorker(fn, *args, **(kwargs or {}))
@@ -364,7 +375,9 @@ class MainWindow(QMainWindow):
     def _update_progress_dialog(self, message: str) -> None:
         """Switch the progress dialog from a busy spinner to a real percentage
         while a log line reports actual counts (currently only feature
-        extraction does — matching and SfM give COLMAP no such signal)."""
+        extraction does — matching and SfM give COLMAP no such signal, so
+        those stages fall back to a spinner plus a real elapsed-time
+        counter from `_tick_progress_dialog`, never a fabricated percent)."""
         if self._progress is None:
             return
         match = self._PROGRESS_RE.search(message)
@@ -372,15 +385,29 @@ class MainWindow(QMainWindow):
             done, total = int(match.group(1)), int(match.group(2))
             self._progress.setRange(0, total)
             self._progress.setValue(done)
+            self._progress_determinate = True
+            self._progress.setLabelText(message)
         else:
             self._progress.setRange(0, 0)
-        self._progress.setLabelText(message)
+            self._progress_determinate = False
+            self._progress_base_text = message
+            self._progress_stage_start = time.monotonic()
+            self._progress.setLabelText(message)
+
+    def _tick_progress_dialog(self) -> None:
+        if self._progress is None or self._progress_determinate:
+            return
+        elapsed = int(time.monotonic() - self._progress_stage_start)
+        self._progress.setLabelText(f"{self._progress_base_text} ({elapsed}s elapsed)")
 
     def _on_stage_failed(self, label: str, message: str) -> None:
         logger.error("%s failed: %s", label, message)
         QMessageBox.critical(self, f"{label} failed", message)
 
     def _on_stage_finished(self) -> None:
+        if self._progress_timer is not None:
+            self._progress_timer.stop()
+            self._progress_timer = None
         if self._progress is not None:
             self._progress.close()
         self.statusBar().showMessage("Ready")
