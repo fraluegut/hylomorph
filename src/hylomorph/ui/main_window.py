@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import ClassVar
 
@@ -351,11 +352,29 @@ class MainWindow(QMainWindow):
 
         self._stage_thread.started.connect(self._stage_worker.run)
         self._stage_worker.log.connect(self.console_panel.append_line)
+        self._stage_worker.log.connect(self._update_progress_dialog)
         self._stage_worker.succeeded.connect(on_succeeded)
         self._stage_worker.failed.connect(lambda msg: self._on_stage_failed(label, msg))
         self._stage_worker.finished.connect(self._on_stage_finished)
 
         self._stage_thread.start()
+
+    _PROGRESS_RE = re.compile(r"(\d+)/(\d+) photos")
+
+    def _update_progress_dialog(self, message: str) -> None:
+        """Switch the progress dialog from a busy spinner to a real percentage
+        while a log line reports actual counts (currently only feature
+        extraction does — matching and SfM give COLMAP no such signal)."""
+        if self._progress is None:
+            return
+        match = self._PROGRESS_RE.search(message)
+        if match:
+            done, total = int(match.group(1)), int(match.group(2))
+            self._progress.setRange(0, total)
+            self._progress.setValue(done)
+        else:
+            self._progress.setRange(0, 0)
+        self._progress.setLabelText(message)
 
     def _on_stage_failed(self, label: str, message: str) -> None:
         logger.error("%s failed: %s", label, message)

@@ -8,6 +8,7 @@ dependencies. `is_available()` must be checked before calling `align_photos`.
 from __future__ import annotations
 
 import statistics
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,20 +104,36 @@ def align_photos(
     sparse_path = workspace_dir / "sparse"
     sparse_path.mkdir(exist_ok=True)
 
-    report(
-        f"Extracting SIFT features (accuracy={settings.accuracy}, "
-        f"max {settings.max_num_features} points/photo)…"
-    )
     extraction_options = pycolmap.FeatureExtractionOptions()
     extraction_options.max_image_size = ACCURACY_PRESETS.get(settings.accuracy, -1)
     extraction_options.sift.max_num_features = settings.max_num_features
-    pycolmap.extract_features(database_path, image_dir, extraction_options=extraction_options)
 
-    report("Matching features across all image pairs (exhaustive)…")
+    image_names = sorted(p.name for p in image_dir.iterdir())
+    total = len(image_names)
+    start = time.monotonic()
+    for i, name in enumerate(image_names, start=1):
+        pycolmap.extract_features(
+            database_path, image_dir, image_names=[name], extraction_options=extraction_options
+        )
+        elapsed = time.monotonic() - start
+        remaining = (elapsed / i) * (total - i) if i < total else 0.0
+        report(
+            f"Extracting SIFT features: {i}/{total} photos "
+            f"({elapsed:.0f}s elapsed, ~{remaining:.0f}s remaining)…"
+        )
+
+    report("Matching features across all image pairs (exhaustive) — no per-pair progress…")
+    match_start = time.monotonic()
     pycolmap.match_exhaustive(database_path)
+    report(f"Matching done ({time.monotonic() - match_start:.0f}s elapsed).")
 
-    report("Running incremental Structure-from-Motion — this is the slow step…")
+    report(
+        "Running incremental Structure-from-Motion — the slow step; COLMAP gives no "
+        "percentage here, only a running camera count in the log below…"
+    )
+    map_start = time.monotonic()
     reconstructions = pycolmap.incremental_mapping(database_path, image_dir, sparse_path)
+    report(f"Structure-from-Motion done ({time.monotonic() - map_start:.0f}s elapsed).")
 
     if not reconstructions:
         report("No reconstruction produced — alignment failed for all cameras.")
