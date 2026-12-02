@@ -57,6 +57,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.viewport = Viewport()
+        self.viewport.files_dropped.connect(self._import_photo_paths)
         self.setCentralWidget(self.viewport)
 
         self.workspace_panel = WorkspacePanel()

@@ -8,25 +8,40 @@ display will replace/extend this once those stages exist.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pyqtgraph.opengl as gl
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import QLabel, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import SparsePointCloud
 
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
+
 
 class Viewport(QWidget):
+    #: Emitted with local file paths when image files are dropped on the
+    #: viewport. The GL sub-widget (gl.GLViewWidget) is backed by a native
+    #: window on some platforms and does not bubble drag/drop events up to
+    #: QMainWindow, so this widget must accept drops itself instead of
+    #: relying on the main window's dragEnterEvent/dropEvent.
+    files_dropped = Signal(list)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setStyleSheet("background-color: #14171B;")
+        self.setAcceptDrops(True)
 
         self.caption = QLabel("No chunk loaded")
         self.caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.caption.setStyleSheet("color: #9CA3AF; font-size: 13px; background: #14171B;")
 
         self.gl_view = gl.GLViewWidget()
+        self.gl_view.setAcceptDrops(True)
+        self.gl_view.installEventFilter(self)
         self.gl_view.setBackgroundColor("#14171B")
         self.gl_view.setCameraPosition(distance=10)
         self._scatter: gl.GLScatterPlotItem | None = None
@@ -129,3 +144,28 @@ class Viewport(QWidget):
         self.gl_view.setCameraPosition(distance=max(spread * 2.5, 1.0))
         self._stack.setCurrentWidget(self.gl_view)
         return True
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.gl_view:
+            if event.type() == event.Type.DragEnter:
+                self.dragEnterEvent(event)
+                return event.isAccepted()
+            if event.type() == event.Type.Drop:
+                self.dropEvent(event)
+                return event.isAccepted()
+        return super().eventFilter(watched, event)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        paths = [
+            Path(url.toLocalFile())
+            for url in event.mimeData().urls()
+            if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES
+        ]
+        if not paths:
+            return
+        event.acceptProposedAction()
+        self.files_dropped.emit(paths)
