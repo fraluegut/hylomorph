@@ -192,6 +192,8 @@ class Viewport(QWidget):
         # Region drag: a corner index 0-7 resizes, "move" translates.
         self._drag_handle: int | str | None = None
         self._drag_start_mouse = QPoint()
+        # Right/middle-drag pan (Metashape-style), last cursor position.
+        self._pan_last: QPointF | None = None
         self._drag_start_center = np.zeros(3)
         self._drag_start_half = np.zeros(3)
 
@@ -918,6 +920,8 @@ class Viewport(QWidget):
             if event.key() == Qt.Key.Key_Delete:
                 self._delete_selected_points()
                 return True
+        if self._pan_event(etype, event):
+            return True
         if etype == event.Type.MouseButtonPress and (
             self._region_drag_press(event) or self._ring_drag_press(event) or self._box_select_press(event)
         ):
@@ -933,6 +937,35 @@ class Viewport(QWidget):
         if etype == event.Type.Wheel:
             self._schedule_gimbal_update()
         return super().eventFilter(watched, event)
+
+    def _pan_event(self, etype, event) -> bool:
+        """Right- or middle-drag moves the view in the screen plane, so
+        dragging up lifts the model (Metashape/Blender style; pyqtgraph's
+        own middle-drag pans along the ground instead)."""
+        pan_buttons = Qt.MouseButton.RightButton | Qt.MouseButton.MiddleButton
+        if etype == event.Type.MouseButtonPress and event.button() & pan_buttons:
+            self._pan_last = event.position()
+            return True
+        if etype == event.Type.MouseMove and self._pan_last is not None and event.buttons() & pan_buttons:
+            pos = event.position()
+            diff = pos - self._pan_last
+            self._pan_last = pos
+            self.gl_view.pan(diff.x(), diff.y(), 0, relative="view")
+            self._schedule_gimbal_update()
+            return True
+        if etype == event.Type.MouseButtonRelease and event.button() & pan_buttons and self._pan_last is not None:
+            if not event.buttons() & pan_buttons:
+                self._pan_last = None
+            return True
+        return False
+
+    def points_in_region(self, xyz: np.ndarray) -> np.ndarray | None:
+        """Mask of reconstruction-space points inside the region box, or
+        None when there is no region (so callers can limit processing to
+        it, like Metashape builds only inside its region)."""
+        if self._region_center is None or self._region_half is None:
+            return None
+        return self._region_mask(self._to_model(np.asarray(xyz, dtype=np.float32)))
 
     def _handle_numpad_view(self, event) -> bool:
         key = event.key()

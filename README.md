@@ -19,8 +19,11 @@ Early MVP. Working end to end on real photos:
   Needs a CUDA-enabled PyCOLMAP build (the `colmap-cuda` extra) and an
   NVIDIA GPU — the plain `pycolmap` wheel has no dense-stereo support at
   all, not just a slower one.
-- **Build Model** — screened Poisson surface reconstruction via Open3D.
-  Needs the `mesh` extra.
+- **Build Model** — screened Poisson surface reconstruction via Open3D,
+  with Metashape-style options: source (dense or sparse cloud), face count
+  (High/Medium/Low = points/5, /15, /45, or Custom), interpolation
+  (Disabled / Enabled / Extrapolated), vertex colours, and building only
+  inside the region box. Needs the `mesh` extra.
 - **Build Texture** — Metashape-style mosaic texturing: per face, the
   photo that sees it best (occlusion-tested by ray casting), smoothed into
   larger patches and packed into a 2048–8192 px atlas. Exports
@@ -42,7 +45,7 @@ supplying your own photos.
 
 | Action | Control |
 | --- | --- |
-| Orbit / pan / zoom | Left-drag / middle- or right-drag / wheel |
+| Orbit / pan / zoom | Left-drag / right- or middle-drag (moves in the screen plane) / wheel |
 | Front, Right, Top view | Numpad 1, 3, 7 (Ctrl for Back, Left, Bottom) |
 | Default perspective | Numpad 0 |
 | Resize region | Drag a white corner (the opposite corner stays put; always a box) |

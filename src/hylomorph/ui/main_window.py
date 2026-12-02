@@ -769,17 +769,118 @@ class MainWindow(QMainWindow):
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
-        point_cloud = self._dense_clouds.get(chunk.id) or self._sparse_clouds.get(chunk.id)
-        if point_cloud is None:
-            QMessageBox.information(self, "Build Mesh", "Build a dense cloud first.")
+        dense = self._dense_clouds.get(chunk.id)
+        sparse = self._sparse_clouds.get(chunk.id)
+        if dense is None and sparse is None:
+            QMessageBox.information(self, "Build Model", "Align photos (and ideally build a point cloud) first.")
             return
+        asked = self._ask_mesh_settings(dense, sparse)
+        if asked is None:
+            return
+        settings, limit_to_region = asked
+        point_cloud = dense if settings.source == "Dense cloud" and dense is not None else sparse
+        if point_cloud is None:
+            return
+        if limit_to_region:
+            mask = self.viewport.points_in_region(point_cloud.xyz)
+            if mask is not None:
+                keep = np.nonzero(mask)[0]
+                point_cloud = SparsePointCloud(
+                    xyz=[point_cloud.xyz[i] for i in keep], rgb=[point_cloud.rgb[i] for i in keep]
+                )
+                settings.limited_to_region = True
+        centers = [pose.center for pose in self._camera_poses.get(chunk.id, [])]
         output_path = self.project.processing_dir / "meshes" / chunk.id / "poisson.ply"
         self._run_stage(
-            f"Building mesh for {chunk.name}",
+            f"Building model for {chunk.name}",
             meshing.build_mesh,
             (chunk, point_cloud, output_path),
             self._on_mesh_succeeded,
+            kwargs={"settings": settings, "camera_centers": centers or None},
         )
+
+    def _ask_mesh_settings(
+        self, dense: SparsePointCloud | None, sparse: SparsePointCloud | None
+    ) -> tuple[meshing.MeshSettings, bool] | None:
+        """Metashape-style Build Mesh dialog."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Build Model")
+        form = QFormLayout(dialog)
+
+        source_box = QComboBox(dialog)
+        if dense is not None:
+            source_box.addItem(f"Dense cloud ({len(dense.xyz):,} points)", "Dense cloud")
+        if sparse is not None:
+            source_box.addItem(f"Sparse cloud / tie points ({len(sparse.xyz):,} points)", "Sparse cloud")
+        form.addRow("Source data:", source_box)
+
+        surface_box = QComboBox(dialog)
+        surface_box.addItem("Arbitrary (3D)")
+        surface_box.setEnabled(False)
+        surface_box.setToolTip("Height field (2.5D) is not implemented yet")
+        form.addRow("Surface type:", surface_box)
+
+        face_box = QComboBox(dialog)
+        custom_spin = QSpinBox(dialog)
+        custom_spin.setRange(1_000, 50_000_000)
+        custom_spin.setSingleStep(50_000)
+        custom_spin.setValue(200_000)
+        custom_spin.setGroupSeparatorShown(True)
+
+        def refresh_face_labels() -> None:
+            cloud = dense if source_box.currentData() == "Dense cloud" else sparse
+            n = len(cloud.xyz) if cloud is not None else 0
+            current = face_box.currentData() or "Medium"
+            face_box.clear()
+            for name in meshing.FACE_COUNT_PRESETS:
+                faces = meshing.target_face_count(n, meshing.MeshSettings(face_count=name))
+                face_box.addItem(f"{name} ({faces:,})", name)
+            face_box.addItem("Custom", "Custom")
+            face_box.setCurrentIndex(max(face_box.findData(current), 0))
+
+        refresh_face_labels()
+        source_box.currentIndexChanged.connect(refresh_face_labels)
+        face_box.currentIndexChanged.connect(lambda: custom_spin.setEnabled(face_box.currentData() == "Custom"))
+        custom_spin.setEnabled(False)
+        face_box.setToolTip("Maximum number of faces; the Poisson surface is decimated down to it")
+        form.addRow("Face count:", face_box)
+        form.addRow("Custom face count:", custom_spin)
+
+        interpolation_box = QComboBox(dialog)
+        interpolation_box.addItems(list(meshing.INTERPOLATION_MODES))
+        interpolation_box.setCurrentText("Enabled")
+        interpolation_box.setToolTip(
+            "Disabled: only surface close to points (holes stay open). "
+            "Enabled: small gaps filled. Extrapolated: closed, watertight surface."
+        )
+        form.addRow("Interpolation:", interpolation_box)
+
+        colors_box = QCheckBox("Calculate vertex colors", dialog)
+        colors_box.setChecked(True)
+        form.addRow(colors_box)
+
+        region_box = QCheckBox("Build only inside the region box", dialog)
+        has_region = self.viewport.points_in_region([(0.0, 0.0, 0.0)]) is not None
+        region_box.setChecked(has_region)
+        region_box.setEnabled(has_region)
+        form.addRow(region_box)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        settings = meshing.MeshSettings(
+            source=source_box.currentData(),
+            face_count=face_box.currentData(),
+            custom_face_count=custom_spin.value(),
+            interpolation=interpolation_box.currentText(),
+            vertex_colors=colors_box.isChecked(),
+        )
+        return settings, region_box.isChecked()
 
     def _on_mesh_succeeded(self, result: MeshResult) -> None:
         if self.project is None:

@@ -13,11 +13,34 @@ from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.engines.colmap.sfm import ProgressCallback, SparsePointCloud
 
-#: fraction of lowest-density vertices trimmed after Poisson reconstruction
-#: — Poisson extrapolates a closed surface even where points are sparse, so
-#: the lowest-confidence fringe is cut away rather than shown as real geometry.
+#: Metashape-style face-count presets: target faces = input points / ratio,
+#: and the Poisson octree depth used to get at least that much detail.
+FACE_COUNT_PRESETS: dict[str, tuple[int, int]] = {"High": (5, 10), "Medium": (15, 9), "Low": (45, 8)}
+CUSTOM_DEPTH = 10
+
+#: Interpolation (Metashape's names) -> how the Poisson surface is trimmed.
+#: Poisson always closes the surface, inventing geometry where there are
+#: no points; this controls how much of that is kept.
+#: - Disabled: keep only surface close to actual points (holes stay holes).
+#: - Enabled: trim the lowest-density fringe (small gaps get filled).
+#: - Extrapolated: keep everything (watertight).
+INTERPOLATION_MODES = ("Disabled", "Enabled", "Extrapolated")
 DENSITY_TRIM_QUANTILE = 0.02
-POISSON_DEPTH = 9
+#: Disabled mode: drop vertices farther than this many times the median
+#: point spacing from the nearest input point.
+DISABLED_DISTANCE_FACTOR = 3.0
+NORMAL_NEIGHBOURS = 30
+
+
+@dataclass
+class MeshSettings:
+    source: str = "Dense cloud"  # or "Sparse cloud"
+    face_count: str = "Medium"  # High / Medium / Low / Custom
+    custom_face_count: int = 200_000
+    interpolation: str = "Enabled"
+    vertex_colors: bool = True
+    #: Set by the caller when the input was clipped to the region box.
+    limited_to_region: bool = False
 
 
 def is_available() -> bool:
@@ -35,47 +58,82 @@ class MeshResult:
     mesh_path: Path
 
 
+def target_face_count(point_count: int, settings: MeshSettings) -> int:
+    if settings.face_count == "Custom":
+        return max(int(settings.custom_face_count), 100)
+    ratio, _ = FACE_COUNT_PRESETS.get(settings.face_count, FACE_COUNT_PRESETS["Medium"])
+    return max(point_count // ratio, 100)
+
+
 def build_mesh(
     chunk: Chunk,
     point_cloud: SparsePointCloud,
     output_path: Path,
     progress: ProgressCallback | None = None,
+    settings: MeshSettings | None = None,
+    camera_centers: list[tuple[float, float, float]] | None = None,
 ) -> MeshResult:
     """Reconstruct a triangle mesh from a point cloud via screened Poisson.
+
+    `camera_centers` (the aligned cameras) orient the normals: each point's
+    normal is turned toward its nearest camera, which is fast and right for
+    both objects shot from around and spaces shot from inside. Without
+    them a slower tangent-plane propagation is used.
 
     Mutates `chunk.mesh_status`, `chunk.mesh_vertex_count` and
     `chunk.mesh_face_count` in place.
     """
     report = progress or (lambda _msg: None)
+    settings = settings or MeshSettings()
 
     if not is_available():
         raise EngineNotAvailableError(
             "Meshing needs Open3D. Install it with: pip install hylomorph[mesh]"
         )
     if not point_cloud.xyz:
-        raise ValueError("Point cloud is empty — build a dense cloud first")
+        raise ValueError("Point cloud is empty — build a dense cloud first (or enlarge the region)")
     import numpy as np
     import open3d as o3d
 
     chunk.mesh_status = ReconstructionStatus.BUILDING
+    points = np.asarray(point_cloud.xyz, dtype=np.float64)
+    target = target_face_count(points.shape[0], settings)
+    depth = FACE_COUNT_PRESETS.get(settings.face_count, (0, CUSTOM_DEPTH))[1]
+    region_note = " inside the region" if settings.limited_to_region else ""
 
-    report(f"Estimating normals for {len(point_cloud.xyz):,} points…")
+    report(f"Estimating normals for {points.shape[0]:,} points{region_note}…")
     pcd = o3d.geometry.PointCloud()
-    pcd.points = o3d.utility.Vector3dVector(np.asarray(point_cloud.xyz, dtype=np.float64))
+    pcd.points = o3d.utility.Vector3dVector(points)
     pcd.colors = o3d.utility.Vector3dVector(np.asarray(point_cloud.rgb, dtype=np.float64) / 255.0)
-    pcd.estimate_normals(search_param=o3d.geometry.KDTreeSearchParamHybrid(radius=0.1, max_nn=30))
-    pcd.orient_normals_consistent_tangent_plane(30)
+    pcd.estimate_normals(search_param=o3d.geometry.KDTreeSearchParamKNN(NORMAL_NEIGHBOURS))
+    if camera_centers:
+        report("Orienting normals toward the cameras…")
+        _orient_towards_cameras(pcd, np.asarray(camera_centers, dtype=np.float64))
+    else:
+        report("Orienting normals (tangent-plane propagation)…")
+        pcd.orient_normals_consistent_tangent_plane(NORMAL_NEIGHBOURS)
 
-    report(f"Running screened Poisson surface reconstruction (depth {POISSON_DEPTH})…")
-    mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-        pcd, depth=POISSON_DEPTH
-    )
+    report(f"Running screened Poisson surface reconstruction (octree depth {depth})…")
+    mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=depth)
 
-    report("Trimming low-confidence surface fringe…")
     densities_arr = np.asarray(densities)
-    threshold = np.quantile(densities_arr, DENSITY_TRIM_QUANTILE)
-    mesh.remove_vertices_by_mask(densities_arr < threshold)
+    if settings.interpolation == "Enabled":
+        report("Trimming low-confidence surface fringe…")
+        mesh.remove_vertices_by_mask(densities_arr < np.quantile(densities_arr, DENSITY_TRIM_QUANTILE))
+    elif settings.interpolation == "Disabled":
+        report("Removing surface not supported by points…")
+        spacing = float(np.median(np.asarray(pcd.compute_nearest_neighbor_distance())))
+        vertex_cloud = o3d.geometry.PointCloud(mesh.vertices)
+        distance = np.asarray(vertex_cloud.compute_point_cloud_distance(pcd))
+        mesh.remove_vertices_by_mask(distance > DISABLED_DISTANCE_FACTOR * max(spacing, 1e-12))
     mesh.remove_unreferenced_vertices()
+
+    if len(mesh.triangles) > target:
+        report(f"Decimating {len(mesh.triangles):,} faces to {target:,}…")
+        mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=target)
+        mesh.remove_unreferenced_vertices()
+    if not settings.vertex_colors:
+        mesh.vertex_colors = o3d.utility.Vector3dVector()
     mesh.compute_vertex_normals()
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,3 +150,20 @@ def build_mesh(
     report(f"Done: {vertex_count:,} vertices, {face_count:,} faces.")
 
     return MeshResult(vertex_count=vertex_count, face_count=face_count, mesh_path=output_path)
+
+
+def _orient_towards_cameras(pcd, centers) -> None:
+    import numpy as np
+    import open3d as o3d
+
+    points = np.asarray(pcd.points)
+    normals = np.asarray(pcd.normals).copy()
+    step = 50_000
+    center_sq = (centers**2).sum(axis=1)
+    for start in range(0, points.shape[0], step):
+        block = points[start : start + step]
+        d2 = center_sq[None, :] - 2.0 * block @ centers.T  # + |p|^2, same for every camera
+        to_camera = centers[np.argmin(d2, axis=1)] - block
+        flip = (normals[start : start + step] * to_camera).sum(axis=1) < 0
+        normals[start : start + step][flip] *= -1
+    pcd.normals = o3d.utility.Vector3dVector(normals)
