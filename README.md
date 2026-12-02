@@ -15,11 +15,11 @@ Early MVP. Working end to end on real photos:
   PySide6 UI.
 - **Align Photos** — COLMAP feature extraction, matching and incremental
   SfM (sparse cloud). Needs the `colmap` extra.
-- **Build Dense Cloud** — COLMAP patch-match stereo + fusion on the GPU.
+- **Build Point Cloud** — COLMAP patch-match stereo + fusion on the GPU.
   Needs a CUDA-enabled PyCOLMAP build (the `colmap-cuda` extra) and an
   NVIDIA GPU — the plain `pycolmap` wheel has no dense-stereo support at
   all, not just a slower one.
-- **Build Mesh** — screened Poisson surface reconstruction via Open3D.
+- **Build Model** — screened Poisson surface reconstruction via Open3D.
   Needs the `mesh` extra.
 
 Not implemented yet, and their menu entries say so (visible, disabled,
@@ -28,7 +28,7 @@ segmentation, material intelligence, simulation.
 
 On first launch the app opens with a bundled demo project (110 photos of a
 handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
-you can run the whole pipeline — align, dense cloud, mesh — without
+you can run the whole pipeline — align, point cloud, model — without
 supplying your own photos.
 
 ## Viewport controls
@@ -40,9 +40,10 @@ supplying your own photos.
 | Default perspective | Numpad 0 |
 | Reshape region | Drag a white corner handle (moves only that corner) |
 | Rotate the object | Drag a gimbal ring (red X, green Y, blue Z) |
-| Box-select points | Ctrl + left-drag |
+| Box-select points | Ctrl + left-drag, or Rectangle Selection tool (M) |
 | Delete selected points | Delete |
-| Toggle cameras / trackball / region | C / T / R (View menu) |
+| Toggle cameras / gimbal / region | C / T / R (toolbar or View menu) |
+| Navigation tool | V |
 
 Click the viewport first so it has keyboard focus. The gimbal turns the
 object itself, not the view — use it to stand the model upright on the
@@ -74,9 +75,9 @@ tooltip explaining what it needs until its extra is installed):
 
 ```bash
 uv sync --extra colmap        # Align Photos (CPU, any platform)
-uv sync --extra colmap-cuda   # also Build Dense Cloud (needs an NVIDIA GPU;
+uv sync --extra colmap-cuda   # also Build Point Cloud (needs an NVIDIA GPU;
                                # conflicts with the colmap extra — pick one)
-uv sync --extra mesh          # also Build Mesh (Open3D, CPU, any platform)
+uv sync --extra mesh          # also Build Model (Open3D, CPU, any platform)
 ```
 
 `colmap` and `colmap-cuda` both provide the `pycolmap` import but are

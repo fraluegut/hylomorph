@@ -158,6 +158,9 @@ class Viewport(QWidget):
         self.show_cameras = True
         self.show_trackball = True
         self.show_region = True
+        #: "navigate": left-drag orbits; "select": left-drag box-selects
+        #: points (Ctrl+drag box-selects in either mode).
+        self.tool_mode = "navigate"
 
         # Scene state, recomputed on every refresh.
         self._up_rotation = np.eye(3, dtype=np.float32)
@@ -265,6 +268,44 @@ class Viewport(QWidget):
                 self._fit_region()
         self._update_cameras()
         self._update_gimbal()
+        self._update_region()
+
+    def set_tool_mode(self, mode: str) -> None:
+        self.tool_mode = mode
+        self.gl_view.setCursor(Qt.CursorShape.CrossCursor if mode == "select" else Qt.CursorShape.ArrowCursor)
+
+    def zoom(self, factor: float) -> None:
+        self.gl_view.setCameraPosition(distance=self.gl_view.opts["distance"] * factor)
+        self._update_gimbal()
+
+    def reset_view(self) -> None:
+        elevation, azimuth = self._home_view
+        self.gl_view.setCameraPosition(
+            pos=Vector(0, 0, 0), distance=self._spread * 3.0, elevation=elevation, azimuth=azimuth
+        )
+        self._update_gimbal()
+
+    def set_view(self, name: str) -> None:
+        views = {
+            "front": NUMPAD_VIEWS[Qt.Key.Key_1],
+            "right": NUMPAD_VIEWS[Qt.Key.Key_3],
+            "top": NUMPAD_VIEWS[Qt.Key.Key_7],
+            "back": NUMPAD_VIEWS_CTRL[Qt.Key.Key_1],
+            "left": NUMPAD_VIEWS_CTRL[Qt.Key.Key_3],
+            "bottom": NUMPAD_VIEWS_CTRL[Qt.Key.Key_7],
+            "perspective": self._home_view,
+        }
+        elevation, azimuth = views[name]
+        self.gl_view.setCameraPosition(elevation=elevation, azimuth=azimuth)
+        self._update_gimbal()
+
+    def delete_selection(self) -> None:
+        self._delete_selected_points()
+
+    def reset_region(self) -> None:
+        self._region = None
+        self._fit_region()
+        self._draw_geometry()
         self._update_region()
 
     def current_bounds(self) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
@@ -701,7 +742,7 @@ class Viewport(QWidget):
     def _box_select_press(self, event) -> bool:
         if not (
             event.button() == Qt.MouseButton.LeftButton
-            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            and (self.tool_mode == "select" or event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             and self._displayed_xyz is not None
         ):
             return False

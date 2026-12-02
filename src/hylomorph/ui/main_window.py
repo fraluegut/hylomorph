@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
-from PySide6.QtCore import Qt, QThread, QTimer
-from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtCore import QSize, Qt, QThread, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -38,6 +38,7 @@ from hylomorph.engines.colmap.sfm import AlignmentResult, CameraPose, SparsePoin
 from hylomorph.reconstruction import meshing
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
+from hylomorph.ui.icons import icon
 from hylomorph.ui.panels.console_panel import ConsolePanel
 from hylomorph.ui.panels.photos_panel import PhotosPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
@@ -134,107 +135,155 @@ class MainWindow(QMainWindow):
     # -- actions ----------------------------------------------------------
 
     def _build_actions(self) -> None:
-        self.act_new = QAction("New Project", self, shortcut=QKeySequence.StandardKey.New)
-        self.act_new.triggered.connect(self._new_project)
+        def make(text, slot=None, icon_name=None, shortcut=None, tip=None, checkable=False, enabled=True):
+            action = QAction(text, self)
+            if icon_name:
+                action.setIcon(icon(icon_name))
+            if shortcut:
+                action.setShortcut(QKeySequence(shortcut))
+            if slot:
+                action.triggered.connect(slot)
+            action.setCheckable(checkable)
+            action.setEnabled(enabled)
+            if tip or shortcut:
+                label = tip or text.rstrip("…")
+                keys = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+                action.setToolTip(f"{label} ({keys})" if keys else label)
+            return action
 
-        self.act_open = QAction("Open Project…", self, shortcut=QKeySequence.StandardKey.Open)
-        self.act_open.triggered.connect(self._open_project)
+        # File
+        self.act_new = make("New Project", self._new_project, "new_project", QKeySequence.StandardKey.New)
+        self.act_open = make("Open Project…", self._open_project, "open_project", QKeySequence.StandardKey.Open)
+        self.act_save = make("Save Project", self._save_project, "save_project", QKeySequence.StandardKey.Save)
+        self.act_save_as = make("Save Project As…", self._save_project_as, shortcut=QKeySequence.StandardKey.SaveAs)
+        self.act_exit = make("Exit", self.close, shortcut=QKeySequence.StandardKey.Quit)
 
-        self.act_save = QAction("Save Project", self, shortcut=QKeySequence.StandardKey.Save)
-        self.act_save.triggered.connect(self._save_project)
+        # Workflow (Metashape order and naming; unbuilt stages visible but disabled — never faked)
+        self.act_import_photos = make("Add Photos…", self._import_photos, "add_photos")
+        self.act_add_folder = make("Add Folder…", self._import_folder, "add_folder")
+        self.act_align = make("Align Photos…", self._align_photos, "align_photos")
+        self.act_build_dense = make("Build Point Cloud…", self._build_dense_cloud, "point_cloud")
+        self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
+        not_yet = "Not implemented yet"
+        self.act_build_texture = make("Build Texture…", icon_name="build_texture", tip=not_yet, enabled=False)
+        self.unimplemented_workflow = [
+            make(label, tip=not_yet, enabled=False)
+            for label in ("Build Tiled Model…", "Build DEM…", "Build Orthomosaic…", "Build Panorama…")
+        ]
+        self.unimplemented_chunks = [
+            make(label, tip=not_yet, enabled=False) for label in ("Align Chunks…", "Merge Chunks…")
+        ]
+        self.act_batch = make("Batch Process…", icon_name="batch", tip=not_yet, enabled=False)
+        self.act_optimize = make("Optimize Cameras…", tip=not_yet, enabled=False)
+        self.act_refine = make("Refine Mesh…", tip=not_yet, enabled=False)
 
-        self.act_save_as = QAction("Save As…", self, shortcut=QKeySequence.StandardKey.SaveAs)
-        self.act_save_as.triggered.connect(self._save_project_as)
+        # Edit
+        self.act_undo = make("Undo", shortcut=QKeySequence.StandardKey.Undo, tip=not_yet, enabled=False)
+        self.act_redo = make("Redo", shortcut=QKeySequence.StandardKey.Redo, tip=not_yet, enabled=False)
+        self.act_delete = make(
+            "Delete Selection", self.viewport.delete_selection, "delete", "Del", "Delete selected points"
+        )
 
-        self.act_import_photos = QAction("Add Photos…", self)
-        self.act_import_photos.triggered.connect(self._import_photos)
+        # Model: navigation/selection tools (exclusive) and viewport overlays
+        self.act_navigate = make("Navigation", lambda: self.viewport.set_tool_mode("navigate"), "navigate", "V",
+                                 checkable=True)
+        self.act_select_rect = make("Rectangle Selection", lambda: self.viewport.set_tool_mode("select"),
+                                    "select_rect", "M", checkable=True)
+        self.act_navigate.setChecked(True)
+        tool_group = QActionGroup(self)
+        tool_group.setExclusive(True)
+        tool_group.addAction(self.act_navigate)
+        tool_group.addAction(self.act_select_rect)
 
-        self.act_align = QAction("Align Photos", self)
-        self.act_align.triggered.connect(self._align_photos)
+        def overlay(text, icon_name, key, kwarg, tip):
+            action = make(text, icon_name=icon_name, shortcut=key, tip=tip, checkable=True)
+            action.setChecked(True)
+            action.toggled.connect(lambda checked: self.viewport.set_overlay_visibility(**{kwarg: checked}))
+            return action
 
-        self.act_build_dense = QAction("Build Dense Cloud", self)
-        self.act_build_dense.triggered.connect(self._build_dense_cloud)
+        self.act_show_gimbal = overlay("Rotate Object", "rotate_object", "T", "trackball",
+                                       "Rotate Object — drag a gimbal ring")
+        self.act_show_region = overlay("Resize Region", "region", "R", "region",
+                                       "Resize Region — drag a corner handle")
+        self.act_show_cameras = overlay("Show Cameras", "show_cameras", "C", "cameras", "Show Cameras")
+        self.act_reset_region = make("Reset Region", self.viewport.reset_region,
+                                     tip="Fit the region to the reconstruction again")
 
-        self.act_build_mesh = QAction("Build Mesh", self)
-        self.act_build_mesh.triggered.connect(self._build_mesh)
+        self.act_zoom_in = make("Zoom In", lambda: self.viewport.zoom(0.8), "zoom_in", "+")
+        self.act_zoom_out = make("Zoom Out", lambda: self.viewport.zoom(1.25), "zoom_out", "-")
+        self.act_reset_view = make("Reset View", self.viewport.reset_view, "reset_view", "0")
+        self.view_actions = {
+            name: make(label, lambda checked=False, n=name: self.viewport.set_view(n), icon_name, tip=label)
+            for name, label, icon_name in (
+                ("top", "Top", "view_top"),
+                ("bottom", "Bottom", None),
+                ("front", "Front", "view_front"),
+                ("back", "Back", None),
+                ("right", "Right", None),
+                ("left", "Left", None),
+            )
+        }
 
-        self.act_exit = QAction("Exit", self, shortcut=QKeySequence.StandardKey.Quit)
-        self.act_exit.triggered.connect(self.close)
+        self.act_ground_plane = make("Define Ground Plane…", self._define_ground_plane)
+        self.act_roi = make("Set Region of Interest…", self._set_region_of_interest)
 
-        # Stages not yet implemented: visible, clearly disabled — never fake output.
-        self.unimplemented_actions: list[QAction] = []
-        for label in (
-            "Optimize Cameras",
-            "Refine Mesh",
-            "Build Texture",
-            "Batch Process",
-        ):
-            action = QAction(label, self)
-            action.setEnabled(False)
-            action.setToolTip("Not implemented yet")
-            self.unimplemented_actions.append(action)
-
-        self.experimental_menus: list[QAction] = []
-        for label in (
-            "Image Segmentation",
-            "Material Detection",
-            "Semantic Segmentation",
-            "Depth Estimation",
-        ):
-            action = QAction(label, self)
-            action.setEnabled(False)
-            action.setToolTip("Experimental — not implemented yet")
-            self.experimental_menus.append(action)
+        self.experimental_menus = [
+            make(label, tip="Experimental — not implemented yet", enabled=False)
+            for label in ("Image Segmentation", "Material Detection", "Semantic Segmentation", "Depth Estimation")
+        ]
 
     def _build_menus(self) -> None:
         menubar = self.menuBar()
 
         file_menu = menubar.addMenu("&File")
-        file_menu.addAction(self.act_new)
-        file_menu.addAction(self.act_open)
-        file_menu.addAction(self.act_save)
-        file_menu.addAction(self.act_save_as)
+        file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
-        file_menu.addAction(self.act_import_photos)
+        file_menu.addActions([self.act_import_photos, self.act_add_folder])
         file_menu.addSeparator()
         file_menu.addAction(self.act_exit)
 
+        edit_menu = menubar.addMenu("&Edit")
+        edit_menu.addActions([self.act_undo, self.act_redo])
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.act_delete)
+
         view_menu = menubar.addMenu("&View")
-        for label, shortcut, kwarg in (
-            ("Show Cameras", "C", "cameras"),
-            ("Show Trackball", "T", "trackball"),
-            ("Show Region", "R", "region"),
-        ):
-            action = QAction(label, self)
-            action.setCheckable(True)
-            action.setChecked(True)
-            action.setShortcut(QKeySequence(shortcut))
-            action.toggled.connect(lambda checked, k=kwarg: self.viewport.set_overlay_visibility(**{k: checked}))
-            view_menu.addAction(action)
+        view_menu.addActions([self.act_zoom_in, self.act_zoom_out, self.act_reset_view])
+        predefined = view_menu.addMenu("Predefined Views")
+        predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
+        view_menu.addActions([self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
+        view_menu.addSeparator()
+        panes = view_menu.addMenu("Panes")
         for dock in self._docks.values():
-            view_menu.addAction(dock.toggleViewAction())
+            panes.addAction(dock.toggleViewAction())
 
         workflow_menu = menubar.addMenu("&Workflow")
-        workflow_menu.addAction(self.act_import_photos)
-        workflow_menu.addAction(self.act_align)
+        workflow_menu.addActions([self.act_import_photos, self.act_add_folder])
+        workflow_menu.addSeparator()
+        workflow_menu.addActions([self.act_align, self.act_build_mesh, self.act_build_texture])
+        workflow_menu.addActions(self.unimplemented_workflow[:1])  # Build Tiled Model
         workflow_menu.addAction(self.act_build_dense)
-        workflow_menu.addAction(self.act_build_mesh)
-        for action in self.unimplemented_actions:
-            workflow_menu.addAction(action)
+        workflow_menu.addActions(self.unimplemented_workflow[1:])  # DEM, Orthomosaic, Panorama
+        workflow_menu.addSeparator()
+        workflow_menu.addActions(self.unimplemented_chunks)
+        workflow_menu.addSeparator()
+        workflow_menu.addAction(self.act_batch)
+
+        model_menu = menubar.addMenu("&Model")
+        model_menu.addActions([self.act_navigate, self.act_select_rect])
+        model_menu.addSeparator()
+        model_menu.addActions([self.act_show_gimbal, self.act_show_region, self.act_reset_region])
+        model_menu.addSeparator()
+        model_menu.addAction(self.act_delete)
 
         tools_menu = menubar.addMenu("&Tools")
-        self.act_ground_plane = QAction("Define Ground Plane…", self)
-        self.act_ground_plane.triggered.connect(self._define_ground_plane)
-        tools_menu.addAction(self.act_ground_plane)
-
-        self.act_roi = QAction("Set Region of Interest…", self)
-        self.act_roi.triggered.connect(self._set_region_of_interest)
-        tools_menu.addAction(self.act_roi)
+        tools_menu.addActions([self.act_ground_plane, self.act_roi])
+        tools_menu.addSeparator()
+        tools_menu.addActions([self.act_optimize, self.act_refine])
 
         ai_menu = menubar.addMenu("&AI")
-        for action in self.experimental_menus:
-            ai_menu.addAction(action)
+        ai_menu.addActions(self.experimental_menus)
 
         help_menu = menubar.addMenu("&Help")
         about_action = QAction("About Hylomorph", self)
@@ -243,15 +292,24 @@ class MainWindow(QMainWindow):
 
     def _build_toolbar(self) -> None:
         toolbar = self.addToolBar("Main")
+        toolbar.setObjectName("main_toolbar")
         toolbar.setMovable(False)
-        toolbar.addAction(self.act_new)
-        toolbar.addAction(self.act_open)
-        toolbar.addAction(self.act_save)
-        toolbar.addSeparator()
-        toolbar.addAction(self.act_import_photos)
-        toolbar.addAction(self.act_align)
-        toolbar.addAction(self.act_build_dense)
-        toolbar.addAction(self.act_build_mesh)
+        toolbar.setIconSize(QSize(22, 22))
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        groups = [
+            [self.act_new, self.act_open, self.act_save],
+            [self.act_import_photos, self.act_add_folder],
+            [self.act_align, self.act_build_dense, self.act_build_mesh, self.act_build_texture],
+            [self.act_navigate, self.act_select_rect, self.act_show_gimbal, self.act_show_region],
+            [self.act_delete],
+            [self.act_zoom_in, self.act_zoom_out, self.act_reset_view],
+            [self.view_actions["top"], self.view_actions["front"]],
+            [self.act_show_cameras],
+        ]
+        for i, group in enumerate(groups):
+            if i:
+                toolbar.addSeparator()
+            toolbar.addActions(group)
 
     # -- project operations -------------------------------------------------
 
@@ -328,6 +386,18 @@ class MainWindow(QMainWindow):
         if not paths_str:
             return
         self._import_photo_paths([Path(p) for p in paths_str])
+
+    def _import_folder(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Add Folder")
+        if not folder:
+            return
+        paths = sorted(p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in self.IMAGE_SUFFIXES)
+        if not paths:
+            self.statusBar().showMessage(f"No images found in {folder}", 5000)
+            return
+        self._import_photo_paths(paths)
 
     IMAGE_SUFFIXES: ClassVar[set[str]] = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
@@ -705,7 +775,9 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.setCurrentWidget(self.quality_panel)
 
     def _set_workflow_actions_enabled(self, enabled: bool) -> None:
-        for action in (self.act_import_photos, self.act_align, self.act_build_dense, self.act_build_mesh):
+        for action in (
+            self.act_import_photos, self.act_add_folder, self.act_align, self.act_build_dense, self.act_build_mesh
+        ):
             action.setEnabled(enabled)
         if enabled:
             self._update_action_states()
