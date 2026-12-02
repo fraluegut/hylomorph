@@ -60,11 +60,14 @@ class Chunk(BaseModel):
     model_rotation: list[list[float]] = Field(default_factory=lambda: [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]])
     model_translation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
 
-    #: Region of interest as 8 independently movable corners in model space
-    #: (so it moves with the object). Corner i has bits (x, y, z) =
-    #: (i>>2 & 1, i>>1 & 1, i & 1). Clips what the viewport shows; None
-    #: means no clipping. Does not yet affect align/dense/mesh.
-    region_corners: list[list[float]] | None = None
+    #: Region of interest: a rectangular box aligned with the ground grid,
+    #: in display space (after the object transform), like Metashape's
+    #: region. The gimbal turns only the object inside it. Corners resize
+    #: it (opposite corner fixed), the center handle moves it. Clips what
+    #: the viewport shows; None means no clipping. Does not yet affect
+    #: align/dense/mesh.
+    region_center: list[float] | None = None
+    region_size: list[float] | None = None
 
     def add_photos(self, paths: list[Path]) -> list[Image]:
         """Import photographs into this chunk, reading EXIF metadata."""

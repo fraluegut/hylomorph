@@ -38,7 +38,8 @@ supplying your own photos.
 | Orbit / pan / zoom | Left-drag / middle- or right-drag / wheel |
 | Front, Right, Top view | Numpad 1, 3, 7 (Ctrl for Back, Left, Bottom) |
 | Default perspective | Numpad 0 |
-| Reshape region | Drag a white corner handle (moves only that corner) |
+| Resize region | Drag a white corner (the opposite corner stays put; always a box) |
+| Move region | Drag the orange center handle, or Move Region tool (G) and drag anywhere |
 | Rotate the object | Drag a gimbal ring (red X, green Y, blue Z) |
 | Box-select points | Ctrl + left-drag, or Rectangle Selection tool (M) |
 | Delete selected points | Delete |
@@ -47,7 +48,7 @@ supplying your own photos.
 
 Click the viewport first so it has keyboard focus. The gimbal turns the
 object itself, not the view — use it to stand the model upright on the
-grid; the region and cameras turn with it. Cameras appear once
+grid inside the region box, which stays upright; cameras turn with the object. Cameras appear once
 photos are aligned, drawn as frustums with the photo's thumbnail.
 
 ## Requirements

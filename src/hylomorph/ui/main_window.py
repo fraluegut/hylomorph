@@ -44,7 +44,7 @@ from hylomorph.ui.panels.photos_panel import PhotosPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
 from hylomorph.ui.panels.quality_panel import QualityPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
-from hylomorph.ui.viewport import CORNER_SIGNS, UP_AXIS_OPTIONS, Viewport
+from hylomorph.ui.viewport import UP_AXIS_OPTIONS, Viewport
 from hylomorph.ui.workers import StageWorker
 
 logger = logging.getLogger(__name__)
@@ -189,11 +189,15 @@ class MainWindow(QMainWindow):
                                  checkable=True)
         self.act_select_rect = make("Rectangle Selection", lambda: self.viewport.set_tool_mode("select"),
                                     "select_rect", "M", checkable=True)
+        self.act_move_region = make("Move Region", lambda: self.viewport.set_tool_mode("move_region"),
+                                    "move_region", "G", "Move Region — drag anywhere to move the box",
+                                    checkable=True)
         self.act_navigate.setChecked(True)
         tool_group = QActionGroup(self)
         tool_group.setExclusive(True)
         tool_group.addAction(self.act_navigate)
         tool_group.addAction(self.act_select_rect)
+        tool_group.addAction(self.act_move_region)
 
         def overlay(text, icon_name, key, kwarg, tip):
             action = make(text, icon_name=icon_name, shortcut=key, tip=tip, checkable=True)
@@ -204,7 +208,7 @@ class MainWindow(QMainWindow):
         self.act_show_gimbal = overlay("Rotate Object", "rotate_object", "T", "trackball",
                                        "Rotate Object — drag a gimbal ring")
         self.act_show_region = overlay("Resize Region", "region", "R", "region",
-                                       "Resize Region — drag a corner handle")
+                                       "Show/resize region — drag a corner, or the orange center to move")
         self.act_show_cameras = overlay("Show Cameras", "show_cameras", "C", "cameras", "Show Cameras")
         self.act_reset_region = make("Reset Region", self.viewport.reset_region,
                                      tip="Fit the region to the reconstruction again")
@@ -271,7 +275,7 @@ class MainWindow(QMainWindow):
         workflow_menu.addAction(self.act_batch)
 
         model_menu = menubar.addMenu("&Model")
-        model_menu.addActions([self.act_navigate, self.act_select_rect])
+        model_menu.addActions([self.act_navigate, self.act_select_rect, self.act_move_region])
         model_menu.addSeparator()
         model_menu.addActions([self.act_show_gimbal, self.act_show_region, self.act_reset_region])
         model_menu.addSeparator()
@@ -300,7 +304,7 @@ class MainWindow(QMainWindow):
             [self.act_new, self.act_open, self.act_save],
             [self.act_import_photos, self.act_add_folder],
             [self.act_align, self.act_build_dense, self.act_build_mesh, self.act_build_texture],
-            [self.act_navigate, self.act_select_rect, self.act_show_gimbal, self.act_show_region],
+            [self.act_navigate, self.act_select_rect, self.act_move_region, self.act_show_gimbal, self.act_show_region],
             [self.act_delete],
             [self.act_zoom_in, self.act_zoom_out, self.act_reset_view],
             [self.view_actions["top"], self.view_actions["front"]],
@@ -589,7 +593,8 @@ class MainWindow(QMainWindow):
         self._camera_poses[chunk.id] = result.camera_poses
         # A new alignment has a new arbitrary coordinate frame — the old
         # region and object orientation no longer mean anything in it.
-        chunk.region_corners = None
+        chunk.region_center = None
+        chunk.region_size = None
         chunk.model_rotation = [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
         chunk.model_translation = [0.0, 0.0, 0.0]
         logger.info(
@@ -689,9 +694,8 @@ class MainWindow(QMainWindow):
         self._refresh_all()
 
     def _set_region_of_interest(self) -> None:
-        """Numeric version of the region: sets it to an exact axis-aligned
-        box (model space). Corners moved individually in the viewport are
-        shown here as their bounding box and replaced by it on OK."""
+        """Numeric version of the region box (display space, aligned with
+        the ground grid)."""
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
@@ -703,7 +707,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(dialog)
 
         enabled_box = QCheckBox("Clip viewport to this box", dialog)
-        enabled_box.setChecked(chunk.region_corners is not None)
+        enabled_box.setChecked(chunk.region_center is not None)
         form.addRow(enabled_box)
 
         center_spins = [QDoubleSpinBox(dialog) for _ in range(3)]
@@ -733,11 +737,11 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         if enabled_box.isChecked():
-            c = np.array([s.value() for s in center_spins])
-            half = np.array([s.value() for s in size_spins]) / 2.0
-            chunk.region_corners = (CORNER_SIGNS * half + c).tolist()
+            chunk.region_center = [s.value() for s in center_spins]
+            chunk.region_size = [max(s.value(), 1e-6) for s in size_spins]
         else:
-            chunk.region_corners = None
+            chunk.region_center = None
+            chunk.region_size = None
         self.project.mark_dirty()
         self._refresh_all()
 
@@ -824,13 +828,14 @@ class MainWindow(QMainWindow):
             "intelligence.",
         )
 
-    def _on_region_changed(self, corners: list[list[float]] | None) -> None:
-        """Persist a region edited inside the viewport (corner drag or
-        first-time fit). Deliberately no _refresh_all: the viewport has
+    def _on_region_changed(self, region: tuple[list[float], list[float]] | None) -> None:
+        """Persist a region (center, size) edited inside the viewport (drag
+        or first-time fit). Deliberately no _refresh_all: the viewport has
         already redrawn, and this can fire from within its own refresh."""
         if self.project is None or self.project.active_chunk is None:
             return
-        self.project.active_chunk.region_corners = corners
+        chunk = self.project.active_chunk
+        chunk.region_center, chunk.region_size = region if region is not None else (None, None)
         self.project.mark_dirty()
 
     def _on_model_transform_changed(self, rotation: list[list[float]], translation: list[float]) -> None:

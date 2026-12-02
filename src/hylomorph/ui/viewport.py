@@ -3,18 +3,20 @@
 Renders the real reconstruction (sparse/dense cloud or mesh) with orbit /
 pan / zoom via pyqtgraph's OpenGL view, plus Metashape-style tools:
 aligned camera frustums with photo thumbnails, a gimbal that rotates the
-object itself (to orient it on the ground grid), and a region whose 8
-corners move independently. Before anything is reconstructed it honestly
+object itself (to orient it on the ground grid), and a rectangular
+region box aligned with the grid that you resize by its corners and move
+by its center handle. Before anything is reconstructed it honestly
 reports an empty scene instead of drawing a fabricated model.
 
 Spaces:
 - model space: reconstruction rotated by the chunk's `up_axis` preset and
   centered on the aligned cameras' centroid (fixed once aligned, so it is
-  the same for sparse cloud, dense cloud and mesh). Geometry, cameras and
-  the region live here, so the region moves with the object.
+  the same for sparse cloud, dense cloud and mesh). Geometry and cameras
+  live here.
 - display space: model space through the object transform the gimbal
   edits (`chunk.model_rotation` / `model_translation`). The ground grid,
-  the gimbal and the numpad views live here. The transform is applied as
+  the gimbal, the region box and the numpad views live here, so the
+  gimbal turns the object inside a box that stays upright. The transform is applied as
   a GL item transform, so rotating never recomputes the point arrays.
 """
 
@@ -69,6 +71,7 @@ RING_PICK_RADIUS_PX = 8
 GIMBAL_RADIUS_FRACTION = 0.22  # of camera distance, so it keeps a constant on-screen size
 REGION_COLOR = (0.3, 0.75, 0.68, 1.0)
 HANDLE_COLOR = (0.95, 0.95, 0.95, 1.0)
+MOVE_HANDLE_COLOR = (0.91, 0.71, 0.3, 1.0)
 FRUSTUM_COLOR = (0.35, 0.6, 0.95, 1.0)
 SELECTION_COLOR = (1.0, 0.15, 0.15, 1.0)
 RING_COLORS = [(0.9, 0.3, 0.3, 0.9), (0.3, 0.85, 0.35, 0.9), (0.35, 0.5, 0.95, 0.9)]  # X, Y, Z
@@ -79,8 +82,6 @@ CORNER_SIGNS = np.array(
     [[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], dtype=np.float32
 )
 _BOX_EDGES = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]
-# The 6 faces as quads (corner indices in cyclic order), for inside tests.
-_BOX_FACES = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
 
 
 def rotation_for_up_axis(up_axis: str) -> np.ndarray:
@@ -95,26 +96,9 @@ def axis_rotation(axis: int, angle: float) -> np.ndarray:
     return r
 
 
-def points_in_hexahedron(points: np.ndarray, corners: np.ndarray) -> np.ndarray:
-    """Inside test for a region whose 8 corners may have been moved
-    independently: each face quad is split into two triangles and a point
-    must lie on the inner side of all 12 planes. Exact for convex shapes;
-    for a corner dragged so far the shape becomes concave it is a close,
-    slightly conservative approximation."""
-    centroid = corners.mean(axis=0)
-    inside = np.ones(points.shape[0], dtype=bool)
-    for a, b, c, d in _BOX_FACES:
-        for p0, p1, p2 in ((a, b, c), (a, c, d)):
-            v0, v1, v2 = corners[p0], corners[p1], corners[p2]
-            normal = np.cross(v1 - v0, v2 - v0)
-            norm = np.linalg.norm(normal)
-            if norm < 1e-12:
-                continue
-            normal /= norm
-            if np.dot(centroid - v0, normal) > 0:
-                normal = -normal
-            inside &= (points - v0) @ normal <= 1e-9
-    return inside
+def points_in_box(points: np.ndarray, center: np.ndarray, half: np.ndarray) -> np.ndarray:
+    """Inside test for an axis-aligned box."""
+    return np.all(np.abs(points - center) <= half, axis=1)
 
 
 class Viewport(QWidget):
@@ -129,8 +113,8 @@ class Viewport(QWidget):
     #: xyz/rgb lists) the user box-selected then pressed Delete on.
     points_delete_requested = Signal(list)
 
-    #: Emitted with the region's 8 corners (model space, list of [x, y, z])
-    #: or None whenever it changes from inside the viewport (corner drag or
+    #: Emitted with the region as (center, size) lists (display space) or
+    #: None whenever it changes from inside the viewport (resize, move or
     #: first-time fit), so the owner can persist it.
     region_changed = Signal(object)
 
@@ -159,7 +143,8 @@ class Viewport(QWidget):
         self.show_trackball = True
         self.show_region = True
         #: "navigate": left-drag orbits; "select": left-drag box-selects
-        #: points (Ctrl+drag box-selects in either mode).
+        #: points (Ctrl+drag box-selects in either mode); "move_region":
+        #: left-drag anywhere moves the region box.
         self.tool_mode = "navigate"
 
         # Scene state, recomputed on every refresh.
@@ -174,10 +159,11 @@ class Viewport(QWidget):
         self._camera_poses: list[CameraPose] = []
         self._image_paths: dict[str, Path] = {}
         self._thumb_cache: dict[str, np.ndarray] = {}
-        self._region: np.ndarray | None = None  # (8, 3) model space
+        self._region_center: np.ndarray | None = None  # display space
+        self._region_half: np.ndarray | None = None
 
-        # GL items. "Model items" get the object transform; the grid and
-        # gimbal stay in display space.
+        # GL items. "Model items" get the object transform; the grid,
+        # gimbal and region stay in display space.
         self._scatter: gl.GLScatterPlotItem | None = None
         self._mesh_item: gl.GLMeshItem | None = None
         self._grid: gl.GLGridItem | None = None
@@ -196,10 +182,11 @@ class Viewport(QWidget):
         self._rubber_band_origin = QPoint()
         self._box_selecting = False
 
-        # Region corner drag.
-        self._drag_corner: int | None = None
+        # Region drag: a corner index 0-7 resizes, "move" translates.
+        self._drag_handle: int | str | None = None
         self._drag_start_mouse = QPoint()
-        self._drag_start_corner: np.ndarray | None = None
+        self._drag_start_center = np.zeros(3)
+        self._drag_start_half = np.zeros(3)
 
         # Gimbal drag.
         self._ring_axis: int | None = None
@@ -229,9 +216,11 @@ class Viewport(QWidget):
         self._model_translation = np.asarray(chunk.model_translation, dtype=np.float64)
         self._camera_poses = camera_poses or []
         self._image_paths = {img.path.name: img.path for img in chunk.images.values()}
-        self._region = (
-            np.asarray(chunk.region_corners, dtype=np.float32) if chunk.region_corners is not None else None
-        )
+        if chunk.region_center is not None and chunk.region_size is not None:
+            self._region_center = np.asarray(chunk.region_center, dtype=np.float64)
+            self._region_half = np.asarray(chunk.region_size, dtype=np.float64) / 2.0
+        else:
+            self._region_center = self._region_half = None
 
         if chunk.photo_count == 0:
             self._stack.setCurrentWidget(self.caption)
@@ -264,7 +253,7 @@ class Viewport(QWidget):
             self.show_trackball = trackball
         if region is not None:
             self.show_region = region
-            if region and self._region is None:
+            if region and self._region_center is None:
                 self._fit_region()
         self._update_cameras()
         self._update_gimbal()
@@ -272,7 +261,8 @@ class Viewport(QWidget):
 
     def set_tool_mode(self, mode: str) -> None:
         self.tool_mode = mode
-        self.gl_view.setCursor(Qt.CursorShape.CrossCursor if mode == "select" else Qt.CursorShape.ArrowCursor)
+        cursors = {"select": Qt.CursorShape.CrossCursor, "move_region": Qt.CursorShape.SizeAllCursor}
+        self.gl_view.setCursor(cursors.get(mode, Qt.CursorShape.ArrowCursor))
 
     def zoom(self, factor: float) -> None:
         self.gl_view.setCameraPosition(distance=self.gl_view.opts["distance"] * factor)
@@ -303,17 +293,20 @@ class Viewport(QWidget):
         self._delete_selected_points()
 
     def reset_region(self) -> None:
-        self._region = None
+        self._region_center = self._region_half = None
         self._fit_region()
         self._draw_geometry()
         self._update_region()
 
     def current_bounds(self) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
         """(center, size) of the region if set, else of the geometry —
-        model space, axis-aligned."""
-        pts = self._region if self._region is not None else self._model_points()
+        display space, axis-aligned."""
+        if self._region_center is not None and self._region_half is not None:
+            return tuple(float(v) for v in self._region_center), tuple(float(v) for v in self._region_half * 2)
+        pts = self._model_points()
         if pts is None:
             return None
+        pts = self._model_to_display(pts.astype(np.float64))
         mins, maxs = pts.min(axis=0), pts.max(axis=0)
         return tuple(float(v) for v in (mins + maxs) / 2.0), tuple(float(v) for v in (maxs - mins))
 
@@ -334,7 +327,7 @@ class Viewport(QWidget):
     def _apply_model_transform(self) -> None:
         matrix = self._model_matrix()
         transform = Transform3D(*matrix.flatten().tolist())
-        for item in (self._scatter, self._mesh_item, self._frustum_lines, self._region_lines, self._region_handles):
+        for item in (self._scatter, self._mesh_item, self._frustum_lines):
             if item is not None:
                 item.setTransform(transform)
         for item, local in self._thumb_items:
@@ -358,7 +351,7 @@ class Viewport(QWidget):
         pts = self._model_points(mesh)
         self._spread = max(float(np.percentile(np.abs(pts), 98)) if pts is not None else 1.0, 1e-3)
 
-        if self.show_region and self._region is None:
+        if self.show_region and self._region_center is None:
             self._fit_region(mesh)
 
         self._draw_geometry(mesh)
@@ -399,9 +392,9 @@ class Viewport(QWidget):
         self._apply_model_transform()
 
     def _region_mask(self, points: np.ndarray) -> np.ndarray | None:
-        if self._region is None or points.size == 0:
+        if self._region_center is None or self._region_half is None or points.size == 0:
             return None
-        return points_in_hexahedron(points, self._region)
+        return points_in_box(self._model_to_display(points.astype(np.float64)), self._region_center, self._region_half)
 
     def _show_point_cloud(self, point_cloud: SparsePointCloud) -> None:
         xyz = self._to_model(np.asarray(point_cloud.xyz, dtype=np.float32))
@@ -642,6 +635,8 @@ class Viewport(QWidget):
         self._ring_axis = None
         self._update_gimbal()
         self.model_transform_changed.emit(self._model_rotation.tolist(), self._model_translation.tolist())
+        if self._region_center is not None:
+            self._draw_geometry()  # the object turned inside the region box
         return True
 
     # --------------------------------------------------------------- region
@@ -652,72 +647,99 @@ class Viewport(QWidget):
         pts = self._model_points(mesh)
         if pts is None:
             return
+        pts = self._model_to_display(pts.astype(np.float64))
         lo, hi = np.percentile(pts, 2, axis=0), np.percentile(pts, 98, axis=0)
-        center, half = (lo + hi) / 2.0, (hi - lo) * 0.55
-        self._region = (CORNER_SIGNS * half + center).astype(np.float32)
-        self.region_changed.emit(self._region.tolist())
+        self._region_center, self._region_half = (lo + hi) / 2.0, (hi - lo) * 0.55
+        self._emit_region()
+
+    def _emit_region(self) -> None:
+        if self._region_center is None or self._region_half is None:
+            self.region_changed.emit(None)
+            return
+        self.region_changed.emit((self._region_center.tolist(), (self._region_half * 2).tolist()))
+
+    def _region_handle_points(self) -> np.ndarray | None:
+        """8 corners then the center (display space)."""
+        if self._region_center is None or self._region_half is None:
+            return None
+        corners = CORNER_SIGNS * self._region_half + self._region_center
+        return np.vstack([corners, self._region_center[None, :]])
 
     def _update_region(self) -> None:
-        if self._region is None or not self.show_region:
+        handles = self._region_handle_points()
+        if handles is None or not self.show_region:
             for item in (self._region_lines, self._region_handles):
                 if item is not None:
                     item.hide()
             return
-        corners = self._region
+        corners = handles[:8]
         lines = np.array([corners[i] for edge in _BOX_EDGES for i in edge], dtype=np.float32)
+        colors = np.array([HANDLE_COLOR] * 8 + [MOVE_HANDLE_COLOR], dtype=np.float32)
+        sizes = np.array([11.0] * 8 + [14.0], dtype=np.float32)
         if self._region_lines is None:
             self._region_lines = gl.GLLinePlotItem(pos=lines, color=REGION_COLOR, width=2, mode="lines")
             self.gl_view.addItem(self._region_lines)
-            self._region_handles = gl.GLScatterPlotItem(pos=corners, color=HANDLE_COLOR, size=11.0, pxMode=True)
+            self._region_handles = gl.GLScatterPlotItem(pos=handles, color=colors, size=sizes, pxMode=True)
             self.gl_view.addItem(self._region_handles)
-            self._apply_model_transform()
         else:
             self._region_lines.setData(pos=lines)
-            self._region_handles.setData(pos=corners)
+            self._region_handles.setData(pos=handles, color=colors, size=sizes)
         self._region_lines.show()
         self._region_handles.show()
 
-    def _corner_drag_press(self, event) -> bool:
+    def _region_drag_press(self, event) -> bool:
         if not (
             self.show_region
-            and self._region is not None
+            and self._region_center is not None
+            and self._region_half is not None
             and event.button() == Qt.MouseButton.LeftButton
             and event.modifiers() == Qt.KeyboardModifier.NoModifier
         ):
             return False
-        screen = self._project_model_to_screen(self._region)
-        if screen is None:
-            return False
-        sx, sy, visible = screen
-        pos = event.position()
-        dist = np.hypot(sx - pos.x(), sy - pos.y())
-        dist[~visible] = np.inf
-        idx = int(np.argmin(dist))
-        if dist[idx] > HANDLE_PICK_RADIUS_PX:
-            return False
-        self._drag_corner = idx
+        handle: int | str | None = None
+        if self.tool_mode == "move_region":
+            handle = "move"
+        else:
+            screen = self._project_display_to_screen(self._region_handle_points())
+            if screen is None:
+                return False
+            sx, sy, visible = screen
+            pos = event.position()
+            dist = np.hypot(sx - pos.x(), sy - pos.y())
+            dist[~visible] = np.inf
+            idx = int(np.argmin(dist))
+            if dist[idx] > HANDLE_PICK_RADIUS_PX:
+                return False
+            handle = "move" if idx == 8 else idx
+        self._drag_handle = handle
         self._drag_start_mouse = event.position().toPoint()
-        self._drag_start_corner = self._region[idx].copy()
+        self._drag_start_center = self._region_center.copy()
+        self._drag_start_half = self._region_half.copy()
         return True
 
-    def _corner_drag_move(self, event) -> bool:
-        if self._drag_corner is None or self._drag_start_corner is None or self._region is None:
+    def _region_drag_move(self, event) -> bool:
+        if self._drag_handle is None:
             return False
         delta = event.position().toPoint() - self._drag_start_mouse
-        anchor_display = self._model_to_display(self._drag_start_corner[None, :].astype(np.float64))[0]
-        delta_display = self._screen_delta_to_display(anchor_display, delta.x(), delta.y())
-        delta_model = self._model_rotation.T @ delta_display
-        self._region[self._drag_corner] = (self._drag_start_corner + delta_model).astype(np.float32)
+        if self._drag_handle == "move":
+            shift = self._screen_delta_to_display(self._drag_start_center, delta.x(), delta.y())
+            self._region_center = self._drag_start_center + shift
+        else:
+            # Resize: the opposite corner stays put and the box stays a box.
+            signs = CORNER_SIGNS[self._drag_handle]
+            start_corner = self._drag_start_center + signs * self._drag_start_half
+            fixed = self._drag_start_center - signs * self._drag_start_half
+            moved = start_corner + self._screen_delta_to_display(start_corner, delta.x(), delta.y())
+            self._region_center = (fixed + moved) / 2.0
+            self._region_half = np.maximum(np.abs(moved - fixed) / 2.0, 1e-6)
         self._update_region()
         return True
 
-    def _corner_drag_release(self, event) -> bool:
-        if self._drag_corner is None:
+    def _region_drag_release(self, event) -> bool:
+        if self._drag_handle is None:
             return False
-        self._drag_corner = None
-        self._drag_start_corner = None
-        if self._region is not None:
-            self.region_changed.emit(self._region.tolist())
+        self._drag_handle = None
+        self._emit_region()
         self._draw_geometry()
         return True
 
@@ -834,15 +856,15 @@ class Viewport(QWidget):
                 self._delete_selected_points()
                 return True
         if etype == event.Type.MouseButtonPress and (
-            self._corner_drag_press(event) or self._ring_drag_press(event) or self._box_select_press(event)
+            self._region_drag_press(event) or self._ring_drag_press(event) or self._box_select_press(event)
         ):
             return True
         if etype == event.Type.MouseMove:
-            if self._corner_drag_move(event) or self._ring_drag_move(event) or self._box_select_move(event):
+            if self._region_drag_move(event) or self._ring_drag_move(event) or self._box_select_move(event):
                 return True
             self._schedule_gimbal_update()
         if etype == event.Type.MouseButtonRelease and (
-            self._corner_drag_release(event) or self._ring_drag_release(event) or self._box_select_release(event)
+            self._region_drag_release(event) or self._ring_drag_release(event) or self._box_select_release(event)
         ):
             return True
         if etype == event.Type.Wheel:
