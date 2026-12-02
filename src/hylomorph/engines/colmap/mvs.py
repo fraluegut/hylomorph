@@ -16,16 +16,18 @@ from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.engines.colmap.sfm import ProgressCallback, SparsePointCloud
 
-#: Longest-edge pixel size images are downscaled to before patch-match
-#: stereo, mirroring Metashape's Ultra/High/Medium/Low/Lowest quality
-#: presets. -1 means full resolution — COLMAP's own default, which on a
-#: modern 24MP+ camera photo set can take many minutes per image on a GPU.
-QUALITY_PRESETS: dict[str, int] = {
-    "Ultra": -1,
-    "High": 3200,
-    "Medium": 1600,
-    "Low": 800,
-    "Lowest": 400,
+#: (max_image_size, geom_consistency, num_iterations) per Metashape-style
+#: quality preset. Resolution alone isn't the main cost: COLMAP's default
+#: geom_consistency=True runs a *second* full sweep per image (photometric,
+#: then geometric refinement) at num_iterations=5 each — roughly double the
+#: work of a single photometric-only pass. Low/Lowest drop both, trading
+#: noisier depth maps for a real, not just resolution-scaled, speedup.
+QUALITY_PRESETS: dict[str, tuple[int, bool, int]] = {
+    "Ultra": (-1, True, 5),
+    "High": (3200, True, 5),
+    "Medium": (1600, True, 5),
+    "Low": (800, False, 3),
+    "Lowest": (400, False, 2),
 }
 
 
@@ -90,14 +92,27 @@ def dense_reconstruct(
         output_path=dense_dir, input_path=recon_dirs[0], image_path=workspace_dir / "images"
     )
 
-    report(f"Running patch-match stereo on the GPU (quality={settings.quality}) — one pass per image…")
+    max_image_size, geom_consistency, num_iterations = QUALITY_PRESETS.get(
+        settings.quality, QUALITY_PRESETS["High"]
+    )
+    report(
+        f"Running patch-match stereo on the GPU (quality={settings.quality}, "
+        f"geometric refinement {'on' if geom_consistency else 'off'}) — no per-image progress…"
+    )
     patch_match_options = pycolmap.PatchMatchOptions()
-    patch_match_options.max_image_size = QUALITY_PRESETS.get(settings.quality, -1)
+    patch_match_options.max_image_size = max_image_size
+    patch_match_options.geom_consistency = geom_consistency
+    patch_match_options.num_iterations = num_iterations
     pycolmap.patch_match_stereo(dense_dir, options=patch_match_options)
 
     report("Fusing per-image depth maps into a dense point cloud…")
     fused_path = dense_dir / "fused.ply"
-    fused = pycolmap.stereo_fusion(fused_path, dense_dir, input_type="geometric", output_type="PLY")
+    # Geometric-consistency depth maps only exist when that pass ran above —
+    # fusing "geometric" input without it silently produces zero points.
+    fusion_input_type = "geometric" if geom_consistency else "photometric"
+    fused = pycolmap.stereo_fusion(
+        fused_path, dense_dir, input_type=fusion_input_type, output_type="PLY"
+    )
 
     point_cloud = SparsePointCloud(
         xyz=[tuple(float(v) for v in pt.xyz) for pt in fused.points3D.values()],
