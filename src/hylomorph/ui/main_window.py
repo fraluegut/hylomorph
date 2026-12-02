@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import ClassVar
 
 from PySide6.QtCore import Qt, QThread
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QDockWidget,
     QFileDialog,
@@ -48,6 +49,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("Hylomorph Studio — Beyond Geometry")
         self.resize(1440, 900)
+        self.setAcceptDrops(True)
 
         self.viewport = Viewport()
         self.setCentralWidget(self.viewport)
@@ -283,14 +285,36 @@ class MainWindow(QMainWindow):
         )
         if not paths_str:
             return
+        self._import_photo_paths([Path(p) for p in paths_str])
+
+    IMAGE_SUFFIXES: ClassVar[set[str]] = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
+
+    def _import_photo_paths(self, paths: list[Path]) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
         try:
-            added = self.project.active_chunk.add_photos([Path(p) for p in paths_str])
+            added = self.project.active_chunk.add_photos(paths)
         except ImageImportError as exc:
             QMessageBox.warning(self, "Import failed", str(exc))
             return
         self.project.mark_dirty()
         logger.info("Imported %d photo(s)", len(added))
         self._refresh_all()
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        paths = [
+            Path(url.toLocalFile())
+            for url in event.mimeData().urls()
+            if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in self.IMAGE_SUFFIXES
+        ]
+        if not paths:
+            return
+        event.acceptProposedAction()
+        self._import_photo_paths(paths)
 
     def _run_stage(self, label: str, fn, args: tuple, on_succeeded) -> None:
         """Run an engine stage (align / dense / mesh) off the GUI thread.
