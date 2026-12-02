@@ -36,6 +36,24 @@ NUMPAD_VIEWS_CTRL: dict[int, tuple[float, float]] = {
 }
 NUMPAD_HOME_KEY = Qt.Key.Key_0  # restore the default perspective/iso view
 
+#: Which reconstructed axis is "up" -> rotation that maps it onto +Z, since
+#: COLMAP's reconstructions have no notion of a ground plane and the grid/
+#: numpad views here assume +Z is up. Values chosen so each is a proper
+#: rotation (det=+1), not a mirrored reflection.
+UP_AXIS_OPTIONS = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
+_UP_AXIS_ROTATIONS: dict[str, np.ndarray] = {
+    "+Z": np.eye(3),
+    "-Z": np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=np.float32),
+    "+X": np.array([[0, 0, -1], [0, 1, 0], [1, 0, 0]], dtype=np.float32),
+    "-X": np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], dtype=np.float32),
+    "+Y": np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float32),
+    "-Y": np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], dtype=np.float32),
+}
+
+
+def rotation_for_up_axis(up_axis: str) -> np.ndarray:
+    return _UP_AXIS_ROTATIONS.get(up_axis, _UP_AXIS_ROTATIONS["+Z"])
+
 
 class Viewport(QWidget):
     #: Emitted with local file paths when image files are dropped on the
@@ -64,6 +82,7 @@ class Viewport(QWidget):
         self._scatter: gl.GLScatterPlotItem | None = None
         self._mesh_item: gl.GLMeshItem | None = None
         self._grid_added = False
+        self._up_axis = "+Z"
 
         self._stack = QStackedLayout(self)
         self._stack.addWidget(self.caption)
@@ -75,6 +94,8 @@ class Viewport(QWidget):
             self._stack.setCurrentWidget(self.caption)
             self.caption.setText("No chunk loaded")
             return
+
+        self._up_axis = chunk.up_axis
 
         if chunk.photo_count == 0:
             self._stack.setCurrentWidget(self.caption)
@@ -98,6 +119,7 @@ class Viewport(QWidget):
 
     def _show_point_cloud(self, point_cloud: SparsePointCloud) -> None:
         xyz = np.asarray(point_cloud.xyz, dtype=np.float32)
+        xyz = xyz @ rotation_for_up_axis(self._up_axis).T
         center = xyz.mean(axis=0)
         xyz = xyz - center
 
@@ -136,6 +158,7 @@ class Viewport(QWidget):
             return False
 
         vertices = np.asarray(mesh.vertices, dtype=np.float32)
+        vertices = vertices @ rotation_for_up_axis(self._up_axis).T
         vertices = vertices - vertices.mean(axis=0)
         faces = np.asarray(mesh.triangles, dtype=np.int32)
         if not mesh.has_vertex_colors():

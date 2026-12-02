@@ -38,7 +38,7 @@ from hylomorph.ui.panels.photos_panel import PhotosPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
 from hylomorph.ui.panels.quality_panel import QualityPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
-from hylomorph.ui.viewport import Viewport
+from hylomorph.ui.viewport import UP_AXIS_OPTIONS, Viewport
 from hylomorph.ui.workers import StageWorker
 
 logger = logging.getLogger(__name__)
@@ -201,6 +201,11 @@ class MainWindow(QMainWindow):
         workflow_menu.addAction(self.act_build_mesh)
         for action in self.unimplemented_actions:
             workflow_menu.addAction(action)
+
+        tools_menu = menubar.addMenu("&Tools")
+        self.act_ground_plane = QAction("Define Ground Plane…", self)
+        self.act_ground_plane.triggered.connect(self._define_ground_plane)
+        tools_menu.addAction(self.act_ground_plane)
 
         ai_menu = menubar.addMenu("&AI")
         for action in self.experimental_menus:
@@ -545,6 +550,41 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
         return mvs.DenseSettings(quality=quality_box.currentText())
+
+    def _define_ground_plane(self) -> None:
+        """Set which reconstructed axis is "up", like Metashape's Define
+        Ground Plane — COLMAP's reconstructions have no notion of a ground
+        plane, so without this the grid and numpad views are arbitrary."""
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Define Ground Plane")
+        form = QFormLayout(dialog)
+
+        axis_box = QComboBox(dialog)
+        axis_box.addItems(UP_AXIS_OPTIONS)
+        axis_box.setCurrentText(chunk.up_axis)
+        axis_box.setToolTip(
+            "Which reconstructed axis points up in the real world. The "
+            "viewport's ground grid and numpad views (Front/Right/Top) are "
+            "rotated to match."
+        )
+        form.addRow("Up axis:", axis_box)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        chunk.up_axis = axis_box.currentText()
+        self.project.mark_dirty()
+        self._refresh_all()
 
     def _on_dense_succeeded(self, result: DenseResult) -> None:
         if self.project is None or self.project.active_chunk is None:

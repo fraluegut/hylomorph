@@ -47,6 +47,12 @@ class Chunk(BaseModel):
     mesh_face_count: int = 0
     mesh_path: str | None = None
 
+    #: Which reconstructed axis points "up" in the real world — COLMAP has
+    #: no notion of this, so the viewport's ground grid and numpad views
+    #: (which assume +Z is up) are wrong until the user sets it via
+    #: Tools > Define Ground Plane. One of +X, -X, +Y, -Y, +Z, -Z.
+    up_axis: str = "+Z"
+
     def add_photos(self, paths: list[Path]) -> list[Image]:
         """Import photographs into this chunk, reading EXIF metadata."""
         added: list[Image] = []
