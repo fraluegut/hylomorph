@@ -16,6 +16,18 @@ from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.engines.colmap.sfm import ProgressCallback, SparsePointCloud
 
+#: Longest-edge pixel size images are downscaled to before patch-match
+#: stereo, mirroring Metashape's Ultra/High/Medium/Low/Lowest quality
+#: presets. -1 means full resolution — COLMAP's own default, which on a
+#: modern 24MP+ camera photo set can take many minutes per image on a GPU.
+QUALITY_PRESETS: dict[str, int] = {
+    "Ultra": -1,
+    "High": 3200,
+    "Medium": 1600,
+    "Low": 800,
+    "Lowest": 400,
+}
+
 
 def is_available() -> bool:
     try:
@@ -26,6 +38,16 @@ def is_available() -> bool:
 
 
 @dataclass
+class DenseSettings:
+    """User-facing knob for patch-match stereo cost, mirroring Metashape's
+    dense-cloud Quality control — COLMAP's own default runs at full image
+    resolution, which is why dense reconstruction looked stuck for minutes
+    at a time with no way to trade quality for speed."""
+
+    quality: str = "High"
+
+
+@dataclass
 class DenseResult:
     point_count: int
     fused_ply_path: Path
@@ -33,7 +55,10 @@ class DenseResult:
 
 
 def dense_reconstruct(
-    chunk: Chunk, workspace_dir: Path, progress: ProgressCallback | None = None
+    chunk: Chunk,
+    workspace_dir: Path,
+    progress: ProgressCallback | None = None,
+    settings: DenseSettings | None = None,
 ) -> DenseResult:
     """Run COLMAP dense stereo on an already-aligned chunk.
 
@@ -42,6 +67,7 @@ def dense_reconstruct(
     `chunk.dense_cloud_status` and `chunk.dense_point_count` in place.
     """
     report = progress or (lambda _msg: None)
+    settings = settings or DenseSettings()
 
     if not is_available():
         raise EngineNotAvailableError(
@@ -64,8 +90,10 @@ def dense_reconstruct(
         output_path=dense_dir, input_path=recon_dirs[0], image_path=workspace_dir / "images"
     )
 
-    report("Running patch-match stereo on the GPU — one pass per image…")
-    pycolmap.patch_match_stereo(dense_dir)
+    report(f"Running patch-match stereo on the GPU (quality={settings.quality}) — one pass per image…")
+    patch_match_options = pycolmap.PatchMatchOptions()
+    patch_match_options.max_image_size = QUALITY_PRESETS.get(settings.quality, -1)
+    pycolmap.patch_match_stereo(dense_dir, options=patch_match_options)
 
     report("Fusing per-image depth maps into a dense point cloud…")
     fused_path = dense_dir / "fused.ply"

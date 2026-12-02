@@ -3,6 +3,10 @@
 **Beyond Geometry.** Open-source photogrammetry, 3D reconstruction, semantic
 segmentation, material identification and physics-ready model preparation.
 
+
+cd /root/dev/hylomorph
+uv run hylomorph
+
 ## Status
 
 Early MVP. Working end to end on real photos:
@@ -22,10 +26,10 @@ Not implemented yet, and their menu entries say so (visible, disabled,
 never faked): camera optimization, mesh refinement, texturing, semantic
 segmentation, material intelligence, simulation.
 
-On first launch the app opens with a small bundled demo project (18 photos
-from COLMAP's public "South Building" sample set, see
-`src/hylomorph/resources/sample_photos/SOURCE.md`) so you can run the whole
-pipeline — align, dense cloud, mesh — without supplying your own photos.
+On first launch the app opens with a bundled demo project (110 photos of a
+handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
+you can run the whole pipeline — align, dense cloud, mesh — without
+supplying your own photos.
 
 ## Requirements
 

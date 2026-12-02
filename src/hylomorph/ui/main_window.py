@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
         """Startup default: a fresh project preloaded with the bundled demo
         photo set, so the app shows real, working import/EXIF/viewport
         behaviour immediately instead of an empty shell."""
-        self.project = Project.new("South Building (sample)")
+        self.project = Project.new("Handled Object (sample)")
         samples = sample_photo_paths()
         if samples:
             try:
@@ -501,13 +501,50 @@ class MainWindow(QMainWindow):
         if chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
             QMessageBox.information(self, "Build Dense Cloud", "Align photos first.")
             return
+        settings = self._ask_dense_settings()
+        if settings is None:
+            return
         workspace = self.project.processing_dir / "sparse" / chunk.id
         self._run_stage(
             f"Building dense cloud for {chunk.name}",
             mvs.dense_reconstruct,
             (chunk, workspace),
             self._on_dense_succeeded,
+            kwargs={"settings": settings},
         )
+
+    def _ask_dense_settings(self) -> mvs.DenseSettings | None:
+        """Metashape-style Quality prompt before dense reconstruction.
+
+        COLMAP's own default runs patch-match stereo at full image
+        resolution with no way to trade it for speed — on a modern 24MP+
+        camera that can mean many minutes per photo even on a fast GPU,
+        with no prompt ever offered to lower it.
+        """
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Build Dense Cloud")
+        form = QFormLayout(dialog)
+
+        quality_box = QComboBox(dialog)
+        quality_box.addItems(list(mvs.QUALITY_PRESETS.keys()))
+        quality_box.setCurrentText("High")
+        quality_box.setToolTip(
+            "Higher quality keeps more image resolution during stereo matching — "
+            "much slower per photo, especially on 20MP+ cameras. Medium or Low is "
+            "usually enough to judge a reconstruction quickly."
+        )
+        form.addRow("Quality:", quality_box)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return mvs.DenseSettings(quality=quality_box.currentText())
 
     def _on_dense_succeeded(self, result: DenseResult) -> None:
         if self.project is None or self.project.active_chunk is None:
