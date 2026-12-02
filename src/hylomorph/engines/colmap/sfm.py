@@ -18,6 +18,17 @@ from hylomorph.core.image import AlignmentStatus
 
 ProgressCallback = Callable[[str], None]
 
+#: Longest-edge pixel size images are downscaled to before feature extraction,
+#: mirroring Metashape's Highest/High/Medium/Low/Lowest accuracy presets.
+#: -1 means no downscale (original resolution).
+ACCURACY_PRESETS: dict[str, int] = {
+    "Highest": -1,
+    "High": 3200,
+    "Medium": 1600,
+    "Low": 800,
+    "Lowest": 400,
+}
+
 
 def is_available() -> bool:
     try:
@@ -25,6 +36,17 @@ def is_available() -> bool:
     except ImportError:
         return False
     return True
+
+
+@dataclass
+class AlignmentSettings:
+    """User-facing knobs for feature extraction, mirroring Metashape's
+    Accuracy and Key point limit controls — sparse photo sets with a flat,
+    low-texture subject need more features per image than COLMAP's defaults
+    give them, or alignment silently produces a near-empty point cloud."""
+
+    accuracy: str = "High"
+    max_num_features: int = 8192
 
 
 @dataclass
@@ -49,7 +71,10 @@ class AlignmentResult:
 
 
 def align_photos(
-    chunk: Chunk, workspace_dir: Path, progress: ProgressCallback | None = None
+    chunk: Chunk,
+    workspace_dir: Path,
+    progress: ProgressCallback | None = None,
+    settings: AlignmentSettings | None = None,
 ) -> AlignmentResult:
     """Run COLMAP feature extraction, matching and incremental SfM.
 
@@ -60,6 +85,7 @@ def align_photos(
     not log on its own so it stays usable from both the GUI and a future CLI.
     """
     report = progress or (lambda _msg: None)
+    settings = settings or AlignmentSettings()
 
     if not is_available():
         raise EngineNotAvailableError(
@@ -77,8 +103,14 @@ def align_photos(
     sparse_path = workspace_dir / "sparse"
     sparse_path.mkdir(exist_ok=True)
 
-    report("Extracting SIFT features…")
-    pycolmap.extract_features(database_path, image_dir)
+    report(
+        f"Extracting SIFT features (accuracy={settings.accuracy}, "
+        f"max {settings.max_num_features} points/photo)…"
+    )
+    extraction_options = pycolmap.FeatureExtractionOptions()
+    extraction_options.max_image_size = ACCURACY_PRESETS.get(settings.accuracy, -1)
+    extraction_options.sift.max_num_features = settings.max_num_features
+    pycolmap.extract_features(database_path, image_dir, extraction_options=extraction_options)
 
     report("Matching features across all image pairs (exhaustive)…")
     pycolmap.match_exhaustive(database_path)

@@ -9,11 +9,16 @@ from typing import ClassVar
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDockWidget,
     QFileDialog,
+    QFormLayout,
     QMainWindow,
     QMessageBox,
     QProgressDialog,
+    QSpinBox,
     QTabWidget,
 )
 
@@ -316,7 +321,7 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
         self._import_photo_paths(paths)
 
-    def _run_stage(self, label: str, fn, args: tuple, on_succeeded) -> None:
+    def _run_stage(self, label: str, fn, args: tuple, on_succeeded, kwargs: dict | None = None) -> None:
         """Run an engine stage (align / dense / mesh) off the GUI thread.
 
         Makes it unmistakable that something is happening, not frozen: an
@@ -340,7 +345,7 @@ class MainWindow(QMainWindow):
         self._progress.show()
 
         self._stage_thread = QThread(self)
-        self._stage_worker = StageWorker(fn, *args)
+        self._stage_worker = StageWorker(fn, *args, **(kwargs or {}))
         self._stage_worker.moveToThread(self._stage_thread)
 
         self._stage_thread.started.connect(self._stage_worker.run)
@@ -375,12 +380,57 @@ class MainWindow(QMainWindow):
         if chunk.photo_count == 0:
             QMessageBox.information(self, "Align Photos", "Import photos before aligning.")
             return
+        settings = self._ask_alignment_settings()
+        if settings is None:
+            return
         workspace = self.project.processing_dir / "sparse" / chunk.id
         self._run_stage(
             f"Aligning {chunk.photo_count} photo(s) in {chunk.name}",
             sfm.align_photos,
             (chunk, workspace),
             self._on_align_succeeded,
+            kwargs={"settings": settings},
+        )
+
+    def _ask_alignment_settings(self) -> sfm.AlignmentSettings | None:
+        """Metashape-style accuracy / key-point-limit prompt before aligning.
+
+        COLMAP's defaults (max_num_features=8192, full resolution) still miss
+        most points on a sparse, low-overlap or low-texture photo set, and
+        there was previously no way to raise the per-photo feature budget
+        without editing code.
+        """
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Align Photos")
+        form = QFormLayout(dialog)
+
+        accuracy_box = QComboBox(dialog)
+        accuracy_box.addItems(list(sfm.ACCURACY_PRESETS.keys()))
+        accuracy_box.setCurrentText("High")
+        accuracy_box.setToolTip(
+            "Higher accuracy keeps more image resolution before feature "
+            "extraction — slower, but finds more tie points."
+        )
+        form.addRow("Accuracy:", accuracy_box)
+
+        features_box = QSpinBox(dialog)
+        features_box.setRange(1024, 65536)
+        features_box.setSingleStep(1024)
+        features_box.setValue(8192)
+        features_box.setToolTip("Maximum key points extracted per photo (COLMAP default: 8192).")
+        form.addRow("Key point limit:", features_box)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return sfm.AlignmentSettings(
+            accuracy=accuracy_box.currentText(), max_num_features=features_box.value()
         )
 
     def _on_align_succeeded(self, result: AlignmentResult) -> None:
