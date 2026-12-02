@@ -59,6 +59,19 @@ class SparsePointCloud:
 
 
 @dataclass
+class CameraPose:
+    """One aligned photo's pose, in COLMAP world coordinates (camera axes:
+    x right, y down, z forward), for drawing camera frustums."""
+
+    image_name: str
+    center: tuple[float, float, float]
+    world_from_cam: list[list[float]]  # 3x3 rotation
+    width: int
+    height: int
+    focal: float
+
+
+@dataclass
 class AlignmentResult:
     cameras_aligned: int
     cameras_total: int
@@ -69,6 +82,26 @@ class AlignmentResult:
     mean_track_length: float = 0.0
     points_per_image: dict[str, int] = field(default_factory=dict)
     point_cloud: SparsePointCloud = field(default_factory=SparsePointCloud)
+    camera_poses: list[CameraPose] = field(default_factory=list)
+
+
+def _camera_poses(reconstruction) -> list[CameraPose]:
+    poses = []
+    for img in reconstruction.images.values():
+        cam_from_world = img.cam_from_world()
+        world_from_cam = cam_from_world.rotation.matrix().T
+        cam = img.camera
+        poses.append(
+            CameraPose(
+                image_name=img.name,
+                center=tuple(float(v) for v in img.projection_center()),
+                world_from_cam=world_from_cam.tolist(),
+                width=int(cam.width),
+                height=int(cam.height),
+                focal=float(cam.mean_focal_length()),
+            )
+        )
+    return poses
 
 
 def align_photos(
@@ -185,6 +218,7 @@ def align_photos(
         mean_track_length=statistics.fmean(track_lengths) if track_lengths else 0.0,
         points_per_image=points_per_image,
         point_cloud=point_cloud,
+        camera_poses=_camera_poses(best),
     )
 
 

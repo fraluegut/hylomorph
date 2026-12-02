@@ -34,7 +34,7 @@ from hylomorph.core.exceptions import ImageImportError, ProjectError
 from hylomorph.core.project import Project
 from hylomorph.engines.colmap import mvs, sfm
 from hylomorph.engines.colmap.mvs import DenseResult
-from hylomorph.engines.colmap.sfm import AlignmentResult, SparsePointCloud
+from hylomorph.engines.colmap.sfm import AlignmentResult, CameraPose, SparsePointCloud
 from hylomorph.reconstruction import meshing
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
         self._progress_determinate: bool = False
         self._progress_stage_start: float = 0.0
         self._sparse_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> sparse cloud
+        self._camera_poses: dict[str, list[CameraPose]] = {}  # chunk id -> aligned camera poses
         self._dense_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> dense cloud
 
         self.setWindowTitle("Hylomorph Studio — Beyond Geometry")
@@ -70,6 +71,7 @@ class MainWindow(QMainWindow):
         self.viewport = Viewport()
         self.viewport.files_dropped.connect(self._import_photo_paths)
         self.viewport.points_delete_requested.connect(self._delete_points)
+        self.viewport.region_changed.connect(self._on_region_changed)
         self.setCentralWidget(self.viewport)
 
         self.workspace_panel = WorkspacePanel()
@@ -197,6 +199,18 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_exit)
 
         view_menu = menubar.addMenu("&View")
+        for label, shortcut, kwarg in (
+            ("Show Cameras", "C", "cameras"),
+            ("Show Trackball", "T", "trackball"),
+            ("Show Region", "R", "region"),
+        ):
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.setShortcut(QKeySequence(shortcut))
+            action.toggled.connect(lambda checked, k=kwarg: self.viewport.set_overlay_visibility(**{k: checked}))
+            view_menu.addAction(action)
+        view_menu.addSeparator()
         for dock in self._docks.values():
             view_menu.addAction(dock.toggleViewAction())
 
@@ -499,7 +513,13 @@ class MainWindow(QMainWindow):
         if self.project is None or self.project.active_chunk is None:
             return
         self.project.mark_dirty()
-        self._sparse_clouds[self.project.active_chunk.id] = result.point_cloud
+        chunk = self.project.active_chunk
+        self._sparse_clouds[chunk.id] = result.point_cloud
+        self._camera_poses[chunk.id] = result.camera_poses
+        # A new alignment has a new arbitrary coordinate frame — the old
+        # region box no longer means anything in it.
+        chunk.roi_center = None
+        chunk.roi_size = None
         logger.info(
             "Aligned %d/%d cameras, %d sparse points",
             result.cameras_aligned,
@@ -597,23 +617,13 @@ class MainWindow(QMainWindow):
         self._refresh_all()
 
     def _set_region_of_interest(self) -> None:
-        """Numeric bounding-box clip for the viewport, like Metashape's
-        Resize Region — a drag-handle gizmo is future work; this sets the
-        same center/size numerically and renders the wireframe box."""
+        """Numeric version of the region box — the same center/size the
+        viewport's draggable corner handles edit, for exact values."""
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
 
-        from hylomorph.ui.viewport import rotation_for_up_axis
-
-        cloud = self._dense_clouds.get(chunk.id) or self._sparse_clouds.get(chunk.id)
-        default_center, default_size = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
-        if cloud and cloud.xyz:
-            xyz = np.asarray(cloud.xyz, dtype=np.float32) @ rotation_for_up_axis(chunk.up_axis).T
-            xyz = xyz - xyz.mean(axis=0)
-            mins, maxs = xyz.min(axis=0), xyz.max(axis=0)
-            default_center = tuple(float(v) for v in (mins + maxs) / 2.0)
-            default_size = tuple(float(v) for v in (maxs - mins))
+        default_center, default_size = self.viewport.current_bounds() or ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
 
         dialog = QDialog(self)
         dialog.setWindowTitle("Set Region of Interest")
@@ -741,6 +751,17 @@ class MainWindow(QMainWindow):
             "intelligence.",
         )
 
+    def _on_region_changed(self, center: tuple[float, ...] | None, size: tuple[float, ...] | None) -> None:
+        """Persist a region box edited inside the viewport (corner drag or
+        first-time fit). Deliberately no _refresh_all: the viewport has
+        already redrawn, and this can fire from within its own refresh."""
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        chunk.roi_center = center
+        chunk.roi_size = size
+        self.project.mark_dirty()
+
     def _delete_points(self, indices: list[int]) -> None:
         """Permanently remove box-selected points (Ctrl+drag then Delete in
         the viewport) from whichever cloud is currently displayed — dense
@@ -770,6 +791,6 @@ class MainWindow(QMainWindow):
         self.workspace_panel.refresh(self.project)
         self.photos_panel.refresh(chunk)
         self.quality_panel.refresh(chunk)
-        self.viewport.refresh(chunk, point_cloud)
+        self.viewport.refresh(chunk, point_cloud, self._camera_poses.get(chunk.id) if chunk else None)
         self.properties_panel.clear()
         self._update_action_states()

@@ -31,6 +31,21 @@ handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
 you can run the whole pipeline — align, dense cloud, mesh — without
 supplying your own photos.
 
+## Viewport controls
+
+| Action | Control |
+| --- | --- |
+| Orbit / pan / zoom | Left-drag / middle- or right-drag / wheel |
+| Front, Right, Top view | Numpad 1, 3, 7 (Ctrl for Back, Left, Bottom) |
+| Default perspective | Numpad 0 |
+| Resize region box | Drag a white corner handle |
+| Box-select points | Ctrl + left-drag |
+| Delete selected points | Delete |
+| Toggle cameras / trackball / region | C / T / R (View menu) |
+
+Click the viewport first so it has keyboard focus. Cameras appear once
+photos are aligned, drawn as frustums with the photo's thumbnail.
+
 ## Requirements
 
 - Python 3.12+
