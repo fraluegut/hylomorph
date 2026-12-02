@@ -21,6 +21,21 @@ from hylomorph.engines.colmap.sfm import SparsePointCloud
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
+#: Blender-style numpad view shortcuts: key -> (elevation, azimuth). Z is up
+#: here (matches the ground-plane grid), so "front" looks along -Y and "top"
+#: looks straight down the Z axis.
+NUMPAD_VIEWS: dict[int, tuple[float, float]] = {
+    Qt.Key.Key_1: (0, -90),  # Front
+    Qt.Key.Key_3: (0, 0),  # Right
+    Qt.Key.Key_7: (90, -90),  # Top
+}
+NUMPAD_VIEWS_CTRL: dict[int, tuple[float, float]] = {
+    Qt.Key.Key_1: (0, 90),  # Back
+    Qt.Key.Key_3: (0, 180),  # Left
+    Qt.Key.Key_7: (-90, -90),  # Bottom
+}
+NUMPAD_HOME_KEY = Qt.Key.Key_0  # restore the default perspective/iso view
+
 
 class Viewport(QWidget):
     #: Emitted with local file paths when image files are dropped on the
@@ -41,9 +56,11 @@ class Viewport(QWidget):
 
         self.gl_view = gl.GLViewWidget()
         self.gl_view.setAcceptDrops(True)
+        self.gl_view.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.gl_view.installEventFilter(self)
         self.gl_view.setBackgroundColor("#14171B")
-        self.gl_view.setCameraPosition(distance=10)
+        self.gl_view.setCameraPosition(distance=10, elevation=30, azimuth=45)
+        self._home_view = (30.0, 45.0)
         self._scatter: gl.GLScatterPlotItem | None = None
         self._mesh_item: gl.GLMeshItem | None = None
         self._grid_added = False
@@ -153,7 +170,22 @@ class Viewport(QWidget):
             if event.type() == event.Type.Drop:
                 self.dropEvent(event)
                 return event.isAccepted()
+            if event.type() == event.Type.KeyPress and self._handle_numpad_view(event):
+                return True
         return super().eventFilter(watched, event)
+
+    def _handle_numpad_view(self, event) -> bool:
+        key = event.key()
+        if key == NUMPAD_HOME_KEY:
+            elevation, azimuth = self._home_view
+        elif event.modifiers() & Qt.KeyboardModifier.ControlModifier and key in NUMPAD_VIEWS_CTRL:
+            elevation, azimuth = NUMPAD_VIEWS_CTRL[key]
+        elif key in NUMPAD_VIEWS:
+            elevation, azimuth = NUMPAD_VIEWS[key]
+        else:
+            return False
+        self.gl_view.setCameraPosition(elevation=elevation, azimuth=azimuth)
+        return True
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
