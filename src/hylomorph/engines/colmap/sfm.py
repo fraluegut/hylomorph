@@ -1,0 +1,93 @@
+"""Structure-from-Motion via PyCOLMAP: feature extraction, matching, mapping.
+
+Requires the optional `colmap` extra (`pip install hylomorph[colmap]`), which
+in turn needs a working COLMAP/PyCOLMAP installation with its native
+dependencies. `is_available()` must be checked before calling `align_photos`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from hylomorph.core.chunk import Chunk
+from hylomorph.core.exceptions import EngineNotAvailableError
+from hylomorph.core.image import AlignmentStatus
+
+
+def is_available() -> bool:
+    try:
+        import pycolmap  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+@dataclass
+class AlignmentResult:
+    cameras_aligned: int
+    cameras_total: int
+    sparse_point_count: int
+    database_path: Path
+    sparse_path: Path
+
+
+def align_photos(chunk: Chunk, workspace_dir: Path) -> AlignmentResult:
+    """Run COLMAP feature extraction, matching and incremental SfM.
+
+    `workspace_dir` is the chunk's data directory (project_data/sparse/<chunk_id>).
+    Mutates `chunk.images[*].alignment_status` and `chunk.camera_count_aligned`
+    in place based on the reconstructed cameras.
+    """
+    if not is_available():
+        raise EngineNotAvailableError(
+            "pycolmap is not installed. Install it with: pip install hylomorph[colmap]"
+        )
+    import pycolmap
+
+    if chunk.photo_count == 0:
+        raise ValueError("Chunk has no photos to align")
+
+    workspace_dir.mkdir(parents=True, exist_ok=True)
+    database_path = workspace_dir / "database.db"
+    image_dir = _stage_images(chunk, workspace_dir / "images")
+    sparse_path = workspace_dir / "sparse"
+    sparse_path.mkdir(exist_ok=True)
+
+    pycolmap.extract_features(database_path, image_dir)
+    pycolmap.match_exhaustive(database_path)
+    reconstructions = pycolmap.incremental_mapping(database_path, image_dir, sparse_path)
+
+    if not reconstructions:
+        for image in chunk.images.values():
+            image.alignment_status = AlignmentStatus.FAILED
+        return AlignmentResult(0, chunk.photo_count, 0, database_path, sparse_path)
+
+    best = max(reconstructions.values(), key=lambda rec: rec.num_reg_images())
+    aligned_names = {img.name for img in best.images.values()}
+
+    for image in chunk.images.values():
+        image.alignment_status = (
+            AlignmentStatus.ALIGNED if image.path.name in aligned_names else AlignmentStatus.FAILED
+        )
+
+    chunk.camera_count_aligned = len(aligned_names)
+    chunk.sparse_point_count = best.num_points3D()
+
+    return AlignmentResult(
+        cameras_aligned=len(aligned_names),
+        cameras_total=chunk.photo_count,
+        sparse_point_count=best.num_points3D(),
+        database_path=database_path,
+        sparse_path=sparse_path,
+    )
+
+
+def _stage_images(chunk: Chunk, image_dir: Path) -> Path:
+    """COLMAP needs all images in one directory; symlink them there."""
+    image_dir.mkdir(parents=True, exist_ok=True)
+    for image in chunk.images.values():
+        link = image_dir / image.path.name
+        if not link.exists():
+            link.symlink_to(image.path.resolve())
+    return image_dir
