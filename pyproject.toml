@@ -30,6 +30,9 @@ hylomorph = "hylomorph.cli.main:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"hylomorph.resources" = ["sample_photos/*.JPG", "sample_photos/*.md"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

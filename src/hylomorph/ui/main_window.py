@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from hylomorph.core.exceptions import EngineNotAvailableError, ImageImportError, ProjectError
 from hylomorph.core.project import Project
 from hylomorph.engines.colmap import sfm
+from hylomorph.resources import sample_photo_paths
 from hylomorph.ui.panels.console_panel import ConsolePanel
 from hylomorph.ui.panels.photos_panel import PhotosPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
@@ -54,7 +55,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
         logger.info("Hylomorph Studio started")
 
-        self._new_project()
+        self._new_project_with_sample_data()
 
     # -- layout ---------------------------------------------------------
 
@@ -196,6 +197,21 @@ class MainWindow(QMainWindow):
 
     def _new_project(self) -> None:
         self.project = Project.new()
+        self._refresh_all()
+        self.statusBar().showMessage(f"New project: {self.project.name}")
+
+    def _new_project_with_sample_data(self) -> None:
+        """Startup default: a fresh project preloaded with the bundled demo
+        photo set, so the app shows real, working import/EXIF/viewport
+        behaviour immediately instead of an empty shell."""
+        self.project = Project.new("South Building (sample)")
+        samples = sample_photo_paths()
+        if samples:
+            try:
+                added = self.project.active_chunk.add_photos(samples)
+                logger.info("Loaded %d bundled sample photo(s)", len(added))
+            except ImageImportError as exc:
+                logger.warning("Could not load bundled sample photos: %s", exc)
         self._refresh_all()
         self.statusBar().showMessage(f"New project: {self.project.name}")
 
