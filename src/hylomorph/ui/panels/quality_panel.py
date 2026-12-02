@@ -84,6 +84,12 @@ class QualityPanel(QWidget):
                 lines.append("Mesh: building…")
             elif chunk.mesh_status == ReconstructionStatus.FAILED:
                 lines.append("Mesh: failed")
+            if chunk.texture_status == ReconstructionStatus.BUILT:
+                lines.append(f"Texture: {chunk.texture_size}x{chunk.texture_size} — {chunk.texture_dir}/model.obj")
+            elif chunk.texture_status == ReconstructionStatus.BUILDING:
+                lines.append("Texture: building…")
+            elif chunk.texture_status == ReconstructionStatus.FAILED:
+                lines.append("Texture: failed")
             self.summary_label.setText("\n".join(lines))
 
         images = sorted(chunk.images.values(), key=lambda img: img.name)

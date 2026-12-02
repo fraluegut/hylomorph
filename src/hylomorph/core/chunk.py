@@ -47,6 +47,11 @@ class Chunk(BaseModel):
     mesh_face_count: int = 0
     mesh_path: str | None = None
 
+    texture_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
+    texture_size: int = 0
+    #: Folder with model.obj / model.mtl / texture.png / viewport.npz.
+    texture_dir: str | None = None
+
     #: Which reconstructed axis points "up" in the real world — COLMAP has
     #: no notion of this, so the viewport's ground grid and numpad views
     #: (which assume +Z is up) are wrong until the user sets it via

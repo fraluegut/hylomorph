@@ -35,7 +35,7 @@ from hylomorph.core.project import Project
 from hylomorph.engines.colmap import mvs, sfm
 from hylomorph.engines.colmap.mvs import DenseResult
 from hylomorph.engines.colmap.sfm import AlignmentResult, CameraPose, SparsePointCloud
-from hylomorph.reconstruction import meshing
+from hylomorph.reconstruction import meshing, texturing
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
 from hylomorph.ui.icons import icon
@@ -165,7 +165,7 @@ class MainWindow(QMainWindow):
         self.act_build_dense = make("Build Point Cloud…", self._build_dense_cloud, "point_cloud")
         self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
         not_yet = "Not implemented yet"
-        self.act_build_texture = make("Build Texture…", icon_name="build_texture", tip=not_yet, enabled=False)
+        self.act_build_texture = make("Build Texture…", self._build_texture, "build_texture")
         self.unimplemented_workflow = [
             make(label, tip=not_yet, enabled=False)
             for label in ("Build Tiled Model…", "Build DEM…", "Build Orthomosaic…", "Build Panorama…")
@@ -210,6 +210,10 @@ class MainWindow(QMainWindow):
         self.act_show_region = overlay("Resize Region", "region", "R", "region",
                                        "Show/resize region — drag a corner, or the orange center to move")
         self.act_show_cameras = overlay("Show Cameras", "show_cameras", "C", "cameras", "Show Cameras")
+        self.act_show_texture = make("Model Textured", icon_name="textured", shortcut="X",
+                                     tip="Show the model textured (off: solid colours)", checkable=True)
+        self.act_show_texture.setChecked(True)
+        self.act_show_texture.toggled.connect(self.viewport.set_show_texture)
         self.act_reset_region = make("Reset Region", self.viewport.reset_region,
                                      tip="Fit the region to the reconstruction again")
 
@@ -256,7 +260,7 @@ class MainWindow(QMainWindow):
         predefined = view_menu.addMenu("Predefined Views")
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
-        view_menu.addActions([self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
+        view_menu.addActions([self.act_show_texture, self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
         view_menu.addSeparator()
         panes = view_menu.addMenu("Panes")
         for dock in self._docks.values():
@@ -308,7 +312,7 @@ class MainWindow(QMainWindow):
             [self.act_delete],
             [self.act_zoom_in, self.act_zoom_out, self.act_reset_view],
             [self.view_actions["top"], self.view_actions["front"]],
-            [self.act_show_cameras],
+            [self.act_show_texture, self.act_show_cameras],
         ]
         for i, group in enumerate(groups):
             if i:
@@ -506,6 +510,12 @@ class MainWindow(QMainWindow):
 
     def _on_stage_failed(self, label: str, message: str) -> None:
         logger.error("%s failed: %s", label, message)
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is not None:
+            for field in ("sparse_cloud_status", "dense_cloud_status", "mesh_status", "texture_status"):
+                if getattr(chunk, field) == ReconstructionStatus.BUILDING:
+                    setattr(chunk, field, ReconstructionStatus.FAILED)
+            self._refresh_all()
         QMessageBox.critical(self, f"{label} failed", message)
 
     def _on_stage_finished(self) -> None:
@@ -597,6 +607,7 @@ class MainWindow(QMainWindow):
         chunk.region_size = None
         chunk.model_rotation = [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
         chunk.model_translation = [0.0, 0.0, 0.0]
+        chunk.texture_status = ReconstructionStatus.NOT_BUILT
         logger.info(
             "Aligned %d/%d cameras, %d sparse points",
             result.cameras_aligned,
@@ -773,14 +784,89 @@ class MainWindow(QMainWindow):
     def _on_mesh_succeeded(self, result: MeshResult) -> None:
         if self.project is None:
             return
+        if self.project.active_chunk is not None:
+            # The old texture's UVs belong to the previous mesh.
+            self.project.active_chunk.texture_status = ReconstructionStatus.NOT_BUILT
         self.project.mark_dirty()
         logger.info("Mesh: %d vertices, %d faces", result.vertex_count, result.face_count)
         self._refresh_all()
         self.bottom_tabs.setCurrentWidget(self.quality_panel)
 
+    def _build_texture(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        if chunk.mesh_status != ReconstructionStatus.BUILT or not chunk.mesh_path:
+            QMessageBox.information(self, "Build Texture", "Build the model first.")
+            return
+        settings = self._ask_texture_settings()
+        if settings is None:
+            return
+        self._run_stage(
+            f"Building texture for {chunk.name}",
+            texturing.build_texture,
+            (
+                chunk,
+                Path(chunk.mesh_path),
+                self.project.processing_dir / "sparse" / chunk.id,
+                self.project.processing_dir / "textures" / chunk.id,
+            ),
+            self._on_texture_succeeded,
+            kwargs={"settings": settings},
+        )
+
+    def _ask_texture_settings(self) -> texturing.TextureSettings | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Build Texture")
+        form = QFormLayout(dialog)
+        mapping = QComboBox(dialog)
+        mapping.addItem("Generic")
+        mapping.setEnabled(False)
+        form.addRow("Mapping mode:", mapping)
+        blending = QComboBox(dialog)
+        blending.addItem("Mosaic (best photo per face)")
+        blending.setEnabled(False)
+        blending.setToolTip("Average and other blending modes are not implemented yet")
+        form.addRow("Blending mode:", blending)
+        size_box = QComboBox(dialog)
+        for size in texturing.TEXTURE_SIZES:
+            size_box.addItem(f"{size} x {size}", size)
+        size_box.setCurrentIndex(texturing.TEXTURE_SIZES.index(4096))
+        size_box.setToolTip("Bigger keeps more photo detail; 8192 needs ~256 MB of video memory")
+        form.addRow("Texture size:", size_box)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return texturing.TextureSettings(texture_size=int(size_box.currentData()))
+
+    def _on_texture_succeeded(self, result: texturing.TextureResult) -> None:
+        if self.project is None:
+            return
+        self.project.mark_dirty()
+        logger.info(
+            "Texture: %dx%d, %d patches, %.1f%% of faces seen — exported to %s",
+            result.texture_size,
+            result.texture_size,
+            result.chart_count,
+            result.textured_face_fraction * 100,
+            result.output_dir / texturing.OBJ_NAME,
+        )
+        self.act_show_texture.setChecked(True)
+        self._refresh_all()
+
     def _set_workflow_actions_enabled(self, enabled: bool) -> None:
         for action in (
-            self.act_import_photos, self.act_add_folder, self.act_align, self.act_build_dense, self.act_build_mesh
+            self.act_import_photos,
+            self.act_add_folder,
+            self.act_align,
+            self.act_build_dense,
+            self.act_build_mesh,
+            self.act_build_texture,
         ):
             action.setEnabled(enabled)
         if enabled:
@@ -818,6 +904,15 @@ class MainWindow(QMainWindow):
             self.act_build_mesh.setToolTip("Build a dense cloud first")
         else:
             self.act_build_mesh.setToolTip("Screened Poisson surface reconstruction")
+
+        mesh_built = chunk is not None and chunk.mesh_status == ReconstructionStatus.BUILT and sparse_built
+        self.act_build_texture.setEnabled(texturing.is_available() and mesh_built)
+        if not texturing.is_available():
+            self.act_build_texture.setToolTip("Requires Open3D and pycolmap — pip install hylomorph[mesh,colmap]")
+        elif not mesh_built:
+            self.act_build_texture.setToolTip("Build Model first")
+        else:
+            self.act_build_texture.setToolTip("Texture the model from the aligned photos (mosaic)")
 
     def _show_about(self) -> None:
         QMessageBox.about(

@@ -71,7 +71,12 @@ class WorkspacePanel(QWidget):
                 f"Mesh ({chunk.mesh_face_count:,} faces) — {suffix(chunk.mesh_status)}",
                 chunk.mesh_status == ReconstructionStatus.BUILT,
             ),
-            ("Texture — not built", False),
+            (
+                f"Texture ({chunk.texture_size}x{chunk.texture_size}) — {suffix(chunk.texture_status)}"
+                if chunk.texture_status == ReconstructionStatus.BUILT
+                else f"Texture — {suffix(chunk.texture_status)}",
+                chunk.texture_status == ReconstructionStatus.BUILT,
+            ),
             ("Materials — not built", False),
         ]
 

@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QLabel, QRubberBand, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import CameraPose, SparsePointCloud
+from hylomorph.ui.textured_mesh_item import GLTexturedMeshItem
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
@@ -156,6 +157,11 @@ class Viewport(QWidget):
         self._fitted_key: tuple | None = None
         self._source_cloud: SparsePointCloud | None = None
         self._source_mesh_path: str | None = None
+        self._source_texture_dir: str | None = None
+        self._texture_cache: tuple[str, np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._uploaded_texture_dir: str | None = None
+        #: Textured model view (when a texture is built) vs. solid colours.
+        self.show_texture = True
         self._camera_poses: list[CameraPose] = []
         self._image_paths: dict[str, Path] = {}
         self._thumb_cache: dict[str, np.ndarray] = {}
@@ -166,6 +172,7 @@ class Viewport(QWidget):
         # gimbal and region stay in display space.
         self._scatter: gl.GLScatterPlotItem | None = None
         self._mesh_item: gl.GLMeshItem | None = None
+        self._tex_item: GLTexturedMeshItem | None = None
         self._grid: gl.GLGridItem | None = None
         self._frustum_lines: gl.GLLinePlotItem | None = None
         self._thumb_items: list[tuple[gl.GLImageItem, np.ndarray]] = []  # (item, local->model)
@@ -232,6 +239,11 @@ class Viewport(QWidget):
         if cloud is not None and not cloud.xyz:
             cloud = None
         self._source_mesh_path = mesh_path
+        self._source_texture_dir = (
+            chunk.texture_dir
+            if mesh_path is not None and chunk.texture_status == ReconstructionStatus.BUILT
+            else None
+        )
         self._source_cloud = cloud
         if self._render_geometry(key=(chunk.id, chunk.up_axis, mesh_path, id(cloud))):
             return
@@ -327,7 +339,7 @@ class Viewport(QWidget):
     def _apply_model_transform(self) -> None:
         matrix = self._model_matrix()
         transform = Transform3D(*matrix.flatten().tolist())
-        for item in (self._scatter, self._mesh_item, self._frustum_lines):
+        for item in (self._scatter, self._mesh_item, self._tex_item, self._frustum_lines):
             if item is not None:
                 item.setTransform(transform)
         for item, local in self._thumb_items:
@@ -386,7 +398,8 @@ class Viewport(QWidget):
         if mesh is None and self._source_mesh_path:
             mesh = self._load_mesh(self._source_mesh_path)
         if mesh is not None:
-            self._show_mesh(*mesh)
+            if not (self.show_texture and self._source_texture_dir and self._show_textured(mesh)):
+                self._show_mesh(*mesh)
         elif self._source_cloud is not None:
             self._show_point_cloud(self._source_cloud)
         self._apply_model_transform()
@@ -417,8 +430,9 @@ class Viewport(QWidget):
         else:
             self._scatter.setData(pos=xyz, color=rgba, size=4.0)
         self._scatter.show()
-        if self._mesh_item is not None:
-            self._mesh_item.hide()
+        for item in (self._mesh_item, self._tex_item):
+            if item is not None:
+                item.hide()
 
     @staticmethod
     def _load_mesh(mesh_path: str) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
@@ -460,8 +474,57 @@ class Viewport(QWidget):
         else:
             self._mesh_item.setMeshData(meshdata=mesh_data)
         self._mesh_item.show()
-        if self._scatter is not None:
-            self._scatter.hide()
+        for item in (self._scatter, self._tex_item):
+            if item is not None:
+                item.hide()
+
+    def set_show_texture(self, show: bool) -> None:
+        self.show_texture = show
+        self._draw_geometry()
+
+    def _show_textured(self, mesh: tuple) -> bool:
+        """Draw the textured model; False (caller falls back to solid) if
+        its files are missing or no longer match the mesh."""
+        directory = self._source_texture_dir
+        if directory is None:
+            return False
+        if self._texture_cache is None or self._texture_cache[0] != directory:
+            try:
+                data = np.load(Path(directory) / "viewport.npz")
+                self._texture_cache = (directory, data["vertices"], data["faces"], data["uvs"])
+            except (OSError, KeyError, ValueError):
+                return False
+        _, vertices, faces, uvs = self._texture_cache
+        if vertices.shape[0] != mesh[0].shape[0]:
+            return False  # the mesh was rebuilt after texturing
+
+        self._displayed_xyz = None
+        self._selected_mask = None
+        vertices = self._to_model(vertices)
+        vertex_mask = self._region_mask(vertices)
+        if vertex_mask is not None:
+            keep = vertex_mask[faces].all(axis=1)
+            faces, uvs = faces[keep], uvs[keep]
+        corner_uvs = uvs.reshape(-1, 2).copy()
+        corner_uvs[:, 1] = 1.0 - corner_uvs[:, 1]  # OBJ v-up -> image rows
+
+        if self._tex_item is None:
+            self._tex_item = GLTexturedMeshItem()
+            self.gl_view.addItem(self._tex_item)
+        if self._uploaded_texture_dir != directory:
+            image = QImage(str(Path(directory) / "texture.png")).convertToFormat(QImage.Format.Format_RGBA8888)
+            if image.isNull():
+                return False
+            w, h = image.width(), image.height()
+            pixels = np.frombuffer(image.constBits(), dtype=np.uint8, count=w * h * 4).reshape(h, w, 4)
+            self._tex_item.setTexture(pixels.copy())
+            self._uploaded_texture_dir = directory
+        self._tex_item.setMesh(vertices[faces].reshape(-1, 3), corner_uvs)
+        self._tex_item.show()
+        for item in (self._scatter, self._mesh_item):
+            if item is not None:
+                item.hide()
+        return True
 
     # -------------------------------------------------------------- cameras
 

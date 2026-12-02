@@ -21,9 +21,16 @@ Early MVP. Working end to end on real photos:
   all, not just a slower one.
 - **Build Model** — screened Poisson surface reconstruction via Open3D.
   Needs the `mesh` extra.
+- **Build Texture** — Metashape-style mosaic texturing: per face, the
+  photo that sees it best (occlusion-tested by ray casting), smoothed into
+  larger patches and packed into a 2048–8192 px atlas. Exports
+  `model.obj` + `model.mtl` + `texture.png` (Blender-ready) and shows the
+  textured model in the viewport (X toggles textured/solid). No colour
+  levelling between photos yet, so exposure seams can show; faces no photo
+  sees stay flat grey.
 
 Not implemented yet, and their menu entries say so (visible, disabled,
-never faked): camera optimization, mesh refinement, texturing, semantic
+never faked): camera optimization, mesh refinement, texture colour levelling, semantic
 segmentation, material intelligence, simulation.
 
 On first launch the app opens with a bundled demo project (110 photos of a
