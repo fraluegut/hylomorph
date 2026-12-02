@@ -43,7 +43,7 @@ from hylomorph.ui.panels.photos_panel import PhotosPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
 from hylomorph.ui.panels.quality_panel import QualityPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
-from hylomorph.ui.viewport import UP_AXIS_OPTIONS, Viewport
+from hylomorph.ui.viewport import CORNER_SIGNS, UP_AXIS_OPTIONS, Viewport
 from hylomorph.ui.workers import StageWorker
 
 logger = logging.getLogger(__name__)
@@ -72,6 +72,7 @@ class MainWindow(QMainWindow):
         self.viewport.files_dropped.connect(self._import_photo_paths)
         self.viewport.points_delete_requested.connect(self._delete_points)
         self.viewport.region_changed.connect(self._on_region_changed)
+        self.viewport.model_transform_changed.connect(self._on_model_transform_changed)
         self.setCentralWidget(self.viewport)
 
         self.workspace_panel = WorkspacePanel()
@@ -517,9 +518,10 @@ class MainWindow(QMainWindow):
         self._sparse_clouds[chunk.id] = result.point_cloud
         self._camera_poses[chunk.id] = result.camera_poses
         # A new alignment has a new arbitrary coordinate frame — the old
-        # region box no longer means anything in it.
-        chunk.roi_center = None
-        chunk.roi_size = None
+        # region and object orientation no longer mean anything in it.
+        chunk.region_corners = None
+        chunk.model_rotation = [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
+        chunk.model_translation = [0.0, 0.0, 0.0]
         logger.info(
             "Aligned %d/%d cameras, %d sparse points",
             result.cameras_aligned,
@@ -617,24 +619,23 @@ class MainWindow(QMainWindow):
         self._refresh_all()
 
     def _set_region_of_interest(self) -> None:
-        """Numeric version of the region box — the same center/size the
-        viewport's draggable corner handles edit, for exact values."""
+        """Numeric version of the region: sets it to an exact axis-aligned
+        box (model space). Corners moved individually in the viewport are
+        shown here as their bounding box and replaced by it on OK."""
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
 
-        default_center, default_size = self.viewport.current_bounds() or ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+        center, size = self.viewport.current_bounds() or ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
 
         dialog = QDialog(self)
         dialog.setWindowTitle("Set Region of Interest")
         form = QFormLayout(dialog)
 
         enabled_box = QCheckBox("Clip viewport to this box", dialog)
-        enabled_box.setChecked(chunk.roi_center is not None)
+        enabled_box.setChecked(chunk.region_corners is not None)
         form.addRow(enabled_box)
 
-        center = chunk.roi_center or default_center
-        size = chunk.roi_size or default_size
         center_spins = [QDoubleSpinBox(dialog) for _ in range(3)]
         size_spins = [QDoubleSpinBox(dialog) for _ in range(3)]
         center_row, size_row = QHBoxLayout(), QHBoxLayout()
@@ -662,11 +663,11 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         if enabled_box.isChecked():
-            chunk.roi_center = tuple(s.value() for s in center_spins)
-            chunk.roi_size = tuple(s.value() for s in size_spins)
+            c = np.array([s.value() for s in center_spins])
+            half = np.array([s.value() for s in size_spins]) / 2.0
+            chunk.region_corners = (CORNER_SIGNS * half + c).tolist()
         else:
-            chunk.roi_center = None
-            chunk.roi_size = None
+            chunk.region_corners = None
         self.project.mark_dirty()
         self._refresh_all()
 
@@ -751,15 +752,21 @@ class MainWindow(QMainWindow):
             "intelligence.",
         )
 
-    def _on_region_changed(self, center: tuple[float, ...] | None, size: tuple[float, ...] | None) -> None:
-        """Persist a region box edited inside the viewport (corner drag or
+    def _on_region_changed(self, corners: list[list[float]] | None) -> None:
+        """Persist a region edited inside the viewport (corner drag or
         first-time fit). Deliberately no _refresh_all: the viewport has
         already redrawn, and this can fire from within its own refresh."""
         if self.project is None or self.project.active_chunk is None:
             return
+        self.project.active_chunk.region_corners = corners
+        self.project.mark_dirty()
+
+    def _on_model_transform_changed(self, rotation: list[list[float]], translation: list[float]) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
         chunk = self.project.active_chunk
-        chunk.roi_center = center
-        chunk.roi_size = size
+        chunk.model_rotation = rotation
+        chunk.model_translation = translation
         self.project.mark_dirty()
 
     def _delete_points(self, indices: list[int]) -> None:
