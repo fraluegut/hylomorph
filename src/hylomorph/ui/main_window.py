@@ -11,17 +11,21 @@ from typing import ClassVar
 from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDockWidget,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QHBoxLayout,
     QMainWindow,
     QMessageBox,
     QProgressDialog,
     QSpinBox,
     QTabWidget,
+    QWidget,
 )
 
 from hylomorph.core.chunk import ReconstructionStatus
@@ -206,6 +210,10 @@ class MainWindow(QMainWindow):
         self.act_ground_plane = QAction("Define Ground Plane…", self)
         self.act_ground_plane.triggered.connect(self._define_ground_plane)
         tools_menu.addAction(self.act_ground_plane)
+
+        self.act_roi = QAction("Set Region of Interest…", self)
+        self.act_roi.triggered.connect(self._set_region_of_interest)
+        tools_menu.addAction(self.act_roi)
 
         ai_menu = menubar.addMenu("&AI")
         for action in self.experimental_menus:
@@ -583,6 +591,72 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         chunk.up_axis = axis_box.currentText()
+        self.project.mark_dirty()
+        self._refresh_all()
+
+    def _set_region_of_interest(self) -> None:
+        """Numeric bounding-box clip for the viewport, like Metashape's
+        Resize Region — a drag-handle gizmo is future work; this sets the
+        same center/size numerically and renders the wireframe box."""
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+
+        import numpy as np
+
+        from hylomorph.ui.viewport import rotation_for_up_axis
+
+        cloud = self._dense_clouds.get(chunk.id) or self._sparse_clouds.get(chunk.id)
+        default_center, default_size = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
+        if cloud and cloud.xyz:
+            xyz = np.asarray(cloud.xyz, dtype=np.float32) @ rotation_for_up_axis(chunk.up_axis).T
+            xyz = xyz - xyz.mean(axis=0)
+            mins, maxs = xyz.min(axis=0), xyz.max(axis=0)
+            default_center = tuple(float(v) for v in (mins + maxs) / 2.0)
+            default_size = tuple(float(v) for v in (maxs - mins))
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Set Region of Interest")
+        form = QFormLayout(dialog)
+
+        enabled_box = QCheckBox("Clip viewport to this box", dialog)
+        enabled_box.setChecked(chunk.roi_center is not None)
+        form.addRow(enabled_box)
+
+        center = chunk.roi_center or default_center
+        size = chunk.roi_size or default_size
+        center_spins = [QDoubleSpinBox(dialog) for _ in range(3)]
+        size_spins = [QDoubleSpinBox(dialog) for _ in range(3)]
+        center_row, size_row = QHBoxLayout(), QHBoxLayout()
+        for spin, value, row in (
+            *zip(center_spins, center, [center_row] * 3, strict=True),
+            *zip(size_spins, size, [size_row] * 3, strict=True),
+        ):
+            spin.setRange(-1e6, 1e6)
+            spin.setDecimals(3)
+            spin.setValue(value)
+            row.addWidget(spin)
+        center_widget, size_widget = QWidget(dialog), QWidget(dialog)
+        center_widget.setLayout(center_row)
+        size_widget.setLayout(size_row)
+        form.addRow("Center (X, Y, Z):", center_widget)
+        form.addRow("Size (X, Y, Z):", size_widget)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if enabled_box.isChecked():
+            chunk.roi_center = tuple(s.value() for s in center_spins)
+            chunk.roi_size = tuple(s.value() for s in size_spins)
+        else:
+            chunk.roi_center = None
+            chunk.roi_size = None
         self.project.mark_dirty()
         self._refresh_all()
 

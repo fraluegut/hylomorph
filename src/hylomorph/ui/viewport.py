@@ -83,6 +83,8 @@ class Viewport(QWidget):
         self._mesh_item: gl.GLMeshItem | None = None
         self._grid_added = False
         self._up_axis = "+Z"
+        self._roi: tuple[np.ndarray, np.ndarray] | None = None  # (center, size)
+        self._roi_box: gl.GLLinePlotItem | None = None
 
         self._stack = QStackedLayout(self)
         self._stack.addWidget(self.caption)
@@ -96,6 +98,11 @@ class Viewport(QWidget):
             return
 
         self._up_axis = chunk.up_axis
+        self._roi = (
+            (np.array(chunk.roi_center, dtype=np.float32), np.array(chunk.roi_size, dtype=np.float32))
+            if chunk.roi_center is not None and chunk.roi_size is not None
+            else None
+        )
 
         if chunk.photo_count == 0:
             self._stack.setCurrentWidget(self.caption)
@@ -126,6 +133,10 @@ class Viewport(QWidget):
         rgb = np.asarray(point_cloud.rgb, dtype=np.float32) / 255.0
         rgba = np.concatenate([rgb, np.ones((rgb.shape[0], 1), dtype=np.float32)], axis=1)
 
+        mask = self._roi_mask(xyz)
+        if mask is not None:
+            xyz, rgba = xyz[mask], rgba[mask]
+
         if self._scatter is None:
             self._scatter = gl.GLScatterPlotItem(pos=xyz, color=rgba, size=4.0, pxMode=True)
             self.gl_view.addItem(self._scatter)
@@ -134,6 +145,8 @@ class Viewport(QWidget):
         self._scatter.show()
         if self._mesh_item is not None:
             self._mesh_item.hide()
+
+        self._update_roi_box()
 
         if not self._grid_added:
             grid = gl.GLGridItem()
@@ -169,6 +182,11 @@ class Viewport(QWidget):
             [face_colors, np.ones((face_colors.shape[0], 1), dtype=np.float32)], axis=1
         )
 
+        vertex_mask = self._roi_mask(vertices)
+        if vertex_mask is not None:
+            face_mask = vertex_mask[faces].all(axis=1)
+            faces, face_colors = faces[face_mask], face_colors[face_mask]
+
         mesh_data = gl.MeshData(vertexes=vertices, faces=faces, faceColors=face_colors)
         if self._mesh_item is None:
             self._mesh_item = gl.GLMeshItem(
@@ -180,10 +198,40 @@ class Viewport(QWidget):
         if self._scatter is not None:
             self._scatter.hide()
 
+        self._update_roi_box()
+
         spread = float(np.abs(vertices).max()) if vertices.size else 5.0
         self.gl_view.setCameraPosition(distance=max(spread * 2.5, 1.0))
         self._stack.setCurrentWidget(self.gl_view)
         return True
+
+    def _roi_mask(self, points: np.ndarray) -> np.ndarray | None:
+        if self._roi is None or points.size == 0:
+            return None
+        center, size = self._roi
+        half = size / 2.0
+        return np.all(np.abs(points - center) <= half, axis=1)
+
+    def _update_roi_box(self) -> None:
+        if self._roi is None:
+            if self._roi_box is not None:
+                self._roi_box.hide()
+            return
+        center, size = self._roi
+        half = size / 2.0
+        corners = np.array(
+            [[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], dtype=np.float32
+        ) * half + center
+        # 12 edges of the box, as a single connected line strip with jumps
+        # (pyqtgraph draws consecutive-only lines, so repeat shared corners).
+        idx = [0, 1, 3, 2, 0, 4, 5, 7, 6, 4, 5, 1, 3, 7, 6, 2]
+        path = corners[idx]
+        if self._roi_box is None:
+            self._roi_box = gl.GLLinePlotItem(pos=path, color=(0.3, 0.75, 0.68, 1.0), width=2, mode="line_strip")
+            self.gl_view.addItem(self._roi_box)
+        else:
+            self._roi_box.setData(pos=path)
+        self._roi_box.show()
 
     def eventFilter(self, watched, event) -> bool:
         if watched is self.gl_view:

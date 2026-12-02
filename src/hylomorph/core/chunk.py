@@ -53,6 +53,13 @@ class Chunk(BaseModel):
     #: Tools > Define Ground Plane. One of +X, -X, +Y, -Y, +Z, -Z.
     up_axis: str = "+Z"
 
+    #: Axis-aligned region of interest (in the viewport's displayed,
+    #: ground-plane-rotated and centered space) that clips what the
+    #: viewport shows — set via Tools > Set Region of Interest. None means
+    #: no clipping. Does not yet affect align/dense/mesh, only display.
+    roi_center: tuple[float, float, float] | None = None
+    roi_size: tuple[float, float, float] | None = None
+
     def add_photos(self, paths: list[Path]) -> list[Image]:
         """Import photographs into this chunk, reading EXIF metadata."""
         added: list[Image] = []
