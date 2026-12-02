@@ -5,17 +5,27 @@ segmentation, material identification and physics-ready model preparation.
 
 ## Status
 
-Early MVP: project management, photo import with EXIF, a dockable PySide6
-UI, and an optional COLMAP-backed alignment step (requires the `colmap`
-extra and a working PyCOLMAP install). Dense reconstruction, meshing,
-texturing and material intelligence are not implemented yet — their menu
-entries are visible but disabled rather than faked.
+Early MVP. Working end to end on real photos:
 
-On first launch the app opens with a small bundled demo project (14 photos
+- Project management (`.hyl` format), photo import with EXIF, a dockable
+  PySide6 UI.
+- **Align Photos** — COLMAP feature extraction, matching and incremental
+  SfM (sparse cloud). Needs the `colmap` extra.
+- **Build Dense Cloud** — COLMAP patch-match stereo + fusion on the GPU.
+  Needs a CUDA-enabled PyCOLMAP build (the `colmap-cuda` extra) and an
+  NVIDIA GPU — the plain `pycolmap` wheel has no dense-stereo support at
+  all, not just a slower one.
+- **Build Mesh** — screened Poisson surface reconstruction via Open3D.
+  Needs the `mesh` extra.
+
+Not implemented yet, and their menu entries say so (visible, disabled,
+never faked): camera optimization, mesh refinement, texturing, semantic
+segmentation, material intelligence, simulation.
+
+On first launch the app opens with a small bundled demo project (18 photos
 from COLMAP's public "South Building" sample set, see
-`src/hylomorph/resources/sample_photos/SOURCE.md`) so you can see import,
-EXIF reading and the workspace/photos panels working without supplying
-your own photos.
+`src/hylomorph/resources/sample_photos/SOURCE.md`) so you can run the whole
+pipeline — align, dense cloud, mesh — without supplying your own photos.
 
 ## Requirements
 
@@ -37,15 +47,18 @@ uv run hylomorph  # launches the GUI
 dependency set. `uv run` executes inside that environment without needing
 to manually activate it (equivalent to `source .venv/bin/activate && hylomorph`).
 
-To also enable real COLMAP-backed photo alignment (Workflow > Align Photos):
+To enable the reconstruction stages (each menu entry is disabled with a
+tooltip explaining what it needs until its extra is installed):
 
 ```bash
-uv sync --extra colmap
+uv sync --extra colmap        # Align Photos (CPU, any platform)
+uv sync --extra colmap-cuda   # also Build Dense Cloud (needs an NVIDIA GPU;
+                               # conflicts with the colmap extra — pick one)
+uv sync --extra mesh          # also Build Mesh (Open3D, CPU, any platform)
 ```
 
-This needs `pycolmap`'s native dependencies to be installable on your
-platform; without it the menu entry stays visible but disabled, with a
-tooltip explaining why.
+`colmap` and `colmap-cuda` both provide the `pycolmap` import but are
+different PyPI distributions — install one or the other, not both.
 
 ## Development
 
