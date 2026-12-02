@@ -7,11 +7,12 @@ dependencies. `is_available()` must be checked before calling `align_photos`.
 
 from __future__ import annotations
 
+import statistics
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from hylomorph.core.chunk import Chunk
+from hylomorph.core.chunk import Chunk, SparseCloudStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.core.image import AlignmentStatus
 
@@ -27,12 +28,24 @@ def is_available() -> bool:
 
 
 @dataclass
+class SparsePointCloud:
+    """XYZ + RGB sparse points, for display only — not persisted on the Chunk."""
+
+    xyz: list[tuple[float, float, float]] = field(default_factory=list)
+    rgb: list[tuple[int, int, int]] = field(default_factory=list)
+
+
+@dataclass
 class AlignmentResult:
     cameras_aligned: int
     cameras_total: int
     sparse_point_count: int
     database_path: Path
     sparse_path: Path
+    mean_reprojection_error: float = 0.0
+    mean_track_length: float = 0.0
+    points_per_image: dict[str, int] = field(default_factory=dict)
+    point_cloud: SparsePointCloud = field(default_factory=SparsePointCloud)
 
 
 def align_photos(
@@ -77,6 +90,7 @@ def align_photos(
         report("No reconstruction produced — alignment failed for all cameras.")
         for image in chunk.images.values():
             image.alignment_status = AlignmentStatus.FAILED
+        chunk.sparse_cloud_status = SparseCloudStatus.FAILED
         return AlignmentResult(0, chunk.photo_count, 0, database_path, sparse_path)
 
     best = max(reconstructions.values(), key=lambda rec: rec.num_reg_images())
@@ -87,12 +101,29 @@ def align_photos(
             AlignmentStatus.ALIGNED if image.path.name in aligned_names else AlignmentStatus.FAILED
         )
 
+    points_per_image = {img.name: img.num_points3D for img in best.images.values()}
+    for image in chunk.images.values():
+        image.feature_count = points_per_image.get(image.path.name, 0)
+
+    errors = [pt.error for pt in best.points3D.values()]
+    track_lengths = [pt.track.length() for pt in best.points3D.values()]
+    point_cloud = SparsePointCloud(
+        xyz=[tuple(float(v) for v in pt.xyz) for pt in best.points3D.values()],
+        rgb=[tuple(int(c) for c in pt.color) for pt in best.points3D.values()],
+    )
+
     chunk.camera_count_aligned = len(aligned_names)
     chunk.sparse_point_count = best.num_points3D()
+    chunk.mean_reprojection_error = statistics.fmean(errors) if errors else 0.0
+    chunk.mean_track_length = statistics.fmean(track_lengths) if track_lengths else 0.0
+    chunk.sparse_cloud_status = SparseCloudStatus.BUILT
 
     report(
         f"Done: {len(aligned_names)}/{chunk.photo_count} cameras aligned, "
-        f"{best.num_points3D():,} sparse points."
+        f"{best.num_points3D():,} sparse points, "
+        f"mean reprojection error {statistics.fmean(errors):.2f}px."
+        if errors
+        else f"Done: {len(aligned_names)}/{chunk.photo_count} cameras aligned, 0 points."
     )
 
     return AlignmentResult(
@@ -101,6 +132,10 @@ def align_photos(
         sparse_point_count=best.num_points3D(),
         database_path=database_path,
         sparse_path=sparse_path,
+        mean_reprojection_error=statistics.fmean(errors) if errors else 0.0,
+        mean_track_length=statistics.fmean(track_lengths) if track_lengths else 0.0,
+        points_per_image=points_per_image,
+        point_cloud=point_cloud,
     )
 
 

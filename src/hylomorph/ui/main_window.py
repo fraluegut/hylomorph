@@ -19,11 +19,12 @@ from PySide6.QtWidgets import (
 from hylomorph.core.exceptions import ImageImportError, ProjectError
 from hylomorph.core.project import Project
 from hylomorph.engines.colmap import sfm
-from hylomorph.engines.colmap.sfm import AlignmentResult
+from hylomorph.engines.colmap.sfm import AlignmentResult, SparsePointCloud
 from hylomorph.resources import sample_photo_paths
 from hylomorph.ui.panels.console_panel import ConsolePanel
 from hylomorph.ui.panels.photos_panel import PhotosPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
+from hylomorph.ui.panels.quality_panel import QualityPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
 from hylomorph.ui.viewport import Viewport
 from hylomorph.ui.workers import AlignWorker
@@ -38,6 +39,7 @@ class MainWindow(QMainWindow):
         self._align_thread: QThread | None = None
         self._align_worker: AlignWorker | None = None
         self._progress: QProgressDialog | None = None
+        self._point_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> sparse cloud
 
         self.setWindowTitle("Hylomorph Studio — Beyond Geometry")
         self.resize(1440, 900)
@@ -48,6 +50,7 @@ class MainWindow(QMainWindow):
         self.workspace_panel = WorkspacePanel()
         self.properties_panel = PropertiesPanel()
         self.photos_panel = PhotosPanel()
+        self.quality_panel = QualityPanel()
         self.console_panel = ConsolePanel()
         self.console_panel.install_as_root_handler()
 
@@ -75,6 +78,7 @@ class MainWindow(QMainWindow):
 
         self.bottom_tabs = QTabWidget()
         self.bottom_tabs.addTab(self.photos_panel, "Photos")
+        self.bottom_tabs.addTab(self.quality_panel, "Quality")
         self.bottom_tabs.addTab(self.console_panel, "Console")
         bottom_dock = QDockWidget("Dock", self)
         bottom_dock.setWidget(self.bottom_tabs)
@@ -320,8 +324,10 @@ class MainWindow(QMainWindow):
         self._align_thread.start()
 
     def _on_align_succeeded(self, result: AlignmentResult) -> None:
-        if self.project is not None:
-            self.project.mark_dirty()
+        if self.project is None or self.project.active_chunk is None:
+            return
+        self.project.mark_dirty()
+        self._point_clouds[self.project.active_chunk.id] = result.point_cloud
         logger.info(
             "Aligned %d/%d cameras, %d sparse points",
             result.cameras_aligned,
@@ -329,6 +335,7 @@ class MainWindow(QMainWindow):
             result.sparse_point_count,
         )
         self._refresh_all()
+        self.bottom_tabs.setCurrentWidget(self.quality_panel)
 
     def _on_align_failed(self, message: str) -> None:
         logger.error("Alignment failed: %s", message)
@@ -358,7 +365,9 @@ class MainWindow(QMainWindow):
 
     def _refresh_all(self) -> None:
         chunk = self.project.active_chunk if self.project else None
+        point_cloud = self._point_clouds.get(chunk.id) if chunk else None
         self.workspace_panel.refresh(self.project)
         self.photos_panel.refresh(chunk)
-        self.viewport.refresh(chunk)
+        self.quality_panel.refresh(chunk)
+        self.viewport.refresh(chunk, point_cloud)
         self.properties_panel.clear()

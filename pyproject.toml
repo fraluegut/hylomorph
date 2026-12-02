@@ -13,6 +13,8 @@ dependencies = [
     "PySide6>=6.7",
     "pydantic>=2.7",
     "exifread>=3.0",
+    "pyqtgraph>=0.14.0",
+    "pyopengl>=3.1.10",
 ]
 
 [project.optional-dependencies]

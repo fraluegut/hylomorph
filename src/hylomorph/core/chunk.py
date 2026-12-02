@@ -28,6 +28,8 @@ class Chunk(BaseModel):
     sparse_cloud_status: SparseCloudStatus = SparseCloudStatus.NOT_BUILT
     sparse_point_count: int = 0
     camera_count_aligned: int = 0
+    mean_reprojection_error: float = 0.0
+    mean_track_length: float = 0.0
 
     def add_photos(self, paths: list[Path]) -> list[Image]:
         """Import photographs into this chunk, reading EXIF metadata."""
