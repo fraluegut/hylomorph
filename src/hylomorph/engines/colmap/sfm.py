@@ -18,10 +18,11 @@ from typing import Self
 
 import numpy as np
 
-from hylomorph.core.chunk import Chunk, ReconstructionStatus
+from hylomorph.core.chunk import Chunk, PhotoSet, ReconstructionStatus, staged_names
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.core.image import AlignmentStatus, Image
 from hylomorph.core.paths import is_slow_mount
+from hylomorph.engines.cancel import CancelToken, check, colmap_token
 
 ProgressCallback = Callable[[str], None]
 
@@ -82,6 +83,8 @@ class SparsePointCloud:
     xyz: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), dtype=np.float64))
     rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), dtype=np.uint8))
     normals: np.ndarray | None = None
+    #: COLMAP point3D ids (tie points only), to delete points from the model.
+    ids: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         self.xyz = np.asarray(self.xyz, dtype=np.float64).reshape(-1, 3)
@@ -90,6 +93,10 @@ class SparsePointCloud:
             self.normals = np.asarray(self.normals, dtype=np.float64).reshape(-1, 3)
             if self.normals.shape[0] != self.xyz.shape[0]:
                 self.normals = None
+        if self.ids is not None:
+            self.ids = np.asarray(self.ids, dtype=np.int64).reshape(-1)
+            if self.ids.shape[0] != self.xyz.shape[0]:
+                self.ids = None
 
     def __len__(self) -> int:
         return int(self.xyz.shape[0])
@@ -100,6 +107,7 @@ class SparsePointCloud:
             xyz=self.xyz[selector],
             rgb=self.rgb[selector],
             normals=self.normals[selector] if self.normals is not None else None,
+            ids=self.ids[selector] if self.ids is not None else None,
         )
 
 
@@ -123,6 +131,9 @@ class AlignmentResult:
     sparse_point_count: int
     database_path: Path
     sparse_path: Path
+    #: The model in use (sparse_path/0) and the photo folder it was computed from.
+    model_dir: Path | None = None
+    image_dir: Path | None = None
     mean_reprojection_error: float = 0.0
     mean_track_length: float = 0.0
     points_per_image: dict[str, int] = field(default_factory=dict)
@@ -130,27 +141,43 @@ class AlignmentResult:
     camera_poses: list[CameraPose] = field(default_factory=list)
 
 
-def staged_names(chunk: Chunk) -> dict[str, str]:
-    """Image id -> file name used inside the COLMAP workspace.
-
-    COLMAP needs every photo in one folder, so two photos with the same
-    file name from different folders (DSC_0001.JPG from two cameras or
-    two days) would collide; those get their image id as a prefix.
-    """
-    counts: dict[str, int] = {}
-    for image in chunk.images.values():
-        counts[image.path.name] = counts.get(image.path.name, 0) + 1
-    return {
-        image.id: image.path.name if counts[image.path.name] == 1 else f"{image.id}_{image.path.name}"
-        for image in chunk.images.values()
-    }
+def _points_of(reconstruction) -> SparsePointCloud:
+    items = list(reconstruction.points3D.items())
+    return SparsePointCloud(
+        xyz=np.array([pt.xyz for _, pt in items], dtype=np.float64).reshape(-1, 3),
+        rgb=np.array([pt.color for _, pt in items], dtype=np.uint8).reshape(-1, 3),
+        ids=np.array([pid for pid, _ in items], dtype=np.int64),
+    )
 
 
-def best_model_dir(workspace_dir: Path) -> Path | None:
-    """The sparse model dense stereo and texturing should use.
-    `align_photos` keeps only the best model, written to sparse/0."""
-    model = workspace_dir / "sparse" / "0"
-    return model if model.is_dir() else None
+def load_alignment(model_dir: Path) -> tuple[SparsePointCloud, list[CameraPose]] | None:
+    """Tie points and camera poses of a saved COLMAP model (when a project
+    is reopened or an undo goes back to it), or None if it's not on disk."""
+    if not model_dir.is_dir() or not is_available():
+        return None
+    import pycolmap
+
+    try:
+        reconstruction = pycolmap.Reconstruction(model_dir)
+    except Exception:  # noqa: BLE001 — a damaged model just means "not available"
+        return None
+    return _points_of(reconstruction), _camera_poses(reconstruction)
+
+
+def write_without_points(model_dir: Path, point_ids: np.ndarray, output_dir: Path) -> int:
+    """Copy of the model in `model_dir` minus the given tie points, written
+    to `output_dir` (the original model stays as it was, for undo)."""
+    import pycolmap
+
+    reconstruction = pycolmap.Reconstruction(model_dir)
+    removed = 0
+    for pid in np.asarray(point_ids, dtype=np.int64).tolist():
+        if reconstruction.exists_point3D(pid):
+            reconstruction.delete_point3D(pid)
+            removed += 1
+    output_dir.mkdir(parents=True, exist_ok=True)
+    reconstruction.write(output_dir)
+    return removed
 
 
 def _camera_poses(reconstruction) -> list[CameraPose]:
@@ -259,14 +286,18 @@ def _choose_pairing(chunk: Chunk, settings: AlignmentSettings, database_path: Pa
 def align_photos(
     chunk: Chunk,
     workspace_dir: Path,
+    staging_dir: Path,
     progress: ProgressCallback | None = None,
     settings: AlignmentSettings | None = None,
+    photo_set: PhotoSet | None = None,
+    cancel_token: CancelToken | None = None,
 ) -> AlignmentResult:
     """Run COLMAP feature extraction, matching and SfM.
 
-    `workspace_dir` is the chunk's data directory (project_data/sparse/<chunk_id>).
-    Every run starts from a clean database and model (features from an
-    earlier run with other settings would otherwise be silently reused).
+    `workspace_dir` is a new, versioned folder for this alignment (database
+    and model); earlier alignments stay untouched for undo. The photos come
+    from `photo_set` (a reduced copy) if given, else the originals, linked
+    or copied into `staging_dir`, which is shared between alignments.
     Mutates `chunk.images[*].alignment_status` and `chunk.camera_count_aligned`
     in place. If given, `progress` is called with a short human-readable
     message before each stage — this function does not log on its own so
@@ -297,9 +328,21 @@ def align_photos(
         shutil.rmtree(stale_dir, ignore_errors=True)
     sparse_path.mkdir()
 
-    names = staged_names(chunk)
-    image_dir = _stage_images(chunk, names, workspace_dir / "images", report)
+    if photo_set is not None:
+        names = dict(photo_set.files)
+        missing = [img.path.name for img in chunk.images.values() if img.id not in names]
+        if missing:
+            raise ValueError(
+                f"The photo set '{photo_set.label}' has no copy of {len(missing)} photo(s) added after it "
+                f"was made (e.g. {missing[0]}). Create it again, or align with the original photos."
+            )
+        image_dir = Path(photo_set.directory)
+        report(f"Using the photo set '{photo_set.label}' ({image_dir}).")
+    else:
+        names = staged_names(chunk)
+        image_dir = _stage_images(chunk, names, staging_dir, report, cancel_token)
     total = chunk.photo_count
+    check(cancel_token)
 
     # -- features: one call per camera group (all photos at once is far
     # faster than one call per photo, and each group gets ONE shared camera)
@@ -326,7 +369,9 @@ def align_photos(
                 camera_mode=pycolmap.CameraMode.SINGLE,
                 reader_options=reader_options,
                 extraction_options=extraction_options,
+                cancellation_token=colmap_token(cancel_token),
             )
+            check(cancel_token)
     report(f"Feature extraction done ({time.monotonic() - start:.0f}s elapsed).")
 
     # -- matching
@@ -336,15 +381,20 @@ def align_photos(
         report("Matching each photo with its GPS neighbours (reference preselection)…")
         pairing_options = pycolmap.SpatialPairingOptions()
         pairing_options.min_num_neighbors = 20
-        pycolmap.match_spatial(database_path, pairing_options=pairing_options)
+        pycolmap.match_spatial(
+            database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
+        )
     elif pairing == "Sequential":
         report(f"Matching each photo with the next {SEQUENTIAL_OVERLAP} in file-name order (sequential)…")
         pairing_options = pycolmap.SequentialPairingOptions()
         pairing_options.overlap = SEQUENTIAL_OVERLAP
-        pycolmap.match_sequential(database_path, pairing_options=pairing_options)
+        pycolmap.match_sequential(
+            database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
+        )
     else:
         report(f"Matching all {total * (total - 1) // 2:,} photo pairs (exhaustive) — no per-pair progress…")
-        pycolmap.match_exhaustive(database_path)
+        pycolmap.match_exhaustive(database_path, cancellation_token=colmap_token(cancel_token))
+    check(cancel_token)
     report(f"Matching done ({time.monotonic() - match_start:.0f}s elapsed).")
 
     # -- mapping
@@ -357,7 +407,10 @@ def align_photos(
             "Running incremental Structure-from-Motion — the slow step; COLMAP gives no "
             "percentage here…"
         )
-        reconstructions = pycolmap.incremental_mapping(database_path, image_dir, sparse_path)
+        reconstructions = pycolmap.incremental_mapping(
+            database_path, image_dir, sparse_path, cancellation_token=colmap_token(cancel_token)
+        )
+    check(cancel_token)
     report(f"Structure-from-Motion done ({time.monotonic() - map_start:.0f}s elapsed).")
 
     if not reconstructions:
@@ -365,7 +418,7 @@ def align_photos(
         for image in chunk.images.values():
             image.alignment_status = AlignmentStatus.FAILED
         chunk.sparse_cloud_status = ReconstructionStatus.FAILED
-        return AlignmentResult(0, chunk.photo_count, 0, database_path, sparse_path)
+        return AlignmentResult(0, chunk.photo_count, 0, database_path, sparse_path, image_dir=image_dir)
 
     best = max(reconstructions.values(), key=lambda rec: rec.num_reg_images())
     if len(reconstructions) > 1:
@@ -393,10 +446,7 @@ def align_photos(
     points = list(best.points3D.values())
     errors = np.fromiter((pt.error for pt in points), dtype=np.float64, count=len(points))
     track_lengths = np.fromiter((pt.track.length() for pt in points), dtype=np.float64, count=len(points))
-    point_cloud = SparsePointCloud(
-        xyz=np.array([pt.xyz for pt in points], dtype=np.float64).reshape(-1, 3),
-        rgb=np.array([pt.color for pt in points], dtype=np.uint8).reshape(-1, 3),
-    )
+    point_cloud = _points_of(best)
     mean_error = float(errors.mean()) if errors.size else 0.0
     mean_track = float(track_lengths.mean()) if track_lengths.size else 0.0
 
@@ -418,6 +468,8 @@ def align_photos(
         sparse_point_count=best.num_points3D(),
         database_path=database_path,
         sparse_path=sparse_path,
+        model_dir=sparse_path / "0",
+        image_dir=image_dir,
         mean_reprojection_error=mean_error,
         mean_track_length=mean_track,
         points_per_image=points_per_image,
@@ -426,7 +478,9 @@ def align_photos(
     )
 
 
-def _stage_images(chunk: Chunk, names: dict[str, str], image_dir: Path, report: ProgressCallback) -> Path:
+def _stage_images(
+    chunk: Chunk, names: dict[str, str], image_dir: Path, report: ProgressCallback, cancel_token: CancelToken | None
+) -> Path:
     """Put every photo into one folder, as COLMAP needs.
 
     Local photos are symlinked. Photos on a Windows drive seen from WSL
@@ -455,6 +509,7 @@ def _stage_images(chunk: Chunk, names: dict[str, str], image_dir: Path, report: 
 
     started = time.monotonic()
     for i, (image, target) in enumerate(to_copy, start=1):
+        check(cancel_token)
         report(f"Copying photos from the Windows drive: {i}/{len(to_copy)} photos ({time.monotonic() - started:.0f}s elapsed)…")
         partial = target.with_name(target.name + ".part")
         shutil.copyfile(image.path, partial)

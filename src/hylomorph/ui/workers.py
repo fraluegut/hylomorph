@@ -11,16 +11,26 @@ None]` keyword argument.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
+from hylomorph.engines.cancel import CancelToken, StageCancelled
+from hylomorph.engines.native_log import NativeOutputCapture
+
 
 class StageWorker(QObject):
+    #: Stage messages from our own code: Console and progress dialog.
     log = Signal(str)
+    #: Raw COLMAP / Open3D output: Console only.
+    native_log = Signal(str)
+    #: Progress parsed from native output ("…: i/n photos"): dialog only.
+    progress_hint = Signal(str)
     succeeded = Signal(object)
     failed = Signal(str)
+    cancelled = Signal()
     finished = Signal()
 
     def __init__(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
@@ -28,12 +38,28 @@ class StageWorker(QObject):
         self._fn = fn
         self._args = args
         self._kwargs = kwargs
+        self.token = CancelToken()
+        self.cancellable = "cancel_token" in inspect.signature(fn).parameters
+        if self.cancellable:
+            self._kwargs["cancel_token"] = self.token
+
+    def cancel(self) -> None:
+        """Ask the stage to stop (called from the GUI thread)."""
+        self.token.cancel()
 
     def run(self) -> None:
         try:
-            result = self._fn(*self._args, progress=self.log.emit, **self._kwargs)
+            with NativeOutputCapture(self.native_log.emit, self.progress_hint.emit):
+                result = self._fn(*self._args, progress=self.log.emit, **self._kwargs)
+            if self.token.cancelled:
+                raise StageCancelled("Cancelled")
+        except StageCancelled:
+            self.cancelled.emit()
         except Exception as exc:  # noqa: BLE001 — must not crash the worker thread
-            self.failed.emit(str(exc))
+            if self.token.cancelled:  # COLMAP may fail oddly once interrupted
+                self.cancelled.emit()
+            else:
+                self.failed.emit(str(exc))
         else:
             self.succeeded.emit(result)
         finally:

@@ -31,6 +31,7 @@ import numpy as np
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
+from hylomorph.engines.cancel import CancelToken, check, colmap_token
 from hylomorph.engines.colmap.sfm import ProgressCallback
 
 TEXTURE_SIZES = (2048, 4096, 8192)
@@ -103,12 +104,19 @@ class _View:
 def build_texture(
     chunk: Chunk,
     mesh_path: Path,
-    workspace_dir: Path,
+    model_dir: Path,
+    image_dir: Path,
+    undistorted_dir: Path,
     output_dir: Path,
     progress: ProgressCallback | None = None,
     settings: TextureSettings | None = None,
+    cancel_token: CancelToken | None = None,
 ) -> TextureResult:
-    """Texture `mesh_path` from the photos aligned in `workspace_dir`.
+    """Texture `mesh_path` from the photos of the alignment in `model_dir`.
+
+    `undistorted_dir` holds undistorted copies of the photos (the dense
+    cloud's, when there is one); it is created from `image_dir` if needed.
+    `output_dir` is a new, versioned folder.
 
     Mutates `chunk.texture_status`, `texture_size` and `texture_dir`.
     """
@@ -122,14 +130,15 @@ def build_texture(
 
     chunk.texture_status = ReconstructionStatus.BUILDING
 
-    views = _load_views(workspace_dir, report)
+    views = _load_views(model_dir, image_dir, undistorted_dir, report, cancel_token)
+    check(cancel_token)
     mesh = o3d.io.read_triangle_mesh(str(mesh_path))
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
     faces = np.asarray(mesh.triangles, dtype=np.int64)
     if faces.size == 0:
         raise ValueError("The mesh has no faces — build the model first")
 
-    labels, scores = _select_views(vertices, faces, views, mesh, report)
+    labels, scores = _select_views(vertices, faces, views, mesh, report, cancel_token)
     neighbours = _face_neighbours(faces, vertices.shape[0])
     if scores is not None:
         report("Merging patches to reduce seams…")
@@ -158,20 +167,22 @@ def build_texture(
 # ----------------------------------------------------------------- cameras
 
 
-def _load_views(workspace_dir: Path, report: ProgressCallback) -> list[_View]:
+def _load_views(
+    model_dir: Path, image_dir: Path, dense_dir: Path, report: ProgressCallback, cancel_token: CancelToken | None
+) -> list[_View]:
     import pycolmap
 
-    dense_dir = workspace_dir / "dense"
     if not (dense_dir / "sparse").exists():
-        from hylomorph.engines.colmap.sfm import best_model_dir
-
-        model_dir = best_model_dir(workspace_dir)
-        if model_dir is None:
+        if not model_dir.is_dir():
             raise ValueError("No sparse reconstruction found — run Align Photos first")
         report("Undistorting photos for texturing…")
         pycolmap.undistort_images(
-            output_path=dense_dir, input_path=model_dir, image_path=workspace_dir / "images"
+            output_path=dense_dir,
+            input_path=model_dir,
+            image_path=image_dir,
+            cancellation_token=colmap_token(cancel_token),
         )
+        check(cancel_token)
 
     rec = pycolmap.Reconstruction(dense_dir / "sparse")
     views = []
@@ -204,7 +215,7 @@ def _load_views(workspace_dir: Path, report: ProgressCallback) -> list[_View]:
 # --------------------------------------------------------- view selection
 
 
-def _select_views(vertices, faces, views, mesh, report) -> tuple[np.ndarray, np.ndarray | None]:
+def _select_views(vertices, faces, views, mesh, report, cancel_token=None) -> tuple[np.ndarray, np.ndarray | None]:
     import open3d as o3d
 
     scene = o3d.t.geometry.RaycastingScene()
@@ -220,6 +231,7 @@ def _select_views(vertices, faces, views, mesh, report) -> tuple[np.ndarray, np.
 
     started = time.monotonic()
     for j, view in enumerate(views):
+        check(cancel_token)
         elapsed = time.monotonic() - started
         eta = f", ~{elapsed / j * (len(views) - j):.0f}s remaining" if j else ""
         report(

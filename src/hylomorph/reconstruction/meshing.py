@@ -11,6 +11,7 @@ from pathlib import Path
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
+from hylomorph.engines.cancel import CancelToken, check
 from hylomorph.engines.colmap.sfm import ProgressCallback, SparsePointCloud
 
 #: Metashape-style face-count presets: target faces = input points / ratio,
@@ -83,6 +84,7 @@ def build_mesh(
     progress: ProgressCallback | None = None,
     settings: MeshSettings | None = None,
     camera_centers: list[tuple[float, float, float]] | None = None,
+    cancel_token: CancelToken | None = None,
 ) -> MeshResult:
     """Reconstruct a triangle mesh from a point cloud via screened Poisson.
 
@@ -139,11 +141,13 @@ def build_mesh(
         report("Orienting normals (tangent-plane propagation)…")
         pcd.orient_normals_consistent_tangent_plane(NORMAL_NEIGHBOURS)
 
+    check(cancel_token)
     report(f"Running screened Poisson surface reconstruction (octree depth {depth})…")
     mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
         pcd, depth=depth, linear_fit=True
     )
 
+    check(cancel_token)
     densities_arr = np.asarray(densities)
     if settings.interpolation == "Enabled":
         report("Trimming low-confidence surface fringe…")

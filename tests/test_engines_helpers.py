@@ -54,3 +54,18 @@ def test_staged_names_disambiguate_duplicates() -> None:
     assert names["a1"] == "a1_DSC_0001.JPG"
     assert names["b2"] == "b2_DSC_0001.JPG"
     assert names["c3"] == "DSC_0002.JPG"
+
+
+def test_native_log_lines_become_progress() -> None:
+    from hylomorph.engines.native_log import _ProgressTranslator, format_native_line
+
+    line = "I20261203 11:22:18.681730 140622514083520 patch_match.cc:210] Processing view 3 / 148 for DJI_0066.JPG"
+    assert format_native_line(line) == "11:22:18  COLMAP   patch_match.cc: Processing view 3 / 148 for DJI_0066.JPG"
+    assert "WARNING" in format_native_line("W20261203 11:22:18.1 1 x.cc:1] careful")
+    translate = _ProgressTranslator()
+    assert translate("Processed file [10/154]").startswith("Extracting features: 10/154 photos")
+    assert translate("Registering image #5 (num_reg_frames=12)").startswith("Structure-from-Motion: 12/154 photos")
+    assert translate("Processing block [2/3, 1/3]").startswith("Matching (exhaustive): 4/9 blocks")
+    assert translate("Processing view 3 / 148 for x.JPG").startswith("Patch-match stereo: 3/148 photos")
+    assert translate("Fusing image [7/148] with index 6").startswith("Fusing depth maps: 7/148 photos")
+    assert translate("Reading workspace...") is None

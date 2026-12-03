@@ -18,21 +18,48 @@ import numpy as np
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.exceptions import EngineNotAvailableError
-from hylomorph.engines.colmap.sfm import ProgressCallback, SparsePointCloud, best_model_dir
+from hylomorph.engines.cancel import CancelToken, check, colmap_token
+from hylomorph.engines.colmap.sfm import ProgressCallback, SparsePointCloud
 
-#: (max_image_size, geom_consistency, num_iterations) per Metashape-style
-#: quality preset. Resolution alone isn't the main cost: COLMAP's default
-#: geom_consistency=True runs a *second* full sweep per image (photometric,
-#: then geometric refinement) at num_iterations=5 each — roughly double the
-#: work of a single photometric-only pass. Low/Lowest drop both, trading
-#: noisier depth maps for a real, not just resolution-scaled, speedup.
-QUALITY_PRESETS: dict[str, tuple[int, bool, int]] = {
-    "Ultra": (-1, True, 5),
-    "High": (3200, True, 5),
-    "Medium": (1600, True, 5),
-    "Low": (800, False, 3),
-    "Lowest": (400, False, 2),
+
+@dataclass(frozen=True)
+class QualityPreset:
+    """One row of the Build Dense Cloud table.
+
+    Patch-match cost per photo is roughly proportional to
+    pixels x neighbour photos x iterations x passes (the geometric
+    refinement is a second full pass). COLMAP's own default — 20
+    neighbours, 5 iterations, both passes, full resolution — took about
+    a minute per photo at 3200 px on an RTX 4080; fewer neighbours and
+    iterations cost little quality (Metashape uses fewer too).
+    """
+
+    name: str
+    max_image_size: int  # longest side; -1 = original
+    neighbours: int
+    iterations: int
+    geom_consistency: bool
+    description: str
+
+
+QUALITY_PRESETS: dict[str, QualityPreset] = {
+    p.name: p
+    for p in (
+        QualityPreset("Ultra", -1, 20, 5, True, "Full resolution, COLMAP defaults. Very slow."),
+        QualityPreset("High", 3200, 12, 5, True, "Fine detail for final models."),
+        QualityPreset("Medium", 1600, 10, 4, True, "Good balance; recommended to start."),
+        QualityPreset("Low", 800, 8, 3, False, "Quick preview, noisier surface."),
+        QualityPreset("Lowest", 400, 6, 2, False, "Fastest check that dense works."),
+    )
 }
+DEFAULT_QUALITY = "Medium"
+
+#: Seconds of patch-match per (megapixel x neighbour x iteration x pass),
+#: measured on an RTX 4080 (30.8 s per photo per pass at 7.7 MP, 20
+#: neighbours, 5 iterations). Recalibrated after each run on this PC.
+DEFAULT_SECONDS_PER_UNIT = 0.040
+#: Undistortion + fusion, per photo, roughly.
+OVERHEAD_SECONDS_PER_PHOTO = 0.4
 
 #: The undistorted photos are also what Build Texture projects onto the
 #: model, so they are never made smaller than this, whatever the stereo
@@ -50,32 +77,59 @@ def is_available() -> bool:
     return bool(getattr(pycolmap, "has_cuda", False))
 
 
+def work_units(preset: QualityPreset, photo_count: int, width: int, height: int) -> float:
+    """Megapixel x neighbour x iteration x pass, summed over the photos."""
+    if photo_count <= 0 or width <= 0 or height <= 0:
+        return 0.0
+    scale = 1.0
+    if preset.max_image_size > 0 and max(width, height) > preset.max_image_size:
+        scale = preset.max_image_size / max(width, height)
+    megapixels = width * height * scale * scale / 1e6
+    neighbours = min(preset.neighbours, max(photo_count - 1, 1))
+    passes = 2 if preset.geom_consistency else 1
+    return photo_count * megapixels * neighbours * preset.iterations * passes
+
+
+def estimate_seconds(
+    preset: QualityPreset, photo_count: int, width: int, height: int, seconds_per_unit: float
+) -> float:
+    return (
+        work_units(preset, photo_count, width, height) * seconds_per_unit
+        + photo_count * OVERHEAD_SECONDS_PER_PHOTO
+    )
+
+
 @dataclass
 class DenseSettings:
-    """User-facing knob for patch-match stereo cost, mirroring Metashape's
-    dense-cloud Quality control."""
-
-    quality: str = "High"
+    quality: str = DEFAULT_QUALITY
 
 
 @dataclass
 class DenseResult:
     point_count: int
     fused_ply_path: Path
+    dense_dir: Path
+    quality: str
     point_cloud: SparsePointCloud = field(default_factory=SparsePointCloud)
+    #: For recalibrating the time estimate: measured patch-match seconds
+    #: and the work units they correspond to.
+    patch_match_seconds: float = 0.0
+    work_units: float = 0.0
 
 
 def dense_reconstruct(
     chunk: Chunk,
-    workspace_dir: Path,
+    model_dir: Path,
+    image_dir: Path,
+    dense_dir: Path,
     progress: ProgressCallback | None = None,
     settings: DenseSettings | None = None,
+    cancel_token: CancelToken | None = None,
 ) -> DenseResult:
-    """Run COLMAP dense stereo on an already-aligned chunk.
-
-    `workspace_dir` must be the same directory `align_photos` used for this
-    chunk (it reads `sparse/0` and `images/` from it). Mutates
-    `chunk.dense_cloud_status` and `chunk.dense_point_count` in place.
+    """Run COLMAP dense stereo for the alignment in `model_dir` (photos in
+    `image_dir`), writing into the new, versioned `dense_dir`. Earlier
+    dense results are left untouched (undo). Mutates
+    `chunk.dense_cloud_status` and `chunk.dense_point_count`.
     """
     report = progress or (lambda _msg: None)
     settings = settings or DenseSettings()
@@ -88,19 +142,14 @@ def dense_reconstruct(
         )
     import pycolmap
 
-    model_dir = best_model_dir(workspace_dir)
-    if model_dir is None:
+    if not model_dir.is_dir():
         raise ValueError("No sparse reconstruction found — run Align Photos first")
+    preset = QUALITY_PRESETS.get(settings.quality, QUALITY_PRESETS[DEFAULT_QUALITY])
 
-    max_image_size, geom_consistency, num_iterations = QUALITY_PRESETS.get(
-        settings.quality, QUALITY_PRESETS["High"]
-    )
-
-    dense_dir = workspace_dir / "dense"
-    shutil.rmtree(dense_dir, ignore_errors=True)  # depth maps of an older run/model
+    shutil.rmtree(dense_dir, ignore_errors=True)
     chunk.dense_cloud_status = ReconstructionStatus.BUILDING
 
-    undistort_size = -1 if max_image_size == -1 else max(max_image_size, MIN_UNDISTORT_SIZE)
+    undistort_size = -1 if preset.max_image_size == -1 else max(preset.max_image_size, MIN_UNDISTORT_SIZE)
     report(
         "Undistorting images for dense stereo"
         + (f" (longest side {undistort_size}px)…" if undistort_size > 0 else " (full resolution)…")
@@ -110,42 +159,126 @@ def dense_reconstruct(
     pycolmap.undistort_images(
         output_path=dense_dir,
         input_path=model_dir,
-        image_path=workspace_dir / "images",
+        image_path=image_dir,
+        num_patch_match_src_images=preset.neighbours,
         undistort_options=undistort_options,
+        cancellation_token=colmap_token(cancel_token),
     )
+    check(cancel_token)
 
-    n_images = len(list((dense_dir / "images").iterdir()))
+    undistorted = sorted((dense_dir / "images").iterdir())
+    n_images = len(undistorted)
+    width, height = _image_size(undistorted[0]) if undistorted else (0, 0)
+    units = work_units(preset, n_images, width, height)
     report(
-        f"Running patch-match stereo on the GPU for {n_images} photos (quality={settings.quality}, "
-        f"geometric refinement {'on' if geom_consistency else 'off'})…"
+        f"Running patch-match stereo on the GPU for {n_images} photos (quality={preset.name}: "
+        f"{preset.neighbours} neighbour photos, {preset.iterations} iterations, geometric refinement "
+        f"{'on' if preset.geom_consistency else 'off'})…"
     )
     patch_match_options = pycolmap.PatchMatchOptions()
-    patch_match_options.max_image_size = max_image_size
-    patch_match_options.geom_consistency = geom_consistency
-    patch_match_options.num_iterations = num_iterations
+    patch_match_options.max_image_size = preset.max_image_size
+    patch_match_options.geom_consistency = preset.geom_consistency
+    patch_match_options.num_iterations = preset.iterations
     start = time.monotonic()
-    pycolmap.patch_match_stereo(dense_dir, options=patch_match_options)
-    report(f"Patch-match stereo done ({time.monotonic() - start:.0f}s elapsed).")
+    pycolmap.patch_match_stereo(
+        dense_dir, options=patch_match_options, cancellation_token=colmap_token(cancel_token)
+    )
+    check(cancel_token)
+    patch_match_seconds = time.monotonic() - start
+    report(f"Patch-match stereo done ({patch_match_seconds:.0f}s elapsed).")
 
     report("Fusing per-image depth maps into a dense point cloud…")
     fused_path = dense_dir / "fused.ply"
     fusion_options = pycolmap.StereoFusionOptions()
-    fusion_options.max_image_size = max_image_size
+    fusion_options.max_image_size = preset.max_image_size
     # Geometric-consistency depth maps only exist when that pass ran above —
     # fusing "geometric" input without it silently produces zero points.
-    fusion_input_type = "geometric" if geom_consistency else "photometric"
+    fusion_input_type = "geometric" if preset.geom_consistency else "photometric"
     pycolmap.stereo_fusion(
-        fused_path, dense_dir, input_type=fusion_input_type, options=fusion_options, output_type="PLY"
+        fused_path,
+        dense_dir,
+        input_type=fusion_input_type,
+        options=fusion_options,
+        output_type="PLY",
+        cancellation_token=colmap_token(cancel_token),
     )
+    check(cancel_token)
+
+    freed = _remove_depth_maps(dense_dir)
+    if freed:
+        report(f"Removed intermediate depth/normal maps ({freed / 1e9:.1f} GB) — the fused cloud is kept.")
 
     point_cloud = read_ply_points(fused_path)
-
     chunk.dense_point_count = len(point_cloud)
     chunk.dense_cloud_status = ReconstructionStatus.BUILT
-
     report(f"Done: {len(point_cloud):,} dense points fused.")
 
-    return DenseResult(point_count=len(point_cloud), fused_ply_path=fused_path, point_cloud=point_cloud)
+    return DenseResult(
+        point_count=len(point_cloud),
+        fused_ply_path=fused_path,
+        dense_dir=dense_dir,
+        quality=preset.name,
+        point_cloud=point_cloud,
+        patch_match_seconds=patch_match_seconds,
+        work_units=units,
+    )
+
+
+def _image_size(path: Path) -> tuple[int, int]:
+    try:
+        from PIL import Image
+
+        with Image.open(path) as image:
+            return image.size
+    except Exception:  # noqa: BLE001 — only used for the time calibration
+        return (0, 0)
+
+
+def _remove_depth_maps(dense_dir: Path) -> int:
+    """Delete stereo/{depth,normal}_maps and consistency graphs: tens of GB
+    for a few hundred photos, needed only to fuse, which is done."""
+    freed = 0
+    for name in ("depth_maps", "normal_maps", "consistency_graphs"):
+        folder = dense_dir / "stereo" / name
+        if folder.is_dir():
+            freed += sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+            shutil.rmtree(folder, ignore_errors=True)
+    return freed
+
+
+def load_dense_cloud(path: Path) -> SparsePointCloud | None:
+    """A dense cloud saved by an earlier run (or point edit), or None."""
+    if not path.is_file():
+        return None
+    try:
+        return read_ply_points(path)
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def write_ply_points(cloud: SparsePointCloud, path: Path) -> None:
+    """Binary PLY in COLMAP's fused.ply layout (x y z [nx ny nz] r g b)."""
+    fields = [("x", "<f4"), ("y", "<f4"), ("z", "<f4")]
+    if cloud.normals is not None:
+        fields += [("nx", "<f4"), ("ny", "<f4"), ("nz", "<f4")]
+    fields += [("red", "u1"), ("green", "u1"), ("blue", "u1")]
+    data = np.empty(len(cloud), dtype=np.dtype(fields))
+    data["x"], data["y"], data["z"] = cloud.xyz.T
+    if cloud.normals is not None:
+        data["nx"], data["ny"], data["nz"] = cloud.normals.T
+    data["red"], data["green"], data["blue"] = cloud.rgb.T
+    names = {"<f4": "float", "u1": "uchar"}
+    header = (
+        f"ply\nformat binary_little_endian 1.0\nelement vertex {len(cloud)}\n"
+        + "".join(f"property {names[t]} {n}\n" for n, t in fields)
+        + "end_header\n"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("wb") as handle:
+        handle.write(header.encode("ascii"))
+        handle.write(data.tobytes())
+    tmp.replace(path)
 
 
 _PLY_TYPES = {

@@ -33,10 +33,15 @@ from PySide6.QtWidgets import QLabel, QRubberBand, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import CameraPose, SparsePointCloud, staged_names
+from hylomorph.ui import thumbnails
 from hylomorph.ui.textured_mesh_item import GLTexturedMeshItem
 
 #: Most points drawn at once; bigger clouds are evenly subsampled for display.
 MAX_DISPLAYED_POINTS = 3_000_000
+
+#: What the viewport shows, like Metashape's toolbar view buttons:
+#: tie points (sparse cloud), dense cloud, model (solid) or model (textured).
+DISPLAY_MODES = ("tie_points", "dense_cloud", "solid", "textured")
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
@@ -76,6 +81,7 @@ GIMBAL_RADIUS_FRACTION = 0.22  # of camera distance, so it keeps a constant on-s
 REGION_COLOR = (0.3, 0.75, 0.68, 1.0)
 HANDLE_COLOR = (0.95, 0.95, 0.95, 1.0)
 MOVE_HANDLE_COLOR = (0.91, 0.71, 0.3, 1.0)
+GROUND_HANDLE_COLOR = (0.98, 0.55, 0.2, 1.0)
 FRUSTUM_COLOR = (0.35, 0.6, 0.95, 1.0)
 SELECTION_COLOR = (1.0, 0.15, 0.15, 1.0)
 RING_COLORS = [(0.9, 0.3, 0.3, 0.9), (0.3, 0.85, 0.35, 0.9), (0.35, 0.5, 0.95, 0.9)]  # X, Y, Z
@@ -121,6 +127,8 @@ class Viewport(QWidget):
     #: None whenever it changes from inside the viewport (resize, move or
     #: first-time fit), so the owner can persist it.
     region_changed = Signal(object)
+    #: The ground grid was dragged to a new height (display-space z).
+    ground_changed = Signal(float)
 
     #: Emitted with (rotation 3x3, translation 3) as lists after a gimbal
     #: drag, so the owner can persist the object's orientation.
@@ -163,8 +171,11 @@ class Viewport(QWidget):
         self._source_texture_dir: str | None = None
         self._texture_cache: tuple[str, np.ndarray, np.ndarray, np.ndarray] | None = None
         self._uploaded_texture_dir: str | None = None
-        #: Textured model view (when a texture is built) vs. solid colours.
-        self.show_texture = True
+        #: One of DISPLAY_MODES. If what it names isn't built, the most
+        #: processed thing that is gets shown instead.
+        self.display_mode = "tie_points"
+        self.displayed_cloud_kind: str | None = None
+        self._last_refresh: tuple = (None, None, None, None)
         self._camera_poses: list[CameraPose] = []
         self._image_paths: dict[str, Path] = {}
         self._thumb_cache: dict[str, np.ndarray] = {}
@@ -194,6 +205,11 @@ class Viewport(QWidget):
 
         # Region drag: a corner index 0-7 resizes, "move" translates.
         self._drag_handle: int | str | None = None
+        self._ground_level = 0.0
+        self._ground_handles: gl.GLScatterPlotItem | None = None
+        self._ground_frame: gl.GLLinePlotItem | None = None
+        self._ground_drag: tuple[float, QPoint] | None = None  # (start level, start mouse)
+        self._ground_hover = False
         self._drag_start_mouse = QPoint()
         # Right/middle-drag pan (Metashape-style), last cursor position.
         self._pan_last: QPointF | None = None
@@ -205,6 +221,8 @@ class Viewport(QWidget):
         self._ring_center = np.zeros(3)
         self._ring_last_mouse = QPointF()
 
+        thumbnails.loader.ready.connect(self._on_thumbnails_ready)
+
         self._stack = QStackedLayout(self)
         self._stack.addWidget(self.caption)
         self._stack.addWidget(self.gl_view)
@@ -215,9 +233,11 @@ class Viewport(QWidget):
     def refresh(
         self,
         chunk: Chunk | None,
-        point_cloud: SparsePointCloud | None = None,
+        sparse_cloud: SparsePointCloud | None = None,
+        dense_cloud: SparsePointCloud | None = None,
         camera_poses: list[CameraPose] | None = None,
     ) -> None:
+        self._last_refresh = (chunk, sparse_cloud, dense_cloud, camera_poses)
         if chunk is None:
             self._stack.setCurrentWidget(self.caption)
             self.caption.setText("No chunk loaded")
@@ -227,8 +247,10 @@ class Viewport(QWidget):
         self._model_rotation = np.asarray(chunk.model_rotation, dtype=np.float64)
         self._model_translation = np.asarray(chunk.model_translation, dtype=np.float64)
         self._camera_poses = camera_poses or []
-        names = staged_names(chunk)
+        photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
+        names = dict(photo_set.files) if photo_set is not None else staged_names(chunk)
         self._image_paths = {names[img.id]: img.path for img in chunk.images.values()}
+        self._ground_level = float(chunk.ground_level)
         if chunk.region_center is not None and chunk.region_size is not None:
             self._region_center = np.asarray(chunk.region_center, dtype=np.float64)
             self._region_half = np.asarray(chunk.region_size, dtype=np.float64) / 2.0
@@ -241,17 +263,31 @@ class Viewport(QWidget):
             return
 
         mesh_path = chunk.mesh_path if chunk.mesh_status == ReconstructionStatus.BUILT else None
-        cloud = point_cloud if chunk.sparse_cloud_status == ReconstructionStatus.BUILT else None
-        if cloud is not None and len(cloud) == 0:
-            cloud = None
-        self._source_mesh_path = mesh_path
+        sparse = sparse_cloud if chunk.sparse_cloud_status == ReconstructionStatus.BUILT else None
+        dense = dense_cloud if chunk.dense_cloud_status == ReconstructionStatus.BUILT else None
+        sparse = sparse if sparse is not None and len(sparse) > 0 else None
+        dense = dense if dense is not None and len(dense) > 0 else None
+
+        mode = self.display_mode
+        show_mesh = mode in ("solid", "textured") and mesh_path is not None
+        cloud = dense if mode == "dense_cloud" else sparse if mode == "tie_points" else None
+        if not show_mesh and cloud is None:  # requested view not built: best available
+            show_mesh = mesh_path is not None
+            cloud = None if show_mesh else (dense or sparse)
+        self._source_mesh_path = mesh_path if show_mesh else None
         self._source_texture_dir = (
             chunk.texture_dir
-            if mesh_path is not None and chunk.texture_status == ReconstructionStatus.BUILT
+            if show_mesh and chunk.texture_status == ReconstructionStatus.BUILT
             else None
         )
         self._source_cloud = cloud
-        if self._render_geometry(key=(chunk.id, chunk.up_axis, mesh_path, id(cloud))):
+        #: Which cloud is drawn ("dense" / "sparse" / None), so deleting
+        #: selected points edits that one.
+        self.displayed_cloud_kind = "dense" if cloud is not None and cloud is dense else (
+            "sparse" if cloud is not None else None
+        )
+        # Switching views must not re-frame the camera; a new alignment must.
+        if self._render_geometry(key=(chunk.id, chunk.up_axis, id(sparse_cloud))):
             return
 
         self._stack.setCurrentWidget(self.caption)
@@ -379,6 +415,7 @@ class Viewport(QWidget):
             self.gl_view.addItem(self._grid)
         self._grid.setSize(self._spread * 4, self._spread * 4)
         self._grid.setSpacing(self._spread / 5, self._spread / 5)
+        self._update_ground()
 
         if key != self._fitted_key:
             self._fitted_key = key
@@ -404,7 +441,8 @@ class Viewport(QWidget):
         if mesh is None and self._source_mesh_path:
             mesh = self._load_mesh(self._source_mesh_path)
         if mesh is not None:
-            if not (self.show_texture and self._source_texture_dir and self._show_textured(mesh)):
+            textured = self.display_mode == "textured" and self._source_texture_dir
+            if not (textured and self._show_textured(mesh)):
                 self._show_mesh(*mesh)
         elif self._source_cloud is not None:
             self._show_point_cloud(self._source_cloud)
@@ -436,11 +474,16 @@ class Viewport(QWidget):
         self._displayed_original_indices = original_indices
         self._selected_mask = np.zeros(xyz.shape[0], dtype=bool)
 
+        # Dense clouds need small points or they merge into a blob.
+        size = 4.0 if xyz.shape[0] < 200_000 else 2.0
         if self._scatter is None:
-            self._scatter = gl.GLScatterPlotItem(pos=xyz, color=rgba, size=4.0, pxMode=True)
+            self._scatter = gl.GLScatterPlotItem(pos=xyz, color=rgba, size=size, pxMode=True)
+            # pyqtgraph's default is additive blending: overlapping points
+            # add up to pure white, hiding the real colours.
+            self._scatter.setGLOptions("opaque")
             self.gl_view.addItem(self._scatter)
         else:
-            self._scatter.setData(pos=xyz, color=rgba, size=4.0)
+            self._scatter.setData(pos=xyz, color=rgba, size=size)
         self._scatter.show()
         for item in (self._mesh_item, self._tex_item):
             if item is not None:
@@ -490,9 +533,11 @@ class Viewport(QWidget):
             if item is not None:
                 item.hide()
 
-    def set_show_texture(self, show: bool) -> None:
-        self.show_texture = show
-        self._draw_geometry()
+    def set_display_mode(self, mode: str) -> None:
+        if mode not in DISPLAY_MODES or mode == self.display_mode:
+            return
+        self.display_mode = mode
+        self.refresh(*self._last_refresh)
 
     def _show_textured(self, mesh: tuple) -> bool:
         """Draw the textured model; False (caller falls back to solid) if
@@ -594,21 +639,28 @@ class Viewport(QWidget):
         self.gl_view.addItem(item)
         self._thumb_items.append((item, cam_to_model @ local_to_cam))
 
+    def _on_thumbnails_ready(self) -> None:
+        if self._camera_poses and self.show_cameras and self._stack.currentWidget() is self.gl_view:
+            self._update_cameras()
+
     def _thumbnail(self, image_name: str) -> np.ndarray | None:
         if image_name in self._thumb_cache:
             return self._thumb_cache[image_name]
         path = self._image_paths.get(image_name)
         if path is None:
             return None
-        image = QImage(str(path))
-        if image.isNull():
+        if not thumbnails.is_cached(path):
+            thumbnails.loader.request([path])  # drawn when ready, never blocking
             return None
-        image = image.scaled(
-            THUMB_SIZE, THUMB_SIZE, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-        ).convertToFormat(QImage.Format.Format_RGBA8888)
-        w, h = image.width(), image.height()
-        buf = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(h, image.bytesPerLine())
-        rgba = buf[:, : w * 4].reshape(h, w, 4).copy()
+        rgb = thumbnails.thumbnail(path)
+        if rgb is None:
+            return None
+        h, w = rgb.shape[:2]
+        scale = THUMB_SIZE / max(h, w)
+        if scale < 1:
+            step = max(round(1 / scale), 1)
+            rgb = rgb[::step, ::step]
+        rgba = np.concatenate([rgb, np.full(rgb.shape[:2] + (1,), 255, dtype=np.uint8)], axis=2)
         data = np.ascontiguousarray(rgba.transpose(1, 0, 2))  # GLImageItem indexes data[x, y]
         self._thumb_cache[image_name] = data
         return data
@@ -818,6 +870,114 @@ class Viewport(QWidget):
         self._draw_geometry()
         return True
 
+    # -------------------------------------------------------- ground grid
+
+    def _ground_radius(self) -> float:
+        # Just outside the model, not at the grid's far edge: that is off
+        # screen at the default zoom.
+        return self._spread * 1.15
+
+    def _ground_handle_points(self) -> np.ndarray:
+        """Midpoints of the ground frame's four edges (display space)."""
+        r = self._ground_radius()
+        z = self._ground_level
+        return np.array([[r, 0, z], [-r, 0, z], [0, r, z], [0, -r, z]], dtype=np.float64)
+
+    def _update_ground(self) -> None:
+        if self._grid is None:
+            return
+        self._grid.resetTransform()
+        self._grid.translate(0, 0, self._ground_level)
+        handles = self._ground_handle_points().astype(np.float32)
+        size = 20.0 if self._ground_hover or self._ground_drag is not None else 15.0
+        r, z = self._ground_radius(), self._ground_level
+        square = np.array([[r, r, z], [-r, r, z], [-r, -r, z], [r, -r, z], [r, r, z]], dtype=np.float32)
+        if self._ground_frame is None:
+            self._ground_frame = gl.GLLinePlotItem(pos=square, color=GROUND_HANDLE_COLOR, width=2, mode="line_strip")
+            self.gl_view.addItem(self._ground_frame)
+        else:
+            self._ground_frame.setData(pos=square)
+        if self._ground_handles is None:
+            self._ground_handles = gl.GLScatterPlotItem(
+                pos=handles, color=GROUND_HANDLE_COLOR, size=size, pxMode=True
+            )
+            self._ground_handles.setGLOptions("opaque")
+            self.gl_view.addItem(self._ground_handles)
+        else:
+            self._ground_handles.setData(pos=handles, size=size)
+
+    def _ground_handle_hit(self, pos) -> bool:
+        if self._grid is None or self._stack.currentWidget() is not self.gl_view:
+            return False
+        screen = self._project_display_to_screen(self._ground_handle_points())
+        if screen is None:
+            return False
+        sx, sy, visible = screen
+        dist = np.hypot(sx - pos.x(), sy - pos.y())
+        dist[~visible] = np.inf
+        return bool(dist.min() <= HANDLE_PICK_RADIUS_PX)
+
+    def _ground_drag_press(self, event) -> bool:
+        if not (
+            event.button() == Qt.MouseButton.LeftButton
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+            and self._ground_handle_hit(event.position())
+        ):
+            return False
+        self._ground_drag = (self._ground_level, event.position().toPoint())
+        return True
+
+    def _ground_drag_move(self, event) -> bool:
+        if self._ground_drag is None:
+            hover = self._ground_handle_hit(event.position())
+            if hover != self._ground_hover:
+                self._ground_hover = hover
+                if hover:
+                    self.gl_view.setCursor(Qt.CursorShape.SizeVerCursor)
+                else:
+                    self.gl_view.unsetCursor()
+                self._update_ground()
+            return False
+        start_level, start_mouse = self._ground_drag
+        delta = event.position().toPoint() - start_mouse
+        # Move along the screen image of the vertical axis, so dragging the
+        # handle up/down moves the grid up/down whatever the view angle.
+        anchor = self._ground_handle_points()[0].copy()
+        anchor[2] = start_level
+        screen = self._project_display_to_screen(np.vstack([anchor, anchor + [0, 0, self._spread]]))
+        if screen is None:
+            return True
+        sx, sy, visible = screen
+        axis = np.array([sx[1] - sx[0], sy[1] - sy[0]])
+        length2 = float(axis @ axis)
+        if not visible.all() or length2 < 4.0:  # looking straight down: z has no screen direction
+            return True
+        self._ground_level = start_level + float(np.array([delta.x(), delta.y()]) @ axis) / length2 * self._spread
+        self._update_ground()
+        return True
+
+    def _ground_drag_release(self, event) -> bool:
+        if self._ground_drag is None:
+            return False
+        self._ground_drag = None
+        self._update_ground()
+        self.ground_changed.emit(self._ground_level)
+        return True
+
+    def lowest_points_level(self) -> float | None:
+        """Display-space z under the model: the 2nd percentile of the drawn
+        points (not the minimum — clouds have stray points far below)."""
+        pts = self._displayed_xyz  # the cloud inside the region, as drawn
+        if pts is None or pts.shape[0] == 0:
+            pts = self._model_points()  # a mesh
+        if pts is None or pts.shape[0] == 0:
+            return None
+        return float(np.percentile(self._model_to_display(pts.astype(np.float64))[:, 2], 2))
+
+    def set_ground_level(self, level: float) -> None:
+        self._ground_level = float(level)
+        self._update_ground()
+
     def _view_matrix(self) -> np.ndarray:
         v = self.gl_view.viewMatrix()
         return np.array([[v[i, j] for j in range(4)] for i in range(4)], dtype=np.float64)
@@ -933,15 +1093,26 @@ class Viewport(QWidget):
         if self._pan_event(etype, event):
             return True
         if etype == event.Type.MouseButtonPress and (
-            self._region_drag_press(event) or self._ring_drag_press(event) or self._box_select_press(event)
+            self._ground_drag_press(event)
+            or self._region_drag_press(event)
+            or self._ring_drag_press(event)
+            or self._box_select_press(event)
         ):
             return True
         if etype == event.Type.MouseMove:
-            if self._region_drag_move(event) or self._ring_drag_move(event) or self._box_select_move(event):
+            if (
+                self._region_drag_move(event)
+                or self._ground_drag_move(event)
+                or self._ring_drag_move(event)
+                or self._box_select_move(event)
+            ):
                 return True
             self._schedule_gimbal_update()
         if etype == event.Type.MouseButtonRelease and (
-            self._region_drag_release(event) or self._ring_drag_release(event) or self._box_select_release(event)
+            self._region_drag_release(event)
+            or self._ground_drag_release(event)
+            or self._ring_drag_release(event)
+            or self._box_select_release(event)
         ):
             return True
         if etype == event.Type.Wheel:

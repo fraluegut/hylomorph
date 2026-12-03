@@ -46,6 +46,28 @@ handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
 you can run the whole pipeline — align, point cloud, model — without
 supplying your own photos.
 
+## Undo, versions and photo copies
+
+- **Undo / Redo** (Ctrl+Z / Ctrl+Y, Edit > History…) covers every step:
+  adding photos, each processing stage, deleting points, moving the
+  region, rotating the object. Results are never overwritten: each run
+  writes a new versioned folder (`align_*`, `dense_<quality>_*`,
+  `model_*.ply`, `texture_*`) and undo just points back at the older one.
+  The history is saved with the project.
+- **Build Dense Cloud** shows a table of quality levels with an estimated
+  time each (calibrated on your PC after every run), the photo count,
+  resolution and size on disk. Intermediate depth maps (tens of GB) are
+  deleted after fusion; the fused cloud is kept. Long stages can be
+  cancelled.
+- **Tools > Photo Copies** makes lighter copies of the photos (JPEG 95 at
+  the same resolution: ~50% smaller and visually identical; at 3200 px:
+  ~75% smaller with the same results up to High quality). EXIF is kept;
+  the originals are never modified. Align Photos lets you pick originals
+  or a copy. Lighter files speed up copying, features and undistortion,
+  not GPU patch-match.
+- **Tools > Free Disk Space** deletes result folders no undo step uses
+  (or, if you choose, keeps only the current state).
+
 ## Running under WSL (Windows)
 
 Add Photos / Add Folder open the normal Windows Explorer dialog (through

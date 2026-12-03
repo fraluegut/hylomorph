@@ -15,6 +15,7 @@ dependencies = [
     "exifread>=3.0",
     "pyqtgraph>=0.14.0",
     "pyopengl>=3.1.10",
+    "pillow>=10",
 ]
 
 [project.optional-dependencies]

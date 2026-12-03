@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from hylomorph.core.chunk import Chunk
 from hylomorph.core.exceptions import ProjectError
+from hylomorph.core.history import History
 
 PROJECT_FORMAT_VERSION = 1
 DATA_SUBDIRS = (
@@ -49,6 +51,8 @@ class Project:
         self.manifest_path = manifest_path
         self.dirty = False
         self._scratch_dir: Path | None = None
+        self.history = History()
+        self.history.reset("Opened project", self.snapshot())
 
     # -- construction -----------------------------------------------------
 
@@ -76,13 +80,45 @@ class Project:
                 f"Project was created with a newer Hylomorph version "
                 f"(format {manifest.format_version}, this build supports {PROJECT_FORMAT_VERSION})"
             )
-        return cls(manifest, manifest_path=path)
+        project = cls(manifest, manifest_path=path)
+        for chunk in manifest.chunks.values():
+            chunk.migrate_legacy_paths(project.data_dir)
+        saved = History.load(project.history_path)
+        if saved is not None:
+            project.history = saved
+        else:
+            project.history.reset("Opened project", project.snapshot())
+        return project
 
     # -- persistence --------------------------------------------------------
 
     def save_as(self, path: Path) -> None:
+        scratch = self._scratch_dir if self.manifest_path is None else None
         self.manifest_path = path
+        if scratch is not None and scratch.exists() and any(scratch.iterdir()):
+            self._adopt_scratch(scratch, self.data_dir)
         self.save()
+
+    def _adopt_scratch(self, scratch: Path, data_dir: Path) -> None:
+        """Results computed before the first save live in a temp folder:
+        move them into the project's data folder and repoint every path
+        (current state and undo history) at the new location."""
+        data_dir.mkdir(parents=True, exist_ok=True)
+        for child in scratch.iterdir():
+            target = data_dir / child.name
+            if target.exists():
+                shutil.copytree(child, target, symlinks=True, dirs_exist_ok=True)
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                shutil.move(str(child), str(target))
+        old, new = str(scratch).rstrip("/"), str(data_dir).rstrip("/")
+
+        def repoint(state: dict) -> dict:
+            return json.loads(json.dumps(state).replace(json.dumps(old)[1:-1], json.dumps(new)[1:-1]))
+
+        self.manifest = ProjectManifest.model_validate(repoint(self.manifest.model_dump(mode="json")))
+        self.history.repoint(repoint)
+        self._scratch_dir = None
 
     def save(self) -> None:
         if self.manifest_path is None:
@@ -95,6 +131,10 @@ class Project:
         tmp_path = self.manifest_path.with_suffix(".hyl.tmp")
         tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         tmp_path.replace(self.manifest_path)
+        try:
+            self.history.save(self.history_path)
+        except OSError:
+            pass  # history is a convenience; never fail a save over it
         self.dirty = False
 
     @property
@@ -102,6 +142,28 @@ class Project:
         if self.manifest_path is None:
             raise ProjectError("Project has no path yet; use save_as()")
         return self.manifest_path.parent / f"{self.manifest_path.stem}_data"
+
+    @property
+    def history_path(self) -> Path:
+        return self.data_dir / "history.json"
+
+    # -- undo / redo -------------------------------------------------------
+
+    def snapshot(self) -> dict:
+        state = self.manifest.model_dump(mode="json")
+        state.pop("created_at", None)
+        state.pop("modified_at", None)
+        return state
+
+    def restore(self, state: dict) -> None:
+        keep = {"created_at": self.manifest.created_at, "modified_at": self.manifest.modified_at}
+        self.manifest = ProjectManifest.model_validate({**state, **keep})
+        self.dirty = True
+
+    def commit(self, label: str) -> None:
+        """Record the current state as an undo step."""
+        self.history.commit(label, self.snapshot())
+        self.dirty = True
 
     @property
     def processing_dir(self) -> Path:

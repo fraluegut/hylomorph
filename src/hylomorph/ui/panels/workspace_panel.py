@@ -8,15 +8,20 @@ from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.core.project import Project
 
+_MODE_ROLE = Qt.ItemDataRole.UserRole + 1
+
 
 class WorkspacePanel(QWidget):
     image_selected = Signal(str)  # image id
+    #: Double-click on Tie Points / Dense Cloud / 3D Model / Texture.
+    display_mode_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.itemSelectionChanged.connect(self._on_selection_changed)
+        self.tree.itemDoubleClicked.connect(self._on_double_clicked)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -41,15 +46,18 @@ class WorkspacePanel(QWidget):
                 img_item.setData(0, Qt.ItemDataRole.UserRole, image.id)
                 cameras_item.addChild(img_item)
 
-            for label, built in self._stage_rows(chunk):
+            for label, built, mode in self._stage_rows(chunk):
                 item = QTreeWidgetItem([label])
                 item.setDisabled(not built)
+                if mode:
+                    item.setData(0, _MODE_ROLE, mode)
+                    item.setToolTip(0, "Double-click to show it in the viewport")
                 chunk_item.addChild(item)
 
         self.tree.expandAll()
 
     @staticmethod
-    def _stage_rows(chunk: Chunk) -> list[tuple[str, bool]]:
+    def _stage_rows(chunk: Chunk) -> list[tuple[str, bool, str | None]]:
         def suffix(status: ReconstructionStatus) -> str:
             return {
                 ReconstructionStatus.NOT_BUILT: "not built",
@@ -60,25 +68,34 @@ class WorkspacePanel(QWidget):
 
         return [
             (
-                f"Sparse Cloud ({chunk.sparse_point_count:,}) — {suffix(chunk.sparse_cloud_status)}",
+                f"Tie Points ({chunk.sparse_point_count:,} points) — {suffix(chunk.sparse_cloud_status)}",
                 chunk.sparse_cloud_status == ReconstructionStatus.BUILT,
+                "tie_points",
             ),
             (
-                f"Dense Cloud ({chunk.dense_point_count:,}) — {suffix(chunk.dense_cloud_status)}",
+                f"Dense Cloud ({chunk.dense_point_count:,} points) — {suffix(chunk.dense_cloud_status)}",
                 chunk.dense_cloud_status == ReconstructionStatus.BUILT,
+                "dense_cloud",
             ),
             (
-                f"Mesh ({chunk.mesh_face_count:,} faces) — {suffix(chunk.mesh_status)}",
+                f"3D Model ({chunk.mesh_face_count:,} faces) — {suffix(chunk.mesh_status)}",
                 chunk.mesh_status == ReconstructionStatus.BUILT,
+                "solid",
             ),
             (
                 f"Texture ({chunk.texture_size}x{chunk.texture_size}) — {suffix(chunk.texture_status)}"
                 if chunk.texture_status == ReconstructionStatus.BUILT
                 else f"Texture — {suffix(chunk.texture_status)}",
                 chunk.texture_status == ReconstructionStatus.BUILT,
+                "textured",
             ),
-            ("Materials — not built", False),
+            ("Materials — not built", False, None),
         ]
+
+    def _on_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
+        mode = item.data(0, _MODE_ROLE)
+        if mode and not item.isDisabled():
+            self.display_mode_requested.emit(mode)
 
     def _on_selection_changed(self) -> None:
         items = self.tree.selectedItems()
