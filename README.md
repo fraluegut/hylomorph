@@ -38,13 +38,36 @@ Early MVP. Working end to end on real photos:
   sees stay flat grey.
 
 Not implemented yet, and their menu entries say so (visible, disabled,
-never faked): camera optimization, mesh refinement, texture colour levelling, semantic
-segmentation, material intelligence, simulation.
+never faked): camera optimization, mesh refinement (photo-consistency),
+tiled models, panoramas, aligning and merging chunks, semantic
+segmentation, simulation.
 
 On first launch the app opens with a bundled demo project (110 photos of a
 handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
 you can run the whole pipeline — align, point cloud, model — without
 supplying your own photos.
+
+## Photos panel
+
+The **Photos** tab of the bottom dock shows the chunk's photos:
+
+- *Thumbnails*: as many rows as fit; the *Size* slider sets their size.
+- *Details*: a table, one row per photo: name, alignment status, mask,
+  tie points, reprojection error, track length (in how many photos its
+  points were found), pixel size and distance on what it sees, resolution,
+  file size, camera, focal length, f-number, exposure, ISO, date, GPS,
+  altitude and folder. The quality columns come from the alignment
+  (computed once, kept as `photo_stats.json` next to it). Click a header to
+  sort. Each column has a filter box: text matches anywhere; number columns
+  also take `>0.5`, `<=2`, `1..3` or `=40`. *Find by name* filters both
+  views.
+- *Masks* draws each photo's mask over its thumbnail (masked-out parts
+  darkened red).
+- One selection for both views and the 3D view: selected photos show as
+  orange cameras; clicking a camera in the 3D view selects its photo
+  (Shift+click adds or removes it). Double-click opens a photo with its mask.
+
+*View > Theme* switches between the dark and a light theme (remembered).
 
 ## Undo, versions and photo copies
 
@@ -84,6 +107,416 @@ supplying your own photos.
   The points in the area are replaced (typically 5–10× denser); Undo
   brings the old ones back.
 
+## Clean Model (adaptive retopology)
+
+*Workflow > Clean Model…* (after Build Point Cloud) makes a light model,
+the way a modeller would. Flat walls, ground and roofs become a few
+large flat triangles with straight, sharp edges. Relief keeps its
+triangles: a chip in a wall, a crack, a step, a beam end.
+
+1. **Full-detail surface.** A Poisson surface is built at the cloud's
+   full resolution. You can also start from the current model, but an
+   already-decimated model has lost small relief.
+2. **What is flat.** The surfaces of *Detect Surfaces* each get a robust
+   plane fit and a measured noise level. Every vertex is checked
+   against the cloud points around it, not against the mesh, so relief
+   must be in the measurements to count:
+   - **flat**: within the noise of a plane. Snapped onto the plane.
+   - **edge** or **corner**: on two or three planes. Snapped onto their
+     intersection.
+   - **relief**: clearly off the plane, over a patch of several
+     vertices. Kept as measured.
+   - **free**: not near any plane (rolling ground, rocks).
+   - **vegetation**.
+3. **Simplify with a tolerance per vertex.** Quadric edge collapses run
+   in parallel rounds, with edge flips to untangle needles. Snapped
+   flat areas cost nothing, so they shrink to a few triangles. Around
+   relief and planes, the error bound is the worst case, so a chip is
+   never averaged away into the wall around it. Free shapes use the
+   RMS error, and vegetation gets a looser tolerance. *Detail*
+   High / Medium / Low sets the tolerance to 1× / 2× / 4× the measured
+   noise.
+
+*Colour by Detail* and *View > Wireframe* (W) show what was kept. The
+result replaces the model (Undo brings the old one back), and Build
+Texture and Export for Blender use it.
+
+## Masks
+
+*Tools > Masks > Import Masks…* masks parts of the photos, as in
+Metashape: the background, the sky, people walking by, a turntable.
+Masked parts give no tie points (Align Photos), no dense points (Build
+Point Cloud, at fusion) and no texture (Build Texture). Masks can come:
+
+- **From Model**: the current model rendered from each aligned camera,
+  with a margin. A typical use is to build a rough model, clip it to
+  the object (region, Delete), make masks from it, then align and build
+  again with only the object.
+- **From Region**: what lies inside the region box.
+- **From File**: mask images made elsewhere, named by a template such as
+  `{filename}_mask.png`. Dark pixels are masked, or light ones with
+  *Invert*. Alpha channels are read too.
+- **From Alpha**: the photos' own transparency.
+
+The operation can be *Replacement*, *Union*, *Intersection* or
+*Difference* with the existing masks. You can apply it to all photos or
+to the ones selected in the Photos panel.
+
+*Show Masks…* previews the masked photos (masked parts shaded). Photos
+with a mask show ◩ in the Photos panel; double-click one to see it
+large. *Apply Masks in Processing* switches masks off without losing
+them. Masks are stored as one PNG per photo at full resolution, in a
+versioned folder, so Undo restores the previous set.
+
+## Precision map
+
+*Model > Analyse Precision* (or the *Precision* tab) shows which zones
+are measured well and which poorly. It is computed per point of the
+dense cloud, and on a model each vertex takes the values of the cloud
+around it:
+
+- **Photos seeing it**: photos that see the point without it being
+  hidden (a z-buffer per photo). This is like Metashape's confidence.
+- **Resolution**: the size of one dense-matching pixel on the surface
+  (GSD).
+- **View angle spread**: depth comes from the angle between viewing
+  rays, so a small spread means poor depth.
+- **Estimated precision** (1σ): the triangulation error budget from the
+  three above. The lateral error is GSD × σ_px and the depth error is
+  GSD × σ_px / (2 tan(angle/2)), where σ_px is the alignment's
+  reprojection error (at least 0.5 px). Averaging counts at most 4
+  views, because overlapping views make correlated errors.
+- **Local noise**: the scatter of the points about their local plane.
+  On smooth surfaces this is the real noise; on gravel or foliage it
+  also includes genuine roughness.
+- **Distance to the cloud** (on a model): model surface far from any
+  measured point was invented by the reconstruction (filled holes,
+  extrapolation).
+
+*Colour the view* paints the cloud or the model from green (good) to
+red (poor). The table gives the share of the cloud in each band, in mm
+once the scale is known. *Select Worse* highlights the points past a
+threshold. From there, *Delete* removes them, *Refine Picked Surface*
+rebuilds a zone at full detail, or you can mask the photos.
+
+On the test drone set (148 photos, *Low* dense cloud), the analysis
+takes 10 s. The estimated precision has a median of 1.5 cm, which
+matches the measured noise on flat surfaces (1.9 cm). The centre of the
+flight is the best zone and the edges are the worst.
+
+## DEM and orthomosaic
+
+*Workflow > Build DEM* and *Workflow > Build Orthomosaic* work as in Metashape.
+
+**Coordinates.** If the photos have GPS, both maps are in **WGS 84 / UTM**
+(the site's zone, for example EPSG:32630):
+
+- X is easting and Y is northing, in metres.
+- Heights are above the ellipsoid.
+
+The reconstruction goes through the GPS fit, then an affine fit from local
+east/north to UTM. Over a site, that affine fit is exact to the millimetre.
+
+Without GPS, the maps use the view's upright frame (the ground grid). They
+are in metres if the scale is set, otherwise in model units, and carry no
+coordinate system.
+
+**Build DEM** makes a surface model: ground, roofs and trees, seen from
+above.
+
+- Source: the dense cloud (mean height per cell) or the model (vertical
+  rays onto its top surface).
+- Resolution: automatic by default, from the cloud's mean point spacing.
+- Interpolation:
+  - *Disabled*: holes stay empty.
+  - *Enabled*: small holes are filled from their surroundings.
+  - *Extrapolated*: every hole inside the bounds is filled.
+- Bounds: stray points far from the rest do not stretch the map. You can
+  also limit the DEM to the region box.
+
+**Build Orthomosaic** gives one top-down image with no perspective. Each
+pixel is projected onto a surface, which you choose:
+
+- *DEM*: the last DEM built.
+- *Mesh*: the model's top surface. No DEM is needed.
+- *Dense cloud*: a surface made from the dense cloud on the spot.
+- *Plane*: flat ground at the height of the tie points. It works right
+  after Align Photos, with no dense cloud. It is exact only where the
+  ground is flat: buildings and trees lean, and can show twice at seams.
+  The plane covers the area under the cameras plus about two flying
+  heights around it, so oblique photos do not stretch it to the horizon.
+
+- Each area is coloured from the photo that sees it best: most from above,
+  closest, and nearest the photo's centre. Areas that higher ground hides
+  from a photo are not taken from it (z-buffer on the surface). Views more
+  than about 75° from the vertical are not used.
+- The choice of photo is smoothed into larger patches, and the seams are
+  feathered.
+- *Colour correction* matches the photos to each other: one gain per photo
+  and channel, fitted on the areas where photos overlap.
+- Blending modes:
+  - *Mosaic* (default): sharp.
+  - *Average*: softer.
+  - *Disabled*: hard seams.
+- Masked parts of the photos are not used.
+- The pixel size defaults to the photos' ground pixel size where they are
+  used.
+
+**Output.** Both maps are saved as GeoTIFFs, tiled and compressed, and
+readable by QGIS and ArcGIS. Each has a world file (`.tfw`) and, in UTM, a
+`.prj`. *File > Export DEM / Export Orthomosaic* copies them out.
+
+**Views.** An orthomosaic can be seen from any side, not only from above:
+
+- *Top* (the map), *Front*, *Back*, *Left*, *Right*, *Bottom* (the
+  viewport's numpad views: Front looks along +Y), or the *Current view*:
+  the viewport camera as it is on screen.
+- Any view but Top is projected onto the model or the dense cloud: the
+  surface that faces the viewer (for the dense cloud, the points nearest
+  the viewer in each cell, so the back wall does not mix in). Only photos
+  that face that side are used.
+- With GPS, a side view's axes come from UTM: a Front view's X is the
+  easting and its Y the height, in metres. Without GPS, from the upright
+  view frame.
+- *Only inside the region box* builds the surface from what is inside the
+  region.
+
+**Kept, not overwritten.** Every build is a new folder in the chunk,
+`maps/<chunk>/orthomosaics/<name>` (for example *Orthomosaic Front view*,
+then *Orthomosaic Front view (2)*). *Workflow > Orthomosaics…* lists them
+with their view, surface, pixel, size and format, and opens, exports,
+renames or deletes them. Deleting drops one from the chunk and Undo brings
+it back; *File > Free Disk Space* removes the files of deleted ones.
+
+**Before building**, the dialog shows an estimate that follows the
+settings: image size in pixels and in metres, the pixel and the photos'
+own pixel on that surface, the resulting quality (full detail, high,
+medium, low), the photos that face the view, the time and the file size
+for the chosen format.
+
+**Formats and layers.**
+
+- *TIFF*: any size, lossless, with transparency. With georeferencing it
+  is a GeoTIFF (tags, `.tfw`, `.prj` in UTM).
+- *PNG*: lossless, with transparency, up to 400 Mpx; world file `.pgw`.
+- *JPEG*: small and lossy, with a quality setting; no transparency (empty
+  areas are white); world file `.jgw`.
+- *Georeference* (on by default): the tags or world file above, plus
+  `georef.json`, which places every pixel in 3D for any view (pixel and
+  depth to the coordinate system, and the reconstruction to it). Off: a
+  plain image.
+- *Materials layer* (once materials are detected): `materials.tif`, the
+  material of each pixel (255 = unknown), with a legend and the share of
+  each material in `materials.json`, and a layer in the map view.
+
+**Map view.** *View > Show Map* shows the orthomosaic and the DEM in 2D.
+The DEM is drawn as colour by height with hillshade, and its opacity can
+be adjusted. The view zooms and pans. Under the cursor it shows the
+coordinates and the DEM height. It is built from 4096 px previews, so open
+the GeoTIFF in a GIS to see it at full resolution.
+
+**Tested on** the drone set (148 photos, *Low* dense cloud, 335 × 435 m):
+
+- DEM at 0.5 m: 0.5 s.
+- Orthomosaic at 5 cm (6700 × 8720 px): about 1 minute.
+- Orthomosaic at 10 cm on the model: 25 s.
+- Orthomosaic at 10 cm on a plane, right after aligning: 24 s.
+- Front view on the dense cloud, 5 cm (11108 × 872 px, TIFF): 19 s. The
+  estimate said 11105 × 866 px, 5 cm, 1.5 MB; the file is 1.4 MB.
+- Current view (oblique), JPEG: 35 s, 2.2 MB (estimate 2.7 MB).
+- Top view, PNG, 5 cm: 69 s, 15.6 MB (estimate 16.7 MB).
+
+## Floor plan
+
+*Tools > Floor Plan…* cuts the dense cloud with a horizontal plane and
+draws the walls, as an architect's plan, in a window where you see the
+result before exporting.
+
+- Only walls: points whose surface is vertical, in a thin slab around the
+  cut height (by default 1.1 m above the floor found in the cloud, under
+  window heads and over sills). With a region box set, only what is
+  inside it (one building).
+- Wall faces are found per direction; two parallel faces a wall's
+  thickness apart are one wall with its measured thickness (black). A face
+  seen from one side only gets the default thickness (dark grey), behind
+  it as seen from the cameras.
+- *Square the walls*: directions within a few degrees of the building's
+  main direction, or its perpendicular, are snapped onto them.
+- Gaps along a wall narrower than *Bridge gaps under* are closed; wider
+  ones are openings (doors, windows down to the cut), drawn dashed.
+- *Close corners* extends or trims wall ends onto the crossing wall.
+- Everything redraws as you change it. Hover a wall for its length and
+  thickness; the cut points (grey) and wall points used (blue) can be
+  shown to judge the fit.
+- Export: SVG to a paper scale (1:20 to 1:500) and DXF (R12: walls as
+  filled SOLIDs and outlines on layer WALLS, openings on OPENINGS), in
+  metres when the scale is known.
+
+The cloud must be fine enough to show walls: points a few centimetres
+apart (a *Medium* or *High* dense cloud). The window warns when it is not.
+
+## Batch Process
+
+*Workflow > Batch Process* runs a list of jobs unattended, as in
+Metashape.
+
+**Jobs:**
+
+- Align Photos
+- Build Dense Cloud
+- Build Model
+- Clean Model
+- Build Texture
+- Build DEM
+- Build Orthomosaic
+- Analyse Precision
+- Export DEM / Orthomosaic (to a folder)
+- Save Project
+
+**Settings.** Each job has its own settings in a property list, with the
+same options as the stage's dialog. A job applies to all chunks or only
+the active one. You can untick a job to skip it, reorder jobs, and save or
+load the list as JSON.
+
+**Running.**
+
+- Jobs run in order: each job runs over its chunks before the next job
+  starts.
+- The batch never opens a dialog.
+- If a job cannot run on a chunk (for example Build Texture with no model),
+  or it fails, the batch skips that chunk's later jobs and carries on with
+  the other chunks.
+- At the end, a report lists every step as done, failed (with the reason)
+  or skipped.
+- Cancelling a step stops the batch.
+
+## Processing graph
+
+The **Graph** tab of the bottom dock (next to Photos; *Workflow >
+Processing Graph*, Ctrl+G, opens it) shows the active chunk's processing as
+linked nodes, as in Meshroom.
+
+**Nodes and links.** Each stage is a node, with an input port on the left
+and an output port on the right. To link two nodes, drag from a node's
+output port to another node. Only matching data can be linked: photos,
+tie points, dense cloud, model, DEM, orthomosaic. The link also decides
+where a node takes its data from:
+
+- *Build Model*: from the dense cloud or the tie points.
+- *Build DEM*: from the dense cloud or the model.
+- *Build Orthomosaic*: onto the DEM, the model, or a plane from the tie
+  points.
+
+**Inspector.** Selecting a node shows:
+
+- its engine (one per stage for now; the slot is there for other
+  engines);
+- its settings, which you can edit;
+- its last results, and its *node id*: a hash of the node's engine and
+  settings and everything upstream.
+
+**States.** Each node has a coloured strip:
+
+- green: done;
+- amber: outdated, because its settings changed, something upstream
+  changed, or a stage upstream ran again;
+- grey: not run;
+- blue: running.
+
+The state comes from the processing record. It therefore also covers work
+done from the usual dialogs, and it follows undo. A node edited by hand
+after it ran is flagged.
+
+**Computing.** *Compute* runs the selected node, plus whatever upstream of
+it is not done. *Compute All* runs every node that is not done. Both skip
+what is already done, which plays the role of Meshroom's cache, and run as
+a batch.
+
+**Starting a graph.**
+
+- *New Graph* offers four templates:
+  - 3D model;
+  - light model (Clean Model);
+  - drone map (DEM, orthomosaic and precision);
+  - quick orthomosaic (onto a plane, right after aligning).
+- *From what was done* builds the graph from the processing record.
+
+Graphs are kept with the chunk, and can be saved and loaded as
+`.hylgraph` files.
+
+A chunk keeps one result per stage, so each stage appears once in a graph:
+no parallel branches such as two dense clouds.
+
+## Processing flow: record, report, replay, compare
+
+Every stage that changes a chunk is recorded with the chunk, step by step.
+For each step the record keeps:
+
+- the stage, and the engine and version that ran it (for example COLMAP
+  through pycolmap 4.x);
+- the exact settings and the random seed (fixed, also passed to COLMAP);
+- when it ran and how long it took;
+- the result's metrics: cameras aligned, reprojection error, points,
+  faces, resolution, coverage…
+
+Other edits are recorded too, as manual steps. Examples: deleting points,
+moving the region or the ground, or importing masks. Setting the scale and
+choosing photo copies can be replayed. Because the record lives in the
+chunk, undo and redo keep it in step with the current result.
+
+**File > Export Processing Report** writes two files into a folder:
+
+- `*.hylflow`: a JSON flow file with every original photo (name, size,
+  pixels, camera, SHA-256), every step, the software environment
+  (versions, GPU, driver, git commit) and the final numbers. It also holds
+  a *flow id*: a hash of the photos plus the steps and their settings.
+- `*_report.html`: one self-contained page, with the 3D view, the
+  orthomosaic and DEM previews, the photos and their fingerprints, each
+  step's settings and results, the software used, and how to reproduce
+  the result.
+
+**File > Replay Processing Flow** runs the flow again on the same photos.
+
+1. Start a new project and choose the flow file.
+2. Choose the folder with the original photos. They are matched by
+   fingerprint, so names may differ.
+3. The replayable steps run as a batch, with the recorded settings and
+   seeds.
+
+Manual steps are listed but not repeated.
+
+**Tools > Compare Flows** puts two flows side by side and writes an HTML
+page. It shows whether both used the same photos and the same flow, which
+settings differ step by step, and every result with its relative change
+and time. Use it to check that a replay matches, or that a new setting or
+engine gives a better result.
+
+A replay matches closely, but not bit for bit. Matching samples at random
+(the seed is fixed), and GPU and multi-threaded work varies slightly
+between runs and machines.
+
+On the sample set (110 photos), the flow ran Align, Dense (Low), Model,
+DEM and Orthomosaic in 6 min. Replayed in a new project, it gave the same
+flow id. The results differed by:
+
+| Result | Difference |
+| --- | --- |
+| Reprojection error | 0.04 % |
+| Tie points | 0.4 % |
+| Dense points | 0.2 % |
+| Model faces | 0.2 % |
+
+## Real size (scale)
+
+After Align Photos, if the photos carry GPS (drones, phones), the scale
+is set automatically from a robust fit between the aligned camera
+positions and their GPS — the Quality tab shows it, with its accuracy.
+*Tools > Scale & Orient from GPS…* also levels the model (up vertical,
+north +Y) and drops the ground grid under it. Without GPS, use *Measure
+Distance* (D): click two points, then *Tools > Set Scale from
+Measurement…* and type the real length. Distances, surface sizes and
+areas are then shown in metres.
+
 ## Texture
 
 Build Texture picks one photo per face (quality vs. a penalty for every
@@ -94,6 +527,85 @@ each seam with a smooth per-vertex correction (Waechter et al. 2014).
 *Texture count: Automatic* uses as many texture pages (up to 8) as it
 takes to keep the photos' full resolution; the OBJ gets one material per
 page. Faces no photo sees take the mesh's vertex colour.
+
+## Materials (AI)
+
+*AI > Detect Materials* (needs the `ai` extra and the dense cloud) labels
+the model with materials such as metal, wood, sand, soil, gravel, stone,
+brick, plaster, concrete, roof tiles, glass and vegetation:
+
+1. Every aligned photo goes through DINOv2, which describes each small
+   patch's texture. The dense cloud is grouped into sites (a few cm), and
+   each site gets the weighted mean of what the photos that really see it
+   say (depth-tested, favouring close, frontal views).
+2. The sites are grouped into textures, and SigLIP 2 names each one by
+   comparing crops of it with text ("rusty metal", "weathered wood
+   planks", "sand"…). It assumes a drone photo when the cameras fly above
+   the model.
+3. Corrections take a few clicks. In the *Materials* panel, pick the
+   right material, then *Paint Material* (P) over a few spots of it, or
+   select points and *Assign Selection*. Then click *Reclassify*: a small
+   classifier learns from your examples and labels everything again. A
+   texture you correct follows your examples everywhere it appears.
+
+*Colour by Material* shows the result; darker means less sure. Materials
+can be added, renamed or re-typed. Every edit is an undo step. Labels
+stay valid after cleaning or refining the cloud, since each point takes
+the label of the nearest site.
+
+On the test drone set (148 photos, 660k points) detection takes about
+a minute on an RTX 4080. Reclassifying takes about 3 s. The first run
+downloads the models once (~5 GB) into `~/.cache/huggingface`.
+
+### PBR textures
+
+*Build PBR Textures…* (Materials panel or AI menu) makes one tileable
+texture set per material, at real-world scale, for Blender's Principled
+BSDF. The set has `basecolor.png`, `normal.png` (OpenGL, as Blender
+expects), `roughness.png` and a 16-bit `height.png`, plus `metallic.png`
+for metals and a `material.json` with the size of one repeat in metres:
+
+- **Samples.** The program picks flat, confidently labelled areas seen
+  closely and frontally. Each is sampled from the photo onto a square of
+  the surface plane, giving an undistorted, fronto-parallel patch of
+  known size. When the alignment used reduced copies, the original
+  photos are used.
+- **Delighting.** Broad shading (sun gradients, soft shadows) is divided
+  out, and the samples are matched to the material's median colour.
+- **Tiling.** Image quilting joins the samples along minimum-error seams
+  and wraps around the edges, so the texture repeats without a border.
+  The detail of the photos is kept: on the test drone set (low flight,
+  original photos), 2–4 mm per texel and a 2–4 m repeat.
+- **Maps.** Height and normal come from the fine detail (dark is
+  recessed). Roughness and metallic come from the material's kind, which
+  you can change in the panel.
+
+**Limits.** Photos cannot give true albedo or measured gloss. The colour
+keeps the day's light and any haze, and roughness is a typical value for
+the kind. Materials without a clean flat area seen closely are skipped,
+with the reason given. *Show PBR Textures* previews the last set and
+opens its folder.
+
+### Export to Blender
+
+*File > Export Model for Blender…* (after Build Model) writes a folder
+with:
+
+- `model.glb`: the mesh in metres (when the scale is known), upright,
+  with the ground at height 0. There is one glTF PBR material per
+  material found (base colour, normal, roughness/metallic), with
+  textures at their real repeat size.
+- `blender_setup.py`: open it in Blender's Scripting tab and run it, or
+  start Blender with `blender --python blender_setup.py`. It imports the
+  model and rebuilds each material as a Principled BSDF. The textures
+  are box-projected in object space, so there are no UV seams and no
+  stretching on slanted walls, and height drives a Bump node. Keep the
+  object's scale at 1, because the textures are sized in metres.
+- `textures/` and `export.json`: the images, and what was exported.
+
+Each face takes the material of the nearest site, smoothed over
+neighbouring faces. Without detected materials, the model is exported
+with its vertex colours. Tested with Blender 5.2.
 
 ## Running under WSL (Windows)
 
@@ -122,6 +634,8 @@ project itself on the Linux side (e.g. under `~/`), not on `/mnt/c`.
 | Navigation tool | V |
 | Move the ground grid up/down | Drag an orange handle on its frame (Tools > Ground to Lowest Points snaps it under the model) |
 | Pick a surface (wall, ground, roof, trees) | Pick Surface tool (S) and click |
+| Mark examples of a material | Paint Material tool (P) and drag (brush size in the Materials panel) |
+| Show the model's triangles | W (View > Wireframe) |
 
 Click the viewport first so it has keyboard focus. The gimbal turns the
 object itself, not the view — use it to stand the model upright on the
@@ -156,6 +670,7 @@ uv sync --extra colmap        # Align Photos (CPU, any platform)
 uv sync --extra colmap-cuda   # also Build Point Cloud (needs an NVIDIA GPU;
                                # conflicts with the colmap extra — pick one)
 uv sync --extra mesh          # also Build Model (Open3D, CPU, any platform)
+uv sync --extra ai            # also Detect Materials (PyTorch CUDA + transformers, ~3 GB)
 ```
 
 `colmap` and `colmap-cuda` both provide the `pycolmap` import but are

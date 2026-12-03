@@ -82,9 +82,11 @@ REGION_COLOR = (0.3, 0.75, 0.68, 1.0)
 HANDLE_COLOR = (0.95, 0.95, 0.95, 1.0)
 MOVE_HANDLE_COLOR = (0.91, 0.71, 0.3, 1.0)
 GROUND_HANDLE_COLOR = (0.98, 0.55, 0.2, 1.0)
+MEASURE_COLOR = (1.0, 0.3, 0.75, 1.0)
 NO_COLOR_POINTS = (0.78, 0.79, 0.81)
 NO_COLOR_MESH = (0.74, 0.74, 0.76)
 FRUSTUM_COLOR = (0.35, 0.6, 0.95, 1.0)
+SELECTED_FRUSTUM_COLOR = (1.0, 0.55, 0.1, 1.0)
 SELECTION_COLOR = (1.0, 0.15, 0.15, 1.0)
 RING_COLORS = [(0.9, 0.3, 0.3, 0.9), (0.3, 0.85, 0.35, 0.9), (0.35, 0.5, 0.95, 0.9)]  # X, Y, Z
 RING_ACTIVE_COLOR = (1.0, 0.85, 0.2, 1.0)
@@ -133,10 +135,19 @@ class Viewport(QWidget):
     ground_changed = Signal(float)
     #: Pick Surface tool: index (in the displayed cloud) of the clicked point.
     point_picked = Signal(int)
+    #: Paint tool: index of the full-cloud point under the brush (press
+    #: and drag), then the end of the stroke.
+    point_painted = Signal(int)
+    paint_finished = Signal()
+    #: Measure tool: distance (model units) between the two clicked points.
+    measured = Signal(float)
 
     #: Emitted with (rotation 3x3, translation 3) as lists after a gimbal
     #: drag, so the owner can persist the object's orientation.
     model_transform_changed = Signal(object, object)
+    #: A camera was clicked (navigate mode): its image name, and whether
+    #: Shift was held (add to / remove from the selection).
+    camera_clicked = Signal(str, bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -159,6 +170,11 @@ class Viewport(QWidget):
         self.show_trackball = True
         self.show_region = True
         self.show_colors = True
+        #: Draw the model's triangle edges (to judge its topology).
+        self.wireframe = False
+        #: Per-vertex colours shown on the model instead of its own (e.g.
+        #: Clean Model's detail classes); used only while they match it.
+        self._mesh_color_override: np.ndarray | None = None
         #: "navigate": left-drag orbits; "select": left-drag box-selects
         #: points (Ctrl+drag box-selects in either mode); "move_region":
         #: left-drag anywhere moves the region box.
@@ -195,6 +211,10 @@ class Viewport(QWidget):
         self._tex_items: list[GLTexturedMeshItem] = []
         self._grid: gl.GLGridItem | None = None
         self._frustum_lines: gl.GLLinePlotItem | None = None
+        self._frustum_selected: gl.GLLinePlotItem | None = None
+        self._selected_cameras: set[str] = set()
+        self._camera_apex: tuple[list[str], np.ndarray] = ([], np.zeros((0, 3)))
+        self._click_pos = None
         self._thumb_items: list[tuple[gl.GLImageItem, np.ndarray]] = []  # (item, local->model)
         self._rings: list[gl.GLLinePlotItem] = []
         self._region_lines: gl.GLLinePlotItem | None = None
@@ -212,8 +232,13 @@ class Viewport(QWidget):
         # Region drag: a corner index 0-7 resizes, "move" translates.
         self._drag_handle: int | str | None = None
         self._ground_level = 0.0
+        self._measure_points: list[np.ndarray] = []  # model space
+        self._measure_line: gl.GLLinePlotItem | None = None
+        self._measure_marks: gl.GLScatterPlotItem | None = None
         #: Per-point colours replacing the photo colours (surfaces view).
         self._point_overlay: np.ndarray | None = None
+        self._painting = False
+        self._paint_last = None
         self._selection_color = SELECTION_COLOR
         self._ground_handles: gl.GLScatterPlotItem | None = None
         self._ground_frame: gl.GLLinePlotItem | None = None
@@ -328,6 +353,8 @@ class Viewport(QWidget):
             "select": Qt.CursorShape.CrossCursor,
             "move_region": Qt.CursorShape.SizeAllCursor,
             "pick_surface": Qt.CursorShape.PointingHandCursor,
+            "paint": Qt.CursorShape.CrossCursor,
+            "measure": Qt.CursorShape.CrossCursor,
         }
         self.gl_view.setCursor(cursors.get(mode, Qt.CursorShape.ArrowCursor))
 
@@ -388,13 +415,27 @@ class Viewport(QWidget):
         m[:3, 3] = self._model_translation
         return m
 
+    def display_transform(self) -> tuple[np.ndarray, np.ndarray]:
+        """(R, t) with display = R @ cloud + t: the upright view as shown,
+        +Z up, the ground grid at z = 0 — for exporting."""
+        rotation = self._model_rotation @ self._up_rotation.astype(np.float64)
+        translation = (
+            -self._model_rotation @ self._origin.astype(np.float64)
+            + self._model_translation
+            - np.array([0.0, 0.0, self._ground_level])
+        )
+        return rotation, translation
+
     def _model_to_display(self, pts: np.ndarray) -> np.ndarray:
         return pts @ self._model_rotation.T + self._model_translation
 
     def _apply_model_transform(self) -> None:
         matrix = self._model_matrix()
         transform = Transform3D(*matrix.flatten().tolist())
-        for item in (self._scatter, self._mesh_item, self._frustum_lines, *self._tex_items):
+        for item in (
+            self._scatter, self._mesh_item, self._frustum_lines, self._frustum_selected, self._measure_line,
+            self._measure_marks, *self._tex_items,
+        ):
             if item is not None:
                 item.setTransform(transform)
         for item, local in self._thumb_items:
@@ -541,9 +582,12 @@ class Viewport(QWidget):
         self._selected_mask = None
 
         vertices = self._to_model(vertices)
+        override = self._mesh_color_override
+        if override is not None and len(override) == len(vertices):
+            colors = override
         face_colors = (
             colors[faces].mean(axis=1)
-            if self.show_colors
+            if self.show_colors or (override is not None and colors is override)
             else np.broadcast_to(np.array(NO_COLOR_MESH, dtype=np.float32), (len(faces), 3))
         )
         face_colors = np.concatenate(
@@ -557,11 +601,13 @@ class Viewport(QWidget):
         mesh_data = gl.MeshData(vertexes=vertices, faces=faces, faceColors=face_colors)
         if self._mesh_item is None:
             self._mesh_item = gl.GLMeshItem(
-                meshdata=mesh_data, smooth=False, shader=lighting.SHADER_NAME, drawEdges=False
+                meshdata=mesh_data, smooth=False, shader=lighting.SHADER_NAME, drawEdges=self.wireframe,
+                edgeColor=(0.05, 0.05, 0.07, 0.6),
             )
             self.gl_view.addItem(self._mesh_item)
         else:
             self._mesh_item.setMeshData(meshdata=mesh_data)
+            self._mesh_item.opts["drawEdges"] = self.wireframe
         self._mesh_item.show()
         for item in (self._scatter, *self._tex_items):
             if item is not None:
@@ -575,6 +621,21 @@ class Viewport(QWidget):
         self.show_colors = on
         if self._last_refresh is not None:
             self.refresh(*self._last_refresh)
+
+    def set_wireframe(self, on: bool) -> None:
+        """Draw the model's triangle edges over its faces."""
+        if on == self.wireframe:
+            return
+        self.wireframe = on
+        # Edges are parsed with the mesh data: hand it over again.
+        if self._mesh_item is not None and self._mesh_item.visible() and self._source_mesh_path:
+            self._draw_geometry()
+
+    def set_mesh_colors(self, colors: np.ndarray | None, redraw: bool = True) -> None:
+        """Show these per-vertex colours on the model (None: its own)."""
+        self._mesh_color_override = None if colors is None else np.asarray(colors, dtype=np.float32)
+        if redraw and self._last_refresh is not None and self._source_mesh_path:
+            self._draw_geometry()
 
     def set_light_strength(self, value: float) -> None:
         lighting.set_strength(value)
@@ -650,12 +711,16 @@ class Viewport(QWidget):
             self.gl_view.removeItem(item)
         self._thumb_items = []
         if not (self.show_cameras and self._camera_poses):
-            if self._frustum_lines is not None:
-                self._frustum_lines.hide()
+            for item in (self._frustum_lines, self._frustum_selected):
+                if item is not None:
+                    item.hide()
+            self._camera_apex = ([], np.zeros((0, 3)))
             return
 
         depth = self._spread * 0.08
         segments: list[np.ndarray] = []
+        chosen: list[np.ndarray] = []
+        apexes = []
         for pose in self._camera_poses:
             rot = self._up_rotation @ np.asarray(pose.world_from_cam, dtype=np.float32)
             apex = self._to_model(np.asarray([pose.center], dtype=np.float32))[0]
@@ -666,9 +731,25 @@ class Viewport(QWidget):
                 dtype=np.float32,
             )
             base = cam_corners @ rot.T + apex
+            target = chosen if pose.image_name in self._selected_cameras else segments
             for i in range(4):
-                segments += [apex, base[i], base[i], base[(i + 1) % 4]]
+                target += [apex, base[i], base[i], base[(i + 1) % 4]]
+            apexes.append(apex)
             self._add_thumbnail(pose, rot, apex, depth, half_w, half_h)
+        self._camera_apex = ([p.image_name for p in self._camera_poses], np.asarray(apexes, dtype=np.float64))
+        if chosen:
+            spos = np.asarray(chosen, dtype=np.float32)
+            if self._frustum_selected is None:
+                self._frustum_selected = gl.GLLinePlotItem(pos=spos, color=SELECTED_FRUSTUM_COLOR, width=3.5,
+                                                           mode="lines")
+                self.gl_view.addItem(self._frustum_selected)
+            else:
+                self._frustum_selected.setData(pos=spos)
+            self._frustum_selected.show()
+        elif self._frustum_selected is not None:
+            self._frustum_selected.hide()
+        if not segments:
+            segments = [np.zeros(3, np.float32), np.zeros(3, np.float32)]
 
         pos = np.asarray(segments, dtype=np.float32)
         if self._frustum_lines is None:
@@ -702,6 +783,47 @@ class Viewport(QWidget):
     def _on_thumbnails_ready(self) -> None:
         if self._camera_poses and self.show_cameras and self._stack.currentWidget() is self.gl_view:
             self._update_cameras()
+
+    def set_selected_cameras(self, image_names) -> None:
+        """Draw these cameras (COLMAP image names) highlighted."""
+        names = set(image_names)
+        if names == self._selected_cameras:
+            return
+        self._selected_cameras = names
+        if self._camera_poses and self.show_cameras:
+            self._update_cameras()
+
+    def _camera_click(self, etype, event) -> None:
+        """A plain left click (no drag) in navigate mode near a camera."""
+        if etype == event.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._click_pos = event.position()
+            return
+        if etype != event.Type.MouseButtonRelease or self._click_pos is None:
+            return
+        start, self._click_pos = self._click_pos, None
+        if event.button() != Qt.MouseButton.LeftButton or self.tool_mode != "navigate":
+            return
+        pos = event.position()
+        if abs(pos.x() - start.x()) + abs(pos.y() - start.y()) > 4:
+            return  # a drag (orbit), not a click
+        names, apex = self._camera_apex
+        if not names or not self.show_cameras:
+            return
+        screen = self._project_model_to_screen(apex)
+        if screen is None:
+            return
+        sx, sy, visible = screen
+        dist = np.hypot(sx - pos.x(), sy - pos.y())
+        dist[~visible] = np.inf
+        k = int(np.argmin(dist))
+        if dist[k] <= 14.0:
+            shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self.camera_clicked.emit(names[k], shift)
+
+    def apply_theme(self, background: str) -> None:
+        self.setStyleSheet(f"background-color: {background};")
+        self.caption.setStyleSheet(f"color: #9CA3AF; font-size: 13px; background: {background};")
+        self.gl_view.setBackgroundColor(background)
 
     def _thumbnail(self, image_name: str) -> np.ndarray | None:
         if image_name in self._thumb_cache:
@@ -1056,9 +1178,87 @@ class Viewport(QWidget):
 
     # -------------------------------------------------------- box selection
 
+    def _nearest_model_point(self, pos) -> np.ndarray | None:
+        """Model-space position of the drawn point (cloud point or mesh
+        vertex) under the cursor, the front one if several."""
+        pts = self._displayed_xyz
+        if pts is None or len(pts) == 0:
+            pts = self._model_points()
+        if pts is None or len(pts) == 0:
+            return None
+        screen = self._project_model_to_screen(np.asarray(pts))
+        if screen is None:
+            return None
+        sx, sy, visible = screen
+        dist = np.hypot(sx - pos.x(), sy - pos.y())
+        dist[~visible] = np.inf
+        near = np.flatnonzero(dist < 8.0)
+        if len(near) == 0:
+            return None
+        camera = self.gl_view.cameraPosition()
+        eye = np.array([camera.x(), camera.y(), camera.z()])
+        depth = np.linalg.norm(self._model_to_display(np.asarray(pts)[near].astype(np.float64)) - eye, axis=1)
+        return np.asarray(pts)[near[int(np.argmin(depth))]].astype(np.float64)
+
+    def _measure_press(self, event) -> bool:
+        if not (self.tool_mode == "measure" and event.button() == Qt.MouseButton.LeftButton):
+            return False
+        point = self._nearest_model_point(event.position())
+        if point is None:
+            return True
+        if len(self._measure_points) >= 2:
+            self._measure_points = []
+        self._measure_points.append(point)
+        self._draw_measurement()
+        if len(self._measure_points) == 2:
+            self.measured.emit(float(np.linalg.norm(self._measure_points[1] - self._measure_points[0])))
+        return True
+
+    def clear_measurement(self) -> None:
+        self._measure_points = []
+        self._draw_measurement()
+
+    def _draw_measurement(self) -> None:
+        if not self._measure_points:
+            for item in (self._measure_line, self._measure_marks):
+                if item is not None:
+                    item.hide()
+            return
+        pts = np.asarray(self._measure_points, dtype=np.float32)
+        if self._measure_marks is None:
+            self._measure_marks = gl.GLScatterPlotItem(pos=pts, color=MEASURE_COLOR, size=12, pxMode=True)
+            self._measure_marks.setGLOptions("opaque")
+            self._measure_line = gl.GLLinePlotItem(pos=pts, color=MEASURE_COLOR, width=3, mode="line_strip")
+            self._measure_line.setGLOptions("opaque")
+            self.gl_view.addItem(self._measure_line)
+            self.gl_view.addItem(self._measure_marks)
+            self._apply_model_transform()
+        self._measure_marks.setData(pos=pts)
+        self._measure_line.setData(pos=pts)
+        self._measure_marks.show()
+        self._measure_line.setVisible(len(pts) == 2)
+
+    def _point_under(self, pos, radius: float = 7.0) -> int | None:
+        """Full-cloud index of the drawn point nearest `pos` (the front
+        one when several overlap), None if none is within `radius` px."""
+        if self._displayed_xyz is None or len(self._displayed_xyz) == 0:
+            return None
+        screen = self._project_model_to_screen(self._displayed_xyz)
+        if screen is None:
+            return None
+        sx, sy, visible = screen
+        dist = np.hypot(sx - pos.x(), sy - pos.y())
+        dist[~visible] = np.inf
+        near = np.flatnonzero(dist < radius)
+        if len(near) == 0:
+            return None
+        camera = self.gl_view.cameraPosition()
+        eye = np.array([camera.x(), camera.y(), camera.z()])
+        depth = np.linalg.norm(self._model_to_display(self._displayed_xyz[near].astype(np.float64)) - eye, axis=1)
+        return int(self._displayed_original_indices[near[int(np.argmin(depth))]])
+
     def _pick_press(self, event) -> bool:
-        """Pick Surface tool: the drawn point nearest the cursor (the front
-        one when several overlap)."""
+        """Pick Surface tool: the drawn point nearest the cursor."""
         if not (
             self.tool_mode == "pick_surface"
             and event.button() == Qt.MouseButton.LeftButton
@@ -1066,21 +1266,36 @@ class Viewport(QWidget):
             and len(self._displayed_xyz) > 0
         ):
             return False
-        screen = self._project_model_to_screen(self._displayed_xyz)
-        if screen is None:
-            return True
-        sx, sy, visible = screen
+        index = self._point_under(event.position())
+        if index is not None:
+            self.point_picked.emit(index)
+        return True
+
+    def _paint_press(self, event) -> bool:
+        if not (self.tool_mode == "paint" and event.button() == Qt.MouseButton.LeftButton):
+            return False
+        self._painting = True
+        self._paint_last = None
+        self._paint_move(event)
+        return True
+
+    def _paint_move(self, event) -> bool:
+        if not self._painting:
+            return False
         pos = event.position()
-        dist = np.hypot(sx - pos.x(), sy - pos.y())
-        dist[~visible] = np.inf
-        near = np.flatnonzero(dist < 7.0)
-        if len(near) == 0:
+        if self._paint_last is not None and np.hypot(pos.x() - self._paint_last.x(), pos.y() - self._paint_last.y()) < 6:
             return True
-        camera = self.gl_view.cameraPosition()
-        eye = np.array([camera.x(), camera.y(), camera.z()])
-        depth = np.linalg.norm(self._model_to_display(self._displayed_xyz[near].astype(np.float64)) - eye, axis=1)
-        best = near[int(np.argmin(depth))]
-        self.point_picked.emit(int(self._displayed_original_indices[best]))
+        self._paint_last = pos
+        index = self._point_under(pos, 10.0)
+        if index is not None:
+            self.point_painted.emit(index)
+        return True
+
+    def _paint_release(self, event) -> bool:
+        if not (self._painting and event.button() == Qt.MouseButton.LeftButton):
+            return False
+        self._painting = False
+        self.paint_finished.emit()
         return True
 
     def _box_select_press(self, event) -> bool:
@@ -1151,6 +1366,26 @@ class Viewport(QWidget):
         if self._last_refresh is not None:
             self.refresh(*self._last_refresh)
 
+    def recolor_overlay(self, rgba: np.ndarray) -> None:
+        """Change the overlay colours of the cloud on screen in place (fast:
+        no rebuild), keeping the selection — for live painting."""
+        self._point_overlay = rgba
+        idx = self._displayed_original_indices
+        if self._scatter is None or idx is None or len(rgba) <= (idx.max() if len(idx) else 0):
+            return
+        self._displayed_base_rgba = rgba[idx]
+        if self._selected_mask is None or len(self._selected_mask) != len(idx):
+            self._selected_mask = np.zeros(len(idx), dtype=bool)
+        self._refresh_selection_colors()
+
+    def selected_points(self) -> np.ndarray:
+        """Full-cloud indices of the selected / highlighted points."""
+        if self._selected_mask is None or self._displayed_original_indices is None:
+            return np.zeros(0, dtype=np.int64)
+        if len(self._selected_mask) != len(self._displayed_original_indices):
+            return np.zeros(0, dtype=np.int64)
+        return self._displayed_original_indices[self._selected_mask]
+
     def up_in_cloud(self) -> np.ndarray:
         """The viewport's up direction (display z) in cloud coordinates."""
         return self._up_rotation.T @ self._model_rotation.T @ np.array([0.0, 0.0, 1.0])
@@ -1204,13 +1439,17 @@ class Viewport(QWidget):
                 return True
             if event.key() == Qt.Key.Key_Escape:
                 self.highlight_points(None)  # clear the selection / highlight
+                self.clear_measurement()
                 return True
         if self._pan_event(etype, event):
             return True
+        self._camera_click(etype, event)
         if etype == event.Type.MouseButtonPress and (
             self._ground_drag_press(event)
             or self._region_drag_press(event)
             or self._pick_press(event)
+            or self._paint_press(event)
+            or self._measure_press(event)
             or self._ring_drag_press(event)
             or self._box_select_press(event)
         ):
@@ -1218,6 +1457,7 @@ class Viewport(QWidget):
         if etype == event.Type.MouseMove:
             if (
                 self._region_drag_move(event)
+                or self._paint_move(event)
                 or self._ground_drag_move(event)
                 or self._ring_drag_move(event)
                 or self._box_select_move(event)
@@ -1226,6 +1466,7 @@ class Viewport(QWidget):
             self._schedule_gimbal_update()
         if etype == event.Type.MouseButtonRelease and (
             self._region_drag_release(event)
+            or self._paint_release(event)
             or self._ground_drag_release(event)
             or self._ring_drag_release(event)
             or self._box_select_release(event)
@@ -1255,6 +1496,17 @@ class Viewport(QWidget):
                 self._pan_last = None
             return True
         return False
+
+    def region_corners_in_cloud(self) -> np.ndarray | None:
+        """The region box's 8 corners in reconstruction (cloud) coordinates,
+        corner k at +half on axis i when bit i of k is set; None without a
+        region."""
+        if self._region_center is None or self._region_half is None:
+            return None
+        signs = np.array([[1 if k & (1 << i) else -1 for i in range(3)] for k in range(8)], dtype=np.float64)
+        display = np.asarray(self._region_center, dtype=np.float64) + signs * np.asarray(self._region_half, dtype=np.float64)
+        model = (display - self._model_translation) @ self._model_rotation  # inverse rotation
+        return (model + self._origin) @ self._up_rotation.astype(np.float64)
 
     def points_in_region(self, xyz: np.ndarray) -> np.ndarray | None:
         """Mask of reconstruction-space points inside the region box, or

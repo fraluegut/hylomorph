@@ -344,6 +344,19 @@ def align_photos(
     total = chunk.photo_count
     check(cancel_token)
 
+    mask_dir = None
+    if chunk.masks_dir and chunk.masks_enabled:
+        from hylomorph.reconstruction import masks as photo_masks
+
+        mask_dir = workspace_dir / "masks"
+        count = photo_masks.write_colmap_masks(
+            chunk, chunk.masks_dir, mask_dir, {name: image_id for image_id, name in names.items()}, image_dir
+        )
+        if count:
+            report(f"Applying masks to {count} photo(s): no tie points in masked areas.")
+        else:
+            mask_dir = None
+
     # -- features: one call per camera group (all photos at once is far
     # faster than one call per photo, and each group gets ONE shared camera)
     extraction_options = pycolmap.FeatureExtractionOptions()
@@ -362,6 +375,8 @@ def align_photos(
             reader_options.camera_model = (
                 "OPENCV" if len(group) >= MIN_PHOTOS_FOR_FULL_LENS_MODEL else "SIMPLE_RADIAL"
             )
+            if mask_dir is not None:
+                reader_options.mask_path = str(mask_dir)
             pycolmap.extract_features(
                 database_path,
                 image_dir,

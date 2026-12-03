@@ -20,8 +20,17 @@ CANDIDATE_GLOBS = (
     "sparse/*/align_*/sparse_edit_*",
     "sparse/*/align_*/dense_*/edit_*.ply",
     "sparse/*/align_*/dense_*/refine_*",
+    "sparse/*/align_*/dense_*/precision_*.npz",
     "meshes/*/model_*.ply",
+    "meshes/*/model_*_classes.npz",
     "textures/*/texture_*",
+    "materials/*/mat_*",
+    "materials/*/mat_*/labels_*.npz",
+    "materials/*/mat_*/pbr_*",
+    "masks/*/masks_*",
+    "maps/*/dem_*",
+    "maps/*/ortho_*",
+    "maps/*/orthomosaics/*",
     "photo_sets/*/*",
 )
 

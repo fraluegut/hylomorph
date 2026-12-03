@@ -72,6 +72,10 @@ class QualityPanel(QWidget):
                     f"mean track length {chunk.mean_track_length:.1f} photos/point"
                 ),
             ]
+            if chunk.metres_per_unit:
+                lines.append(f"Scale: 1 unit = {chunk.metres_per_unit:.4g} m — from {chunk.scale_source}")
+            else:
+                lines.append("Scale: unknown — Tools > Scale & Orient from GPS, or measure a known distance")
             if chunk.dense_cloud_status == ReconstructionStatus.BUILT:
                 lines.append(f"Dense cloud: {chunk.dense_point_count:,} points")
             elif chunk.dense_cloud_status == ReconstructionStatus.BUILDING:

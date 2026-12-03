@@ -102,6 +102,9 @@ class Chunk(BaseModel):
     mesh_vertex_count: int = 0
     mesh_face_count: int = 0
     mesh_path: str | None = None
+    #: Clean Model: each vertex's detail class (flat, edge, relief…) for
+    #: the current mesh, when it came from Clean Model.
+    mesh_detail_path: str | None = None
 
     texture_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
     texture_size: int = 0
@@ -132,6 +135,39 @@ class Chunk(BaseModel):
     #: Height of the ground grid in display space (z, after the up axis
     #: and model transform). Dragged in the viewport to sit under the model.
     ground_level: float = 0.0
+    #: Real size: metres per model unit (None = unknown), from the photos'
+    #: GPS or a measured distance, and a note on where it came from.
+    metres_per_unit: float | None = None
+    scale_source: str | None = None
+
+    #: Materials: fused photo features per site (one file per detection),
+    #: the current labels (a new file per edit, so undo just points back),
+    #: and the dense cloud the features were computed on.
+    materials_features_path: str | None = None
+    materials_labels_path: str | None = None
+    materials_cloud_path: str | None = None
+    #: Folder of the last PBR texture sets (materials.json + one folder each).
+    materials_pbr_dir: str | None = None
+    #: Photo masks (one PNG per image id: white = keep), a versioned folder,
+    #: and whether processing applies them (align, dense, texture).
+    masks_dir: str | None = None
+    masks_enabled: bool = True
+    #: Precision map of the dense cloud (views, pixel size, angle, noise,
+    #: estimated precision per point), for the cloud it was computed on.
+    precision_path: str | None = None
+    #: Maps: the last DEM and orthomosaic folders (GeoTIFF + json + preview).
+    dem_path: str | None = None
+    ortho_path: str | None = None
+    #: Every orthomosaic kept (one per build, from any view; deleting one
+    #: drops it here, undoably): {"id", "name", "view", "path", "created",
+    #: "format", "resolution", "units", "bytes"}. ortho_path is the last.
+    orthomosaics: list[dict] = Field(default_factory=list)
+    #: Processing record: one entry per stage or edit that led to the
+    #: current state (see core.provenance), kept with the chunk so undo
+    #: rewinds it too.
+    processing_steps: list[dict] = Field(default_factory=list)
+    #: The processing graph edited in Workflow > Processing Graph (core.graph).
+    graph: dict | None = None
 
     def add_photos(self, paths: list[Path]) -> list[Image]:
         """Import photographs into this chunk, reading EXIF metadata."""
@@ -151,6 +187,18 @@ class Chunk(BaseModel):
 
     def remove_image(self, image_id: str) -> None:
         self.images.pop(image_id, None)
+
+    def length_text(self, units: float) -> str:
+        """A model-space length in metres when the scale is known."""
+        if self.metres_per_unit is None:
+            return f"{units:.3g} units"
+        metres = units * self.metres_per_unit
+        return f"{metres * 100:.1f} cm" if metres < 1 else f"{metres:.2f} m"
+
+    def area_text(self, units2: float) -> str:
+        if self.metres_per_unit is None:
+            return f"{units2:.3g} units²"
+        return f"{units2 * self.metres_per_unit**2:.1f} m²"
 
     @property
     def photo_count(self) -> int:

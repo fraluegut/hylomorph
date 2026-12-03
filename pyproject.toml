@@ -17,6 +17,7 @@ dependencies = [
     "pyopengl>=3.1.10",
     "pillow>=10",
     "scipy>=1.11",
+    "tifffile>=2024.1",
 ]
 
 [project.optional-dependencies]
@@ -25,12 +26,27 @@ colmap-cuda = ["pycolmap-cuda12>=4.0"]
 mesh = [
     "open3d>=0.18",
 ]
+ai = [
+    "torch>=2.7",
+    "transformers>=4.50",
+    "safetensors>=0.4",
+    "sentencepiece>=0.2",
+    "protobuf>=4",
+]
 dev = [
     "pytest>=8.0",
     "pytest-qt>=4.4",
     "ruff>=0.5",
     "mypy>=1.10",
 ]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128", extra = "ai" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [project.scripts]
 hylomorph = "hylomorph.cli.main:main"

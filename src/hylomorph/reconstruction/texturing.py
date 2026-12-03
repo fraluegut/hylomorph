@@ -143,7 +143,16 @@ def build_texture(
     if faces.size == 0:
         raise ValueError("The mesh has no faces — build the model first")
 
-    labels, scores = _select_views(vertices, faces, views, mesh, report, cancel_token)
+    view_masks = None
+    if chunk.masks_dir and chunk.masks_enabled:
+        from hylomorph.reconstruction import masks as photo_masks
+
+        view_masks = photo_masks.undistorted_masks(
+            chunk, chunk.masks_dir, model_dir, undistorted_dir / "sparse", max_side=800
+        )
+        if view_masks:
+            report(f"Applying masks to {len(view_masks)} photo(s): masked areas give no texture.")
+    labels, scores = _select_views(vertices, faces, views, mesh, report, cancel_token, view_masks)
     neighbours = _face_neighbours(faces, vertices.shape[0])
     gains = corrections = None
     if scores is not None:
@@ -232,7 +241,9 @@ def _load_views(
 # --------------------------------------------------------- view selection
 
 
-def _select_views(vertices, faces, views, mesh, report, cancel_token=None) -> tuple[np.ndarray, np.ndarray | None]:
+def _select_views(
+    vertices, faces, views, mesh, report, cancel_token=None, view_masks: dict | None = None
+) -> tuple[np.ndarray, np.ndarray | None]:
     import open3d as o3d
 
     scene = o3d.t.geometry.RaycastingScene()
@@ -277,6 +288,12 @@ def _select_views(vertices, faces, views, mesh, report, cancel_token=None) -> tu
         prim = hit["primitive_ids"].numpy().astype(np.int64)
         visible = (prim == candidates) | (t_hit >= dist * (1 - 1e-3))
         faces_seen = candidates[visible]
+        keep = view_masks.get(view.name) if view_masks else None
+        if keep is not None and len(faces_seen):
+            centre = uv[faces_seen].mean(axis=1)
+            col = np.clip((centre[:, 0] * keep.shape[1] / view.width).astype(np.int64), 0, keep.shape[1] - 1)
+            row = np.clip((centre[:, 1] * keep.shape[0] / view.height).astype(np.int64), 0, keep.shape[0] - 1)
+            faces_seen = faces_seen[keep[row, col]]
 
         p = uv[faces_seen]
         area = 0.5 * np.abs(

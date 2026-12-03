@@ -1,19 +1,56 @@
-"""Dark theme stylesheet matching the Hylomorph design spec."""
+"""Dark and light themes matching the Hylomorph design spec.
 
-COLORS = {
-    "bg": "#181B20",
-    "panel": "#22262C",
-    "toolbar": "#292E36",
-    "border": "#363C45",
-    "text": "#E5E7EB",
-    "text_secondary": "#9CA3AF",
-    "accent": "#4DB6AC",
-    "selection": "#347F91",
-    "warning": "#E9B44C",
-    "error": "#E06464",
+COLORS holds the active theme's colours (updated in place by apply(), so
+code that reads it at draw time follows a switch); STYLESHEET is the
+dark theme's sheet, kept for callers that set it once.
+"""
+
+from __future__ import annotations
+
+THEMES = {
+    "Dark": {
+        "bg": "#181B20",
+        "panel": "#22262C",
+        "toolbar": "#292E36",
+        "border": "#363C45",
+        "text": "#E5E7EB",
+        "text_secondary": "#9CA3AF",
+        "accent": "#4DB6AC",
+        "selection": "#347F91",
+        "warning": "#E9B44C",
+        "error": "#E06464",
+        "viewport": "#14171B",
+        "placeholder": "#2A2F36",
+        "canvas": "#1d2127",
+        "node": "#2a2f37",
+        "node_text": "#E5E7EB",
+    },
+    "Light": {
+        "bg": "#F4F5F7",
+        "panel": "#FFFFFF",
+        "toolbar": "#E9ECF0",
+        "border": "#CDD2D9",
+        "text": "#1F2328",
+        "text_secondary": "#5B6370",
+        "accent": "#00897B",
+        "selection": "#9ED3DC",
+        "warning": "#B7791F",
+        "error": "#C53030",
+        "viewport": "#E6E9ED",
+        "placeholder": "#D9DDE2",
+        "canvas": "#f7f8fa",
+        "node": "#ffffff",
+        "node_text": "#1F2328",
+    },
 }
 
-STYLESHEET = f"""
+COLORS: dict[str, str] = dict(THEMES["Dark"])
+current = "Dark"
+
+
+def stylesheet(name: str = "Dark") -> str:
+    COLORS = THEMES.get(name, THEMES["Dark"])  # the template below reads COLORS
+    return f"""
 QMainWindow, QWidget {{
     background-color: {COLORS["bg"]};
     color: {COLORS["text"]};
@@ -85,3 +122,17 @@ QPlainTextEdit {{
     font-family: "JetBrains Mono", monospace;
 }}
 """
+
+
+STYLESHEET = stylesheet("Dark")
+
+
+def apply(app, name: str) -> None:
+    """Switch the application to a theme; widgets that paint with COLORS
+    pick it up on their next repaint (call their apply_theme where they
+    have one)."""
+    global current
+    current = name if name in THEMES else "Dark"
+    COLORS.clear()
+    COLORS.update(THEMES[current])
+    app.setStyleSheet(stylesheet(current))

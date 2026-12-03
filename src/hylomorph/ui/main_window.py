@@ -7,11 +7,21 @@ import re
 import time
 from pathlib import Path
 from typing import ClassVar
+from uuid import uuid4
 
 import numpy as np
-from PySide6.QtCore import QSettings, QSize, Qt, QThread
-from PySide6.QtGui import QAction, QActionGroup, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QDragEnterEvent,
+    QDropEvent,
+    QImage,
+    QKeySequence,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -20,20 +30,28 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
-from hylomorph.core import photo_sets
+from hylomorph import ai
+from hylomorph.core import batch, flow_report, georef, photo_sets, provenance
+from hylomorph.core import graph as processing_graph
 from hylomorph.core.chunk import ORIGINAL_PHOTO_SET, ReconstructionStatus, staged_names
 from hylomorph.core.exceptions import ImageImportError, ProjectError
 from hylomorph.core.project import Project
@@ -41,10 +59,23 @@ from hylomorph.engines import estimates
 from hylomorph.engines.colmap import mvs, refine, sfm
 from hylomorph.engines.colmap.mvs import DenseResult
 from hylomorph.engines.colmap.sfm import AlignmentResult, CameraPose, SparsePointCloud
-from hylomorph.reconstruction import cleaning, meshing, segmentation, texturing
+from hylomorph.reconstruction import (
+    cleaning,
+    export,
+    mapping,
+    masks,
+    materials,
+    meshing,
+    pbr,
+    precision,
+    retopology,
+    segmentation,
+    texturing,
+)
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
-from hylomorph.ui import lighting, open_project, recent_projects
+from hylomorph.ui import lighting, maps, open_project, recent_projects, theme
+from hylomorph.ui.batch_dialog import BatchDialog
 from hylomorph.ui.dialogs import (
     DenseCloudDialog,
     PhotoCopiesDialog,
@@ -55,14 +86,17 @@ from hylomorph.ui.dialogs import (
     stage_factor,
 )
 from hylomorph.ui.file_dialogs import pick_folder, pick_photos
+from hylomorph.ui.graph_editor import GraphEditor
 from hylomorph.ui.icons import icon
 from hylomorph.ui.panels.console_panel import ConsolePanel
+from hylomorph.ui.panels.materials_panel import MaterialsPanel
 from hylomorph.ui.panels.photos_panel import PhotosPanel
+from hylomorph.ui.panels.precision_panel import PrecisionPanel
 from hylomorph.ui.panels.properties_panel import PropertiesPanel
 from hylomorph.ui.panels.quality_panel import QualityPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
 from hylomorph.ui.progress import StageProgressDialog
-from hylomorph.ui.viewport import UP_AXIS_OPTIONS, Viewport
+from hylomorph.ui.viewport import UP_AXIS_OPTIONS, Viewport, rotation_for_up_axis
 from hylomorph.ui.workers import StageWorker
 
 logger = logging.getLogger(__name__)
@@ -85,15 +119,35 @@ class MainWindow(QMainWindow):
         self._opening_path: Path | None = None
         #: Run once the current stage has fully finished (progress closed).
         self._after_stage = None
+        self._stage_step: dict | None = None
+        self._replay: dict | None = None
+        self._graph_editor: GraphEditor | None = None
+        self._orthos_dialog: maps.OrthomosaicsDialog | None = None
+        self._flow_export_target: Path | None = None
+        self._flow_view: bytes | None = None
+        self._step_awaits_commit = False
+        #: Batch Process run: steps, position, results (None when idle).
+        self._batch: dict | None = None
+        self._batch_jobs: list[batch.BatchJob] = []
         self._clean_target: tuple[str, int] | None = None  # (cloud kind, point count)
         #: Detected surfaces: (cloud object they were computed for, result).
         self._segmentation: tuple[object, segmentation.Segmentation] | None = None
         self._segment_target = None
         self._pending_pick: int | None = None
         self._refine_label = ""
+        self._last_measurement: float | None = None
         #: The surface picked last (for refining it): (segmentation, label).
         self.picked_surface: tuple[segmentation.Segmentation, int] | None = None
         self._result_cache: dict[tuple, object] = {}  # (kind, path) -> loaded result
+        #: Materials of the active chunk, as loaded from its files.
+        self._mat_sites: materials.SiteFeatures | None = None
+        self._mat_map: materials.MaterialMap | None = None
+        self._mat_paths: tuple[str | None, str | None] = (None, None)
+        self._mat_point_site: tuple[int, np.ndarray] | None = None  # (id(cloud), site of each point)
+        self._mat_tree = None
+        self._mat_stroke = False
+        self._mat_target: tuple | None = None
+        self._pbr_chunk: str | None = None  # (chunk id, dense path, cloud) of a running detection
         self._refreshing = False
 
         self.setWindowTitle("Hylomorph Studio — Beyond Geometry")
@@ -106,6 +160,9 @@ class MainWindow(QMainWindow):
         self.viewport.region_changed.connect(self._on_region_changed)
         self.viewport.ground_changed.connect(self._on_ground_changed)
         self.viewport.point_picked.connect(self._on_point_picked)
+        self.viewport.point_painted.connect(self._on_point_painted)
+        self.viewport.paint_finished.connect(self._on_paint_finished)
+        self.viewport.measured.connect(self._on_measured)
         self.viewport.model_transform_changed.connect(self._on_model_transform_changed)
         self.setCentralWidget(self.viewport)
 
@@ -114,6 +171,11 @@ class MainWindow(QMainWindow):
         self.photos_panel = PhotosPanel()
         self.quality_panel = QualityPanel()
         self.console_panel = ConsolePanel()
+        self.materials_panel = MaterialsPanel()
+        self.precision_panel = PrecisionPanel()
+        #: (precision.npz path, map) of the active chunk's dense cloud.
+        self._precision: tuple[str, precision.PrecisionMap] | None = None
+        self._precision_vertex_cache: tuple | None = None
         self.console_panel.install_as_root_handler()
 
         self._build_docks()
@@ -127,6 +189,9 @@ class MainWindow(QMainWindow):
 
         self._new_project_with_sample_data()
         self._update_action_states()
+        saved_theme = QSettings("Hylomorph", "Hylomorph Studio").value("view/theme", "Dark")
+        if saved_theme != "Dark":
+            self._set_theme(str(saved_theme), save=False)
 
     # -- layout ---------------------------------------------------------
 
@@ -139,9 +204,20 @@ class MainWindow(QMainWindow):
         properties_dock.setWidget(self.properties_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, properties_dock)
 
+        materials_dock = QDockWidget("Materials", self)
+        materials_dock.setWidget(self.materials_panel)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, materials_dock)
+        self.tabifyDockWidget(properties_dock, materials_dock)
+        properties_dock.raise_()
+
         self.bottom_tabs = QTabWidget()
+        self.graph_editor = GraphEditor(None, processing_graph.Graph(), self._graph_state, self._run_graph_jobs)
+        self.graph_editor.changed.connect(self._graph_changed)
+        self._graph_editor = self.graph_editor
         self.bottom_tabs.addTab(self.photos_panel, "Photos")
+        self.bottom_tabs.addTab(self.graph_editor, "Graph")
         self.bottom_tabs.addTab(self.quality_panel, "Quality")
+        self.bottom_tabs.addTab(self.precision_panel, "Precision")
         self.bottom_tabs.addTab(self.console_panel, "Console")
         bottom_dock = QDockWidget("Dock", self)
         bottom_dock.setWidget(self.bottom_tabs)
@@ -151,12 +227,125 @@ class MainWindow(QMainWindow):
             "workspace": workspace_dock,
             "properties": properties_dock,
             "bottom": bottom_dock,
+            "materials": materials_dock,
         }
 
     def _wire_selection(self) -> None:
         self.workspace_panel.image_selected.connect(self._show_image_properties)
         self.photos_panel.image_selected.connect(self._show_image_properties)
+        self.photos_panel.image_activated.connect(self._show_photo_mask)
+        self.photos_panel.selection_changed.connect(self._on_photos_selected)
+        self.photos_panel.details_shown.connect(self._fill_photo_stats)
+        self.viewport.camera_clicked.connect(self._on_camera_clicked)
         self.workspace_panel.display_mode_requested.connect(self._set_display_mode)
+        panel = self.materials_panel
+        panel.detect_requested.connect(self._detect_materials)
+        panel.classify_requested.connect(self._reclassify_materials)
+        panel.add_requested.connect(self._add_material)
+        panel.remove_requested.connect(self._remove_material)
+        panel.renamed.connect(self._rename_material)
+        panel.kind_changed.connect(self._set_material_kind)
+        panel.paint_toggled.connect(self._on_paint_toggled)
+        panel.assign_selection_requested.connect(self._assign_selection_to_material)
+        panel.clear_examples_requested.connect(self._clear_material_examples)
+        panel.select_requested.connect(self._select_material)
+        panel.pbr_requested.connect(self._build_pbr)
+
+    # -- photos <-> cameras, photo stats, theme ---------------------------
+
+    def _colmap_names(self, chunk) -> dict[str, str]:
+        """image id -> the name the alignment gave it."""
+        return {image_id: name for name, image_id in masks.alignment_names(chunk).items()}
+
+    def _on_photos_selected(self, image_ids: list) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        names = self._colmap_names(chunk)
+        self.viewport.set_selected_cameras(names[i] for i in image_ids if i in names)
+
+    def _on_camera_clicked(self, name: str, add: bool) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        image_id = masks.alignment_names(chunk).get(name)
+        if image_id is None:
+            return
+        selected = list(self.photos_panel.selected_ids())
+        if add:
+            selected = [i for i in selected if i != image_id] if image_id in selected else [*selected, image_id]
+        else:
+            selected = [image_id]
+        self.bottom_tabs.setCurrentWidget(self.photos_panel)
+        self.photos_panel.select_ids(selected)
+
+    def _fill_photo_stats(self) -> None:
+        """Alignment quality per photo for the detail view (computed once
+        per alignment, kept next to it as photo_stats.json)."""
+        import json
+        from dataclasses import asdict
+
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or self.photos_panel.mode != "details":
+            return
+        if not chunk.sparse_model_dir or chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
+            self.photos_panel.set_stats({}, "")
+            return
+        units = "m" if chunk.metres_per_unit else "units"
+        key = (chunk.sparse_model_dir, chunk.metres_per_unit)
+        if getattr(self, "_photo_stats_key", None) == key:
+            self.photos_panel.set_stats(self._photo_stats_cache, units)
+            return
+        from hylomorph.core import photo_stats
+
+        cache = Path(chunk.sparse_model_dir) / "photo_stats.json"
+        stats = None
+        try:
+            data = json.loads(cache.read_text())
+            if data.get("metres_per_unit") == chunk.metres_per_unit:
+                stats = {k: photo_stats.PhotoStats(**v) for k, v in data["photos"].items()}
+        except (OSError, ValueError, KeyError, TypeError):
+            stats = None
+        if stats is None:
+            self.statusBar().showMessage("Computing per-photo alignment quality…")
+            QApplication.processEvents()
+            names = masks.alignment_names(chunk)
+            widths = {}
+            for name, image_id in names.items():
+                image = chunk.images.get(image_id)
+                if image is not None and image.width:
+                    widths[name] = image.width
+            try:
+                stats = photo_stats.photo_stats(chunk.sparse_model_dir, widths, chunk.metres_per_unit)
+            except Exception as exc:  # noqa: BLE001 — a broken model must not break the panel
+                logger.warning("Photo stats: %s", exc)
+                stats = {}
+            try:
+                cache.write_text(json.dumps({"metres_per_unit": chunk.metres_per_unit,
+                                             "photos": {k: asdict(v) for k, v in stats.items()}}))
+            except OSError:
+                pass
+            self.statusBar().clearMessage()
+        names = masks.alignment_names(chunk)
+        by_id = {names[name]: value for name, value in stats.items() if name in names}
+        self._photo_stats_key, self._photo_stats_cache = key, by_id
+        self.photos_panel.set_stats(by_id, units)
+
+    def _set_theme(self, name: str, save: bool = True) -> None:
+        app = QApplication.instance()
+        theme.apply(app, name)
+        if save:
+            QSettings("Hylomorph", "Hylomorph Studio").setValue("view/theme", name)
+        if name in getattr(self, "theme_actions", {}):
+            self.theme_actions[name].setChecked(True)
+        self.viewport.apply_theme(theme.COLORS["viewport"])
+        self.graph_editor.apply_theme()
+        self.photos_panel.apply_theme()
+        for panel in (self.materials_panel, self.quality_panel, self.precision_panel):
+            for label in panel.findChildren(QLabel):
+                if "color:" in label.styleSheet() and "padding" in label.styleSheet():
+                    label.setStyleSheet(re.sub(r"color: #[0-9A-Fa-f]{6}", f"color: {theme.COLORS['text_secondary']}",
+                                               label.styleSheet()))
 
     def _show_image_properties(self, image_id: str) -> None:
         chunk = self.project.active_chunk if self.project else None
@@ -200,14 +389,42 @@ class MainWindow(QMainWindow):
         self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
         not_yet = "Not implemented yet"
         self.act_build_texture = make("Build Texture…", self._build_texture, "build_texture")
+        self.act_clean_model = make("Clean Model…", self._clean_model, "clean_model",
+                                    tip="A light model: flat walls, ground and roofs become a few flat "
+                                        "triangles with sharp edges; relief keeps its detail")
+        self.act_build_dem = make("Build DEM…", self._build_dem, tip="Digital elevation model: the height of "
+                                  "ground, roofs and trees on a grid seen from above (GeoTIFF)")
+        self.act_build_ortho = make("Build Orthomosaic…", self._build_orthomosaic,
+                                    tip="An image of the site from the photos with no perspective, true to "
+                                        "scale: from above (a map) or from any side or the current view")
+        self.act_floor_plan = make("Floor Plan…", self._show_floor_plan,
+                                   tip="A horizontal cut through the walls, drawn live; export SVG / DXF")
+        self.act_orthomosaics = make("Orthomosaics…", self._show_orthomosaics,
+                                     tip="The chunk's orthomosaics: open, export, rename, delete")
+        self.act_graph = make("Processing Graph…", self._show_graph, shortcut="Ctrl+G",
+                              tip="The processing as linked nodes (as in Meshroom): engines and settings per "
+                                  "stage, what is done or outdated, compute what is needed")
+        self.act_export_flow = make("Export Processing Report…", self._export_flow,
+                                    tip="The photos (with fingerprints) and every step with its settings, "
+                                        "engine and results: a flow file anyone can replay, and an HTML report")
+        self.act_replay_flow = make("Replay Processing Flow…", self._replay_flow,
+                                    tip="Run a recorded flow again on the same original photos")
+        self.act_compare_flows = make("Compare Flows…", self._compare_flows,
+                                      tip="Two flows side by side: settings that differ and results")
+        self.act_show_map = make("Show Map…", self._show_map, tip="The orthomosaic and DEM in a 2D map view")
+        self.act_export_dem = make("Export DEM…", lambda: self._export_map("dem"),
+                                   tip="GeoTIFF with world file (.tfw) and projection (.prj)")
+        self.act_export_ortho = make("Export Orthomosaic…", lambda: self._export_map("ortho"),
+                                     tip="GeoTIFF with world file (.tfw) and projection (.prj)")
         self.unimplemented_workflow = [
-            make(label, tip=not_yet, enabled=False)
-            for label in ("Build Tiled Model…", "Build DEM…", "Build Orthomosaic…", "Build Panorama…")
+            make(label, tip=not_yet, enabled=False) for label in ("Build Tiled Model…", "Build Panorama…")
         ]
         self.unimplemented_chunks = [
             make(label, tip=not_yet, enabled=False) for label in ("Align Chunks…", "Merge Chunks…")
         ]
-        self.act_batch = make("Batch Process…", icon_name="batch", tip=not_yet, enabled=False)
+        self.act_batch = make("Batch Process…", self._batch_process, icon_name="batch",
+                              tip="Run a list of jobs (align, dense cloud, model, texture, DEM, "
+                                  "orthomosaic, export…) unattended")
         self.act_optimize = make("Optimize Cameras…", tip=not_yet, enabled=False)
         self.act_refine = make("Refine Mesh…", tip=not_yet, enabled=False)
 
@@ -238,6 +455,15 @@ class MainWindow(QMainWindow):
         self.act_pick_surface = make("Pick Surface", self._activate_pick_surface, "pick_surface", "S",
                                      "Pick Surface — click a wall, the ground or a tree to highlight it "
                                      "(detects surfaces the first time)", checkable=True)
+        self.act_measure = make("Measure Distance", self._activate_measure, "measure", "D",
+                                "Measure Distance — click two points", checkable=True)
+        self.act_paint_material = make("Paint Material", self._activate_paint_material, "paint", "P",
+                                       "Paint Material — drag on the cloud to mark examples of the material "
+                                       "selected in the Materials panel", checkable=True)
+        self.act_scale_gps = make("Scale && Orient from GPS…", self._scale_from_gps,
+                                  tip="Real size (metres) and up/north from the photos' GPS positions")
+        self.act_scale_measure = make("Set Scale from Measurement…", self._scale_from_measurement,
+                                      tip="Give the real length of the last measured distance", enabled=False)
         self.act_navigate.setChecked(True)
         tool_group = QActionGroup(self)
         tool_group.setExclusive(True)
@@ -245,6 +471,8 @@ class MainWindow(QMainWindow):
         tool_group.addAction(self.act_select_rect)
         tool_group.addAction(self.act_move_region)
         tool_group.addAction(self.act_pick_surface)
+        tool_group.addAction(self.act_measure)
+        tool_group.addAction(self.act_paint_material)
         self.act_detect_surfaces = make("Detect Surfaces && Vegetation", self._detect_surfaces, "surfaces",
                                         tip="Find walls, ground, roofs and trees in the point cloud "
                                             "and colour the cloud by them")
@@ -273,6 +501,29 @@ class MainWindow(QMainWindow):
                                         "to judge the shape alone")
         self.act_show_colors.setChecked(True)
         self.act_show_colors.toggled.connect(self.viewport.set_show_colors)
+        self.act_wireframe = make("Wireframe", shortcut="W", checkable=True,
+                                  tip="Wireframe (W) — draw the model's triangles")
+        self.act_wireframe.toggled.connect(self.viewport.set_wireframe)
+        self.act_show_detail = make("Colour by Detail", checkable=True, enabled=False,
+                                    tip="Show what Clean Model kept: flat (blue), edges (yellow), corners "
+                                        "(orange), relief (red), free shapes (grey), vegetation (green)")
+        self.act_show_detail.toggled.connect(self._toggle_detail_colours)
+        self.act_import_masks = make("Import Masks…", self._import_masks,
+                                     tip="Mask parts of the photos (background, sky, people): from the model, "
+                                         "the region, mask files or the photos' alpha")
+        self.act_show_masks = make("Show Masks…", self._show_masks, tip="The photos with their masked parts shaded")
+        self.act_use_masks = make("Apply Masks in Processing", checkable=True,
+                                  tip="Masked areas give no tie points (Align), no dense points and no texture")
+        self.act_use_masks.setChecked(True)
+        self.act_use_masks.toggled.connect(self._set_masks_enabled)
+        self.act_clear_masks = make("Clear Masks", self._clear_masks, tip="Remove all masks (Undo brings them back)")
+        self.act_analyse_precision = make("Analyse Precision", self._analyse_precision,
+                                          tip="Which zones are measured well and which poorly: photos per point, "
+                                              "pixel size, view angles, noise and estimated precision")
+        self.precision_panel.analyse_requested.connect(self._analyse_precision)
+        self.precision_panel.measure_changed.connect(lambda _m: self._update_precision_view())
+        self.precision_panel.colour_toggled.connect(self._toggle_precision_colours)
+        self.precision_panel.select_requested.connect(self._select_imprecise)
         # What the viewport shows (Metashape's view buttons); exclusive.
         self.display_actions = {
             mode: make(label, lambda checked=False, m=mode: self._set_display_mode(m), icon_name,
@@ -314,9 +565,25 @@ class MainWindow(QMainWindow):
         self.act_ground_reset = make("Reset Ground Height", lambda: self._set_ground_level(0.0))
         self.act_roi = make("Set Region of Interest…", self._set_region_of_interest)
 
+        self.act_detect_materials = make("Detect Materials", self._detect_materials, "materials",
+                                         tip="Recognise metal, wood, sand, plaster, tiles… on the dense cloud "
+                                             "from the photos (DINOv2 + SigLIP, on the GPU)")
+        self.act_show_materials = make("Colour by Material", self._toggle_material_colours, checkable=True,
+                                       tip="Show the materials instead of the photo colours "
+                                           "(darker = less sure)")
+        self.act_reclassify_materials = make("Reclassify Materials", self._reclassify_materials,
+                                             tip="Learn from the painted examples and label the model again")
+        self.act_build_pbr = make("Build PBR Textures…", self._build_pbr,
+                                  tip="A tileable texture set per material (colour, normal, roughness, height) "
+                                      "at real scale, from the photos — for Blender")
+        self.act_show_pbr = make("Show PBR Textures", self._show_pbr_results,
+                                 tip="Preview the last PBR texture sets")
+        self.act_export_blender = make("Export Model for Blender…", self._export_for_blender,
+                                       tip="glTF model in metres with one PBR material per material found, "
+                                           "plus a Blender script that sets the materials up")
         self.experimental_menus = [
             make(label, tip="Experimental — not implemented yet", enabled=False)
-            for label in ("Image Segmentation", "Material Detection", "Semantic Segmentation", "Depth Estimation")
+            for label in ("Image Segmentation", "Semantic Segmentation", "Depth Estimation")
         ]
 
     def _build_menus(self) -> None:
@@ -326,6 +593,11 @@ class MainWindow(QMainWindow):
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
         file_menu.addActions([self.act_import_photos, self.act_add_folder])
+        file_menu.addSeparator()
+        file_menu.addAction(self.act_export_blender)
+        file_menu.addActions([self.act_export_dem, self.act_export_ortho])
+        file_menu.addSeparator()
+        file_menu.addActions([self.act_export_flow, self.act_replay_flow])
         file_menu.addSeparator()
         self.recent_menu = file_menu.addMenu("Recent Projects")
         self._recent_actions_anchor = file_menu.addSeparator()
@@ -345,9 +617,21 @@ class MainWindow(QMainWindow):
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
         view_menu.addActions(list(self.display_actions.values()))
-        view_menu.addAction(self.act_show_colors)
+        view_menu.addActions([self.act_show_colors, self.act_wireframe, self.act_show_detail])
         view_menu.addSeparator()
         view_menu.addActions([self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
+        view_menu.addAction(self.act_show_map)
+        theme_menu = view_menu.addMenu("Theme")
+        theme_group = QActionGroup(self)
+        saved_theme = QSettings("Hylomorph", "Hylomorph Studio").value("view/theme", "Dark")
+        self.theme_actions = {}
+        for name in theme.THEMES:
+            action = theme_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == saved_theme)
+            action.triggered.connect(lambda _c=False, n=name: self._set_theme(n))
+            theme_group.addAction(action)
+            self.theme_actions[name] = action
         light_menu = view_menu.addMenu("Lighting")
         light_group = QActionGroup(self)
         saved = QSettings("Hylomorph", "Hylomorph Studio").value("view/lighting", lighting.DEFAULT_LEVEL)
@@ -369,15 +653,20 @@ class MainWindow(QMainWindow):
         workflow_menu.addActions([self.act_import_photos, self.act_add_folder])
         workflow_menu.addSeparator()
         # Processing order: tie points -> dense cloud -> model -> texture.
-        workflow_menu.addActions([self.act_align, self.act_build_dense, self.act_build_mesh, self.act_build_texture])
-        workflow_menu.addActions(self.unimplemented_workflow)  # Tiled Model, DEM, Orthomosaic, Panorama
+        workflow_menu.addActions([self.act_align, self.act_build_dense, self.act_build_mesh, self.act_clean_model,
+                                  self.act_build_texture])
+        workflow_menu.addAction(self.unimplemented_workflow[0])  # Tiled Model
+        workflow_menu.addActions([self.act_build_dem, self.act_build_ortho, self.act_orthomosaics])
+        workflow_menu.addAction(self.unimplemented_workflow[1])  # Panorama
         workflow_menu.addSeparator()
         workflow_menu.addActions(self.unimplemented_chunks)
         workflow_menu.addSeparator()
-        workflow_menu.addAction(self.act_batch)
+        workflow_menu.addActions([self.act_batch, self.act_graph])
 
         model_menu = menubar.addMenu("&Model")
-        model_menu.addActions([self.act_navigate, self.act_select_rect, self.act_move_region, self.act_pick_surface])
+        model_menu.addActions(
+            [self.act_navigate, self.act_select_rect, self.act_move_region, self.act_pick_surface, self.act_measure]
+        )
         model_menu.addSeparator()
         model_menu.addActions([self.act_show_gimbal, self.act_show_region, self.act_reset_region])
         model_menu.addSeparator()
@@ -386,17 +675,32 @@ class MainWindow(QMainWindow):
         model_menu.addActions(
             [self.act_detect_surfaces, self.act_show_surfaces, self.act_select_vegetation, self.act_refine_surface]
         )
+        model_menu.addSeparator()
+        model_menu.addActions([self.act_clean_model, self.act_show_detail, self.act_wireframe])
+        model_menu.addSeparator()
+        model_menu.addAction(self.act_analyse_precision)
 
         tools_menu = menubar.addMenu("&Tools")
         tools_menu.addActions([self.act_ground_plane, self.act_ground_lowest, self.act_ground_reset, self.act_roi])
         tools_menu.addSeparator()
-        tools_menu.addActions([self.act_clean, self.act_detect_surfaces])
+        tools_menu.addActions([self.act_measure, self.act_scale_gps, self.act_scale_measure])
+        tools_menu.addSeparator()
+        tools_menu.addActions([self.act_clean, self.act_detect_surfaces, self.act_analyse_precision,
+                               self.act_floor_plan])
+        tools_menu.addSeparator()
+        masks_menu = tools_menu.addMenu("Masks")
+        masks_menu.addActions([self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks])
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_photo_copies, self.act_free_space])
+        tools_menu.addSeparator()
+        tools_menu.addAction(self.act_compare_flows)
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_optimize, self.act_refine])
 
         ai_menu = menubar.addMenu("&AI")
+        ai_menu.addActions([self.act_detect_materials, self.act_show_materials, self.act_paint_material,
+                            self.act_reclassify_materials, self.act_build_pbr, self.act_show_pbr])
+        ai_menu.addSeparator()
         ai_menu.addActions(self.experimental_menus)
 
         help_menu = menubar.addMenu("&Help")
@@ -419,6 +723,7 @@ class MainWindow(QMainWindow):
                 self.act_select_rect,
                 self.act_move_region,
                 self.act_pick_surface,
+                self.act_measure,
                 self.act_show_gimbal,
                 self.act_show_region,
             ],
@@ -525,8 +830,32 @@ class MainWindow(QMainWindow):
 
     def _commit(self, label: str) -> None:
         if self.project is not None:
+            self._record_commit(label)
             self.project.commit(label)
             self._update_history_actions()
+
+    def _record_commit(self, label: str) -> None:
+        """Add the edit behind a commit to the chunk's processing record,
+        unless a recorded stage just did (its step is already there)."""
+        if self._step_awaits_commit:
+            self._step_awaits_commit = False
+            return
+        chunk = self.project.active_chunk
+        if chunk is None:
+            return
+        if label in ("Set Scale", "Scale from GPS") and chunk.metres_per_unit:
+            step = provenance.make_step("Set Scale", {"metres_per_unit": chunk.metres_per_unit}, None, time.time(),
+                                        0.0, None, {"from": label})
+        elif label == "Choose photos for alignment":
+            photo_set = chunk.photo_sets.get(chunk.active_photo_set)
+            step = provenance.make_step("Photo Copy", {"max_size": photo_set.max_size if photo_set else -1}, None,
+                                        time.time(), 0.0, None, {"photos": photo_set.label if photo_set else "originals"})
+        elif label.startswith("Add ") and label.endswith("photo(s)"):
+            step = provenance.manual_step(label)
+            step["input"] = True
+        else:
+            step = provenance.manual_step(label)
+        chunk.processing_steps.append(step)
 
     def _undo(self) -> None:
         self._apply_history(self.project.history.undo if self.project else None)
@@ -808,6 +1137,7 @@ class MainWindow(QMainWindow):
         kwargs: dict | None = None,
         estimate: tuple[str, float] | None = None,
         log_dir: Path | None = None,
+        step: tuple[str, object, dict | None] | None = None,
     ) -> None:
         """Run an engine stage off the GUI thread, with a progress dialog
         (overall bar from the time estimate, step bar from real counts),
@@ -832,6 +1162,16 @@ class MainWindow(QMainWindow):
         self._set_workflow_actions_enabled(False)
 
         self._stage_estimate = estimate
+        # Processing record: (stage, settings, context) of a main stage, so a
+        # success adds a step to the chunk's flow (core.provenance).
+        self._stage_step = None
+        if step is not None and self.project is not None and self.project.active_chunk is not None:
+            self._stage_step = {"stage": step[0], "settings": step[1], "context": step[2],
+                                "chunk": self.project.active_chunk.id, "started": time.time()}
+            if sfm.is_available():
+                import pycolmap
+
+                pycolmap.set_random_seed(provenance.SEED)
         shown = estimate[1] * stage_factor(estimate[0]) if estimate else None
         if shown:
             self.console_panel.append_stage(f"Estimated time: {format_duration(shown)}")
@@ -862,8 +1202,15 @@ class MainWindow(QMainWindow):
         self._stage_thread.start()
         self._update_history_actions()  # no undo while a stage runs
 
-    def _mark_stage_ok(self, _result) -> None:
+    def _mark_stage_ok(self, result) -> None:
         self._stage_ok = True
+        record, self._stage_step = self._stage_step, None
+        chunk = self.project.manifest.chunks.get(record["chunk"]) if record and self.project else None
+        if chunk is not None:
+            chunk.processing_steps.append(provenance.make_step(
+                record["stage"], record["settings"], result, record["started"],
+                time.time() - record["started"], provenance.SEED, record["context"]))
+            self._step_awaits_commit = True
 
     _PROGRESS_RE = re.compile(r"(\d+)/(\d+) (?:photos|blocks)")
 
@@ -896,6 +1243,8 @@ class MainWindow(QMainWindow):
                 self.project.restore(state)
         self._refresh_all()
         self.statusBar().showMessage(f"{self._stage_label}: cancelled", 8000)
+        if self._batch is not None:
+            self._batch["cancelled"] = True
 
     def _on_stage_failed(self, message: str) -> None:
         label = self._stage_label
@@ -906,7 +1255,11 @@ class MainWindow(QMainWindow):
                 if getattr(chunk, field) == ReconstructionStatus.BUILDING:
                     setattr(chunk, field, ReconstructionStatus.FAILED)
             self._refresh_all()
-        QMessageBox.critical(self, f"{label} failed", message)
+        if self._batch is not None:
+            self._batch["error"] = message
+            self.console_panel.append_stage(f"Batch: {label} failed: {message}")
+        else:
+            QMessageBox.critical(self, f"{label} failed", message)
 
     def _on_stage_finished(self) -> None:
         elapsed = time.monotonic() - self._stage_started
@@ -932,6 +1285,8 @@ class MainWindow(QMainWindow):
         after, self._after_stage = self._after_stage, None
         if after is not None:
             after()
+        if self._batch is not None and self._batch.get("running"):
+            self._batch_step_done(self._stage_ok)
 
     @staticmethod
     def _version_name(prefix: str) -> str:
@@ -942,9 +1297,9 @@ class MainWindow(QMainWindow):
             return
         chunk = self.project.active_chunk
         if chunk.photo_count == 0:
-            QMessageBox.information(self, "Align Photos", "Import photos before aligning.")
+            self._notice("Align Photos", "Import photos before aligning.")
             return
-        settings = self._ask_alignment_settings(chunk)
+        settings = self._preset("Align Photos") or self._ask_alignment_settings(chunk)
         if settings is None:
             return
         root = self.project.processing_dir
@@ -956,6 +1311,7 @@ class MainWindow(QMainWindow):
             sfm.align_photos,
             (chunk, workspace, staging),
             self._on_align_succeeded,
+            step=("Align Photos", settings, {"photos": photo_set.label if photo_set is not None else "originals"}),
             kwargs={"settings": settings, "photo_set": photo_set},
             estimate=("align", sum(self._align_estimate_parts(chunk, settings, chunk.active_photo_set).values())),
         )
@@ -1091,7 +1447,7 @@ class MainWindow(QMainWindow):
         chunk.dense_point_count = 0
         chunk.dense_dir = chunk.dense_cloud_path = chunk.dense_quality = None
         chunk.mesh_status = ReconstructionStatus.NOT_BUILT
-        chunk.mesh_path = None
+        chunk.mesh_path = chunk.mesh_detail_path = None
         chunk.texture_dir = None
         # A new alignment has a new arbitrary coordinate frame — the old
         # region and object orientation no longer mean anything in it.
@@ -1100,12 +1456,25 @@ class MainWindow(QMainWindow):
         chunk.model_rotation = [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
         chunk.model_translation = [0.0, 0.0, 0.0]
         chunk.texture_status = ReconstructionStatus.NOT_BUILT
+        chunk.ground_level = 0.0
         logger.info(
             "Aligned %d/%d cameras, %d sparse points",
             result.cameras_aligned,
             result.cameras_total,
             result.sparse_point_count,
         )
+        # A new alignment has a new size too: take it from the photos' GPS
+        # when they have it (drones), else it is unknown until measured.
+        chunk.metres_per_unit = chunk.scale_source = None
+        fit = georef.gps_fit_for_chunk(chunk, result.camera_poses) if result.camera_poses else None
+        if fit is not None:
+            chunk.metres_per_unit = fit.scale
+            chunk.scale_source = f"GPS ({fit.used} photos, {fit.rms:.2f} m RMS)"
+            logger.info(
+                "Scale from the photos' GPS: 1 unit = %.4g m (%d photos, %.2f m RMS, ~%.2f%%). "
+                "Tools > Scale & Orient from GPS also levels the model.",
+                fit.scale, fit.used, fit.rms, fit.relative_error * 100,
+            )
         self._commit("Align Photos")
         self._refresh_all()
         self._set_display_mode("tie_points")
@@ -1116,24 +1485,31 @@ class MainWindow(QMainWindow):
             return
         chunk = self.project.active_chunk
         if chunk.sparse_cloud_status != ReconstructionStatus.BUILT or not chunk.sparse_model_dir:
-            QMessageBox.information(self, "Build Dense Cloud", "Align photos first.")
+            self._notice("Build Dense Cloud", "Align photos first.")
             return
-        dialog = DenseCloudDialog(chunk, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        if dialog.open_photo_copies:
-            self._photo_copies()
-            return
+        preset = self._preset("Build Dense Cloud")
+        if preset is not None:
+            quality, estimate = preset.quality, None
+        else:
+            dialog = DenseCloudDialog(chunk, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            if dialog.open_photo_copies:
+                self._photo_copies()
+                return
+            quality = dialog.chosen_quality
+            estimate = ("dense", dialog.model_seconds.get(quality, 0.0))
         dense_dir = Path(chunk.alignment_dir or self.project.processing_dir) / self._version_name(
-            f"dense_{dialog.chosen_quality.lower()}"
+            f"dense_{quality.lower()}"
         )
         self._run_stage(
-            f"Building dense cloud ({dialog.chosen_quality}) for {chunk.name}",
+            f"Building dense cloud ({quality}) for {chunk.name}",
             mvs.dense_reconstruct,
             (chunk, Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir or ""), dense_dir),
             self._on_dense_succeeded,
-            kwargs={"settings": mvs.DenseSettings(quality=dialog.chosen_quality)},
-            estimate=("dense", dialog.model_seconds.get(dialog.chosen_quality, 0.0)),
+            step=("Build Dense Cloud", mvs.DenseSettings(quality=quality), None),
+            kwargs={"settings": mvs.DenseSettings(quality=quality)},
+            estimate=estimate,
         )
 
     # -- photo copies & disk ------------------------------------------------------
@@ -1169,13 +1545,18 @@ class MainWindow(QMainWindow):
             self._commit(f"Remove photo copy ({photo_set.label})")
             self._refresh_all()
         elif kind == "create":
-            self._run_stage(
-                f"Creating a lighter copy of {chunk.photo_count} photos",
-                photo_sets.create_photo_set,
-                (chunk, self.project.processing_dir / "photo_sets" / chunk.id, int(value)),
-                self._on_photo_set_created,
-                estimate=("photo_copy", estimates.photo_copy_seconds(chunk)),
-            )
+            self._create_photo_copy(int(value))
+
+    def _create_photo_copy(self, max_size: int) -> None:
+        chunk = self.project.active_chunk
+        self._run_stage(
+            f"Creating a lighter copy of {chunk.photo_count} photos",
+            photo_sets.create_photo_set,
+            (chunk, self.project.processing_dir / "photo_sets" / chunk.id, int(max_size)),
+            self._on_photo_set_created,
+            step=("Photo Copy", {"max_size": int(max_size)}, None),
+            estimate=("photo_copy", estimates.photo_copy_seconds(chunk)),
+        )
 
     def _on_photo_set_created(self, photo_set) -> None:
         if self.project is None or self.project.active_chunk is None:
@@ -1185,6 +1566,8 @@ class MainWindow(QMainWindow):
         chunk.active_photo_set = photo_set.id
         self._commit(f"Create photo copy ({photo_set.label})")
         self._refresh_all()
+        if self._batch is not None:
+            return
         QMessageBox.information(
             self,
             "Photo Copies",
@@ -1340,9 +1723,10 @@ class MainWindow(QMainWindow):
         dense = self._dense_clouds.get(chunk.id)
         sparse = self._sparse_clouds.get(chunk.id)
         if dense is None and sparse is None:
-            QMessageBox.information(self, "Build Model", "Align photos (and ideally build a point cloud) first.")
+            self._notice("Build Model", "Align photos (and ideally build a point cloud) first.")
             return
-        if dense is None and self.act_build_dense.isEnabled():
+        preset = self._preset("Build Model")
+        if dense is None and self.act_build_dense.isEnabled() and preset is None:
             answer = QMessageBox.question(
                 self,
                 "Build Model",
@@ -1356,7 +1740,7 @@ class MainWindow(QMainWindow):
                 return
             if answer != QMessageBox.StandardButton.No:
                 return
-        asked = self._ask_mesh_settings(dense, sparse)
+        asked = (preset, False) if preset is not None else self._ask_mesh_settings(dense, sparse)
         if asked is None:
             return
         settings, limit_to_region = asked
@@ -1375,6 +1759,7 @@ class MainWindow(QMainWindow):
             meshing.build_mesh,
             (chunk, point_cloud, output_path),
             self._on_mesh_succeeded,
+            step=("Build Model", settings, None),
             kwargs={"settings": settings, "camera_centers": centers or None},
             estimate=("mesh", estimates.mesh_seconds(len(point_cloud))),
         )
@@ -1485,20 +1870,632 @@ class MainWindow(QMainWindow):
             # The old texture's UVs belong to the previous mesh.
             self.project.active_chunk.texture_status = ReconstructionStatus.NOT_BUILT
             self.project.active_chunk.texture_dir = None
+            self.project.active_chunk.mesh_detail_path = None
         logger.info("Mesh: %d vertices, %d faces", result.vertex_count, result.face_count)
         self._commit(f"Build Model ({result.face_count:,} faces)")
         self._refresh_all()
         self._set_display_mode("solid")
         self.bottom_tabs.setCurrentWidget(self.quality_panel)
 
+    # ------------------------------------------------------------------ masks
+
+    def _import_masks(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.photo_count == 0:
+            return
+        asked = self._ask_mask_settings(chunk)
+        if asked is None:
+            return
+        kwargs = asked
+        out_dir = self.project.processing_dir / "masks" / chunk.id / self._version_name("masks")
+        method = kwargs.pop("method")
+        count = len(kwargs["image_ids"]) if kwargs.get("image_ids") else chunk.photo_count
+        self._run_stage(
+            f"Import Masks ({method})",
+            masks.import_masks,
+            (chunk, method, out_dir),
+            self._on_masks_imported,
+            kwargs=kwargs,
+            estimate=("masks", 2.0 + 0.4 * count),
+        )
+
+    def _ask_mask_settings(self, chunk) -> dict | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Import Masks")
+        form = QFormLayout(dialog)
+        intro = QLabel(
+            "Masked parts of the photos (shaded) give no tie points when aligning, no dense points and no "
+            "texture. Mask the background, the sky, people walking by or a turntable."
+        )
+        intro.setWordWrap(True)
+        intro.setMinimumWidth(480)
+        form.addRow(intro)
+
+        has_alignment = bool(chunk.sparse_model_dir) and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+        has_mesh = has_alignment and chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
+        has_region = has_alignment and self.viewport.region_corners_in_cloud() is not None
+        method_box = QComboBox(dialog)
+        notes = {
+            "From Model": "Keep what the current model covers in each photo"
+            + ("" if has_mesh else " (needs Align Photos and Build Model)"),
+            "From Region": "Keep what lies inside the region box" + ("" if has_region else " (needs the region and an alignment)"),
+            "From File": "Mask images made elsewhere, named after the photos",
+            "From Alpha": "The photos' own transparency (PNG/TIFF with alpha)",
+        }
+        available = {"From Model": has_mesh, "From Region": has_region, "From File": True, "From Alpha": True}
+        for method in masks.METHODS:
+            method_box.addItem(method, method)
+            index = method_box.count() - 1
+            method_box.setItemData(index, notes[method], Qt.ItemDataRole.ToolTipRole)
+            if not available[method]:
+                method_box.model().item(index).setEnabled(False)
+        method_box.setCurrentIndex(next(i for i, m in enumerate(masks.METHODS) if available[m]))
+        form.addRow("Method:", method_box)
+        note = QLabel(dialog)
+        note.setWordWrap(True)
+        note.setStyleSheet("color: gray;")
+        form.addRow(note)
+
+        operation_box = QComboBox(dialog)
+        operation_box.addItems(list(masks.OPERATIONS))
+        operation_box.setToolTip("Replacement: new masks only. Union: mask both. Intersection: mask only where "
+                                 "both mask. Difference: unmask what the new ones mask.")
+        operation_box.setEnabled(bool(chunk.masks_dir))
+        form.addRow("Operation:", operation_box)
+
+        selected = [i for i in self.photos_panel.selected_ids() if i in chunk.images]
+        scope_box = QComboBox(dialog)
+        scope_box.addItem(f"All photos ({chunk.photo_count})", "all")
+        if selected:
+            scope_box.addItem(f"Selected photos ({len(selected)})", "selected")
+        form.addRow("Apply to:", scope_box)
+
+        folder_row = QHBoxLayout()
+        folder_edit = QLineEdit(dialog)
+        folder_button = QPushButton("Browse…", dialog)
+        folder_row.addWidget(folder_edit, 1)
+        folder_row.addWidget(folder_button)
+
+        def browse() -> None:
+            folder = pick_folder(self, "Folder with mask files")
+            if folder is not None:
+                folder_edit.setText(str(folder))
+
+        folder_button.clicked.connect(browse)
+        form.addRow("Mask folder:", folder_row)
+        template_edit = QLineEdit(masks.DEFAULT_TEMPLATE, dialog)
+        template_edit.setToolTip("{filename} = photo name without extension, {name} = with it. "
+                                 "E.g. {filename}_mask.png or {name}.png")
+        form.addRow("File name:", template_edit)
+        invert_box = QCheckBox("Invert (white = masked)", dialog)
+        form.addRow(invert_box)
+        dilate_spin = QSpinBox(dialog)
+        dilate_spin.setRange(0, 50)
+        dilate_spin.setValue(6)
+        dilate_spin.setSuffix(" px")
+        dilate_spin.setToolTip("Grow the kept area a little, so the subject's edges are not cut off")
+        form.addRow("Margin:", dilate_spin)
+
+        def update() -> None:
+            method = method_box.currentData()
+            note.setText(notes[method])
+            file_based = method == "From File"
+            for widget in (folder_edit, folder_button, template_edit, invert_box):
+                widget.setEnabled(file_based)
+            dilate_spin.setEnabled(method in ("From Model", "From Region"))
+
+        method_box.currentIndexChanged.connect(update)
+        update()
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        while True:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            method = method_box.currentData()
+            if method == "From File" and not Path(folder_edit.text()).is_dir():
+                QMessageBox.information(self, "Import Masks", "Choose the folder with the mask files.")
+                continue
+            break
+        model_dir = Path(chunk.sparse_model_dir) if chunk.sparse_model_dir else None
+        return {
+            "method": method,
+            "operation": operation_box.currentText() if chunk.masks_dir else "Replacement",
+            "image_ids": selected if scope_box.currentData() == "selected" else None,
+            "model_dir": model_dir,
+            "mesh_path": Path(chunk.mesh_path) if has_mesh else None,
+            "region_corners": self.viewport.region_corners_in_cloud() if method == "From Region" else None,
+            "folder": Path(folder_edit.text()) if method == "From File" else None,
+            "template": template_edit.text().strip() or masks.DEFAULT_TEMPLATE,
+            "invert": invert_box.isChecked(),
+            "dilate_px": dilate_spin.value(),
+        }
+
+    def _on_masks_imported(self, result: masks.MaskResult) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        chunk.masks_dir = str(result.masks_dir)
+        chunk.masks_enabled = True
+        self._commit(f"Import Masks ({result.method})")
+        self._refresh_all()
+        missing = f" {result.missing} photo(s) got none (no file / not aligned)." if result.missing else ""
+        self.statusBar().showMessage(
+            f"{result.changed} masks made; {result.photos} photos have a mask; on average "
+            f"{100 * result.kept_share:.0f}% of each is kept.{missing} They apply to Align Photos, "
+            "Build Point Cloud and Build Texture.", 15000
+        )
+        self._show_masks()
+
+    def _set_masks_enabled(self, on: bool) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.masks_enabled == on:
+            return
+        chunk.masks_enabled = on
+        self._commit("Apply masks" if on else "Ignore masks")
+
+    def _clear_masks(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.masks_dir:
+            return
+        chunk.masks_dir = None
+        self._commit("Clear Masks")
+        self._refresh_all()
+
+    def _show_masks(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.masks_dir:
+            return
+        ids = sorted(masks.masked_ids(chunk.masks_dir) & set(chunk.images), key=lambda i: chunk.images[i].name)
+        shown = ids[:48]
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Masks — {len(ids)} photos")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        layout = QVBoxLayout(dialog)
+        head = QLabel(
+            "Shaded = masked (left out of alignment, dense cloud and texture)."
+            + (f" Showing the first {len(shown)}." if len(ids) > len(shown) else "")
+            + " Double-click a photo in the Photos panel to see it large."
+        )
+        head.setWordWrap(True)
+        layout.addWidget(head)
+        area = QScrollArea(dialog)
+        area.setWidgetResizable(True)
+        inner = QWidget()
+        grid = QGridLayout(inner)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            for k, image_id in enumerate(shown):
+                image = chunk.images[image_id]
+                try:
+                    rgb = masks.preview(image.path, masks.load_mask(chunk.masks_dir, image_id), 240)
+                except OSError:
+                    continue
+                label = QLabel()
+                label.setPixmap(QPixmap.fromImage(QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1],
+                                                         QImage.Format.Format_RGB888).copy()))
+                label.setToolTip(image.name)
+                caption = QLabel(image.name)
+                caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                grid.addWidget(label, 2 * (k // 4), k % 4)
+                grid.addWidget(caption, 2 * (k // 4) + 1, k % 4)
+        finally:
+            QApplication.restoreOverrideCursor()
+        area.setWidget(inner)
+        layout.addWidget(area, 1)
+        dialog.resize(1060, 720)
+        dialog.show()
+
+    def _show_photo_mask(self, image_id: str) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or image_id not in chunk.images:
+            return
+        image = chunk.images[image_id]
+        keep = masks.load_mask(chunk.masks_dir, image_id)
+        try:
+            rgb = masks.preview(image.path, keep, 1000)
+        except OSError:
+            return
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle(image.name + (f" — {100 * keep.mean():.0f}% kept" if keep is not None else " — no mask"))
+        layout = QVBoxLayout(dialog)
+        label = QLabel()
+        label.setPixmap(QPixmap.fromImage(QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1],
+                                                 QImage.Format.Format_RGB888).copy()))
+        layout.addWidget(label)
+        dialog.show()
+
+    # -------------------------------------------------------------- precision
+
+    def _analyse_precision(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        dense = self._dense_clouds.get(chunk.id)
+        if dense is None or not chunk.sparse_model_dir:
+            self._notice("Analyse Precision", "Build the dense cloud first.")
+            return
+        preset = mvs.QUALITY_PRESETS.get(chunk.dense_quality or "")
+        matching = preset.max_image_size if preset is not None else None
+        self._run_stage(
+            "Analyse Precision",
+            precision.analyse,
+            (dense.xyz, Path(chunk.sparse_model_dir), chunk.dense_cloud_path or "", matching),
+            self._on_precision_analysed,
+            step=("Analyse Precision", None, {"matching_size": matching}),
+            estimate=("precision", precision.estimate_seconds(len(dense), chunk.camera_count_aligned)),
+        )
+
+    def _on_precision_analysed(self, result: precision.PrecisionMap) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.dense_cloud_path:
+            return
+        path = Path(chunk.dense_cloud_path).parent / f"{self._version_name('precision')}.npz"
+        result.save(path)
+        chunk.precision_path = str(path)
+        self._precision = (str(path), result)
+        self._precision_vertex_cache = None
+        self._commit("Analyse Precision")
+        self.precision_panel.colour.setChecked(True)
+        self._refresh_all()
+        self.bottom_tabs.setCurrentWidget(self.precision_panel)
+
+    def _sync_precision(self, chunk) -> None:
+        """Load the chunk's precision map; drop it when it belongs to
+        another cloud (points deleted, refined, a new dense cloud)."""
+        path = chunk.precision_path if chunk is not None else None
+        if not path:
+            self._precision = None
+        elif self._precision is None or self._precision[0] != path:
+            try:
+                self._precision = (path, precision.PrecisionMap.load(Path(path)))
+            except (OSError, KeyError, ValueError):
+                self._precision = None
+            self._precision_vertex_cache = None
+        self._update_precision_view()
+
+    def _current_precision(self) -> precision.PrecisionMap | None:
+        chunk = self.project.active_chunk if self.project else None
+        dense = self._dense_clouds.get(chunk.id) if chunk is not None else None
+        if self._precision is None or dense is None:
+            return None
+        map_ = self._precision[1]
+        if len(map_) != len(dense) or (map_.cloud_path and map_.cloud_path != chunk.dense_cloud_path):
+            return None
+        return map_
+
+    def _precision_unit(self, measure: str) -> tuple[str, float]:
+        """(unit label, factor from cloud units) for showing a measure."""
+        kind = precision.MEASURES[measure][1]
+        chunk = self.project.active_chunk if self.project else None
+        if kind == "length":
+            if chunk is not None and chunk.metres_per_unit:
+                return "mm", chunk.metres_per_unit * 1000
+            return "units", 1.0
+        return ("photos", 1.0) if kind == "count" else ("°", 1.0)
+
+    def _precision_values(self, measure: str) -> tuple[np.ndarray, str] | None:
+        """Values of a measure for what is on screen: per cloud point, or
+        per model vertex when a model is shown."""
+        map_ = self._current_precision()
+        if map_ is None:
+            return None
+        chunk = self.project.active_chunk
+        on_model = self.viewport.displayed_cloud_kind is None and chunk.mesh_path and \
+            chunk.mesh_status == ReconstructionStatus.BUILT
+        if not on_model:
+            if measure == "model_distance":
+                return None
+            return map_.values(measure), "cloud"
+        key = (chunk.mesh_path, measure, id(map_))
+        if self._precision_vertex_cache is None or self._precision_vertex_cache[0] != key:
+            mesh = self.viewport._load_mesh(chunk.mesh_path)
+            if mesh is None:
+                return None
+            dense = self._dense_clouds[chunk.id]
+            values = precision.vertex_values(map_, dense.xyz, mesh[0], measure)
+            self._precision_vertex_cache = (key, values)
+        return self._precision_vertex_cache[1], "model"
+
+    def _update_precision_view(self) -> None:
+        measure = self.precision_panel.current_measure()
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is not None and chunk.precision_path and self._current_precision() is None:
+            self.precision_panel.set_data(None)
+            self.precision_panel.summary.setText(
+                "The cloud changed since the last analysis (points deleted, refined or rebuilt): "
+                "Analyse Precision again."
+            )
+            return
+        got = self._precision_values(measure)
+        map_ = self._current_precision()
+        if got is None or map_ is None:
+            self.precision_panel.set_data(None)
+            if map_ is not None and measure == "model_distance":
+                self.precision_panel.set_data("Distance to the cloud is measured on a model: show the model "
+                                              "(Solid) to see it.", [])
+            return
+        values, where = got
+        unit, factor = self._precision_unit(measure)
+        metres = chunk.metres_per_unit if precision.MEASURES[measure][1] == "length" else None
+        rows = precision.bands(measure, values, metres)
+        finite = values[np.isfinite(values)]
+        median = float(np.median(finite)) * factor if len(finite) else float("nan")
+        label = precision.MEASURES[measure][0]
+        note = {
+            "precision": f"From pixel size, view angles and photos per point; σ = {map_.sigma_px:.2f} px "
+                         "(alignment reprojection error, at least 0.5 px).",
+            "views": "Like Metashape's confidence: photos that see the point unhidden.",
+            "gsd": "Size of one pixel of the dense matching on the surface (smaller is better).",
+            "angle": "Spread of the viewing rays: small spread means poor depth.",
+            "noise": "Scatter about the local plane: real noise on smooth surfaces; includes roughness "
+                     "on gravel or foliage.",
+            "model_distance": "Model surface far from any measured point was invented (filled holes, "
+                              "extrapolation).",
+        }[measure]
+        self.precision_panel.set_data(
+            f"<b>{label}</b> on the {where}: median {median:.3g} {unit}. {note}", rows
+        )
+        if precision.MEASURES[measure][1] == "length":
+            p90 = float(np.percentile(finite, 90)) * factor if len(finite) else 1.0
+            self.precision_panel.threshold.setDecimals(1 if unit == "mm" else 4)
+            self.precision_panel.set_threshold_unit(unit, round(p90, 1 if unit == "mm" else 4))
+        elif measure == "views":
+            self.precision_panel.threshold.setDecimals(0)
+            self.precision_panel.set_threshold_unit("photos or fewer", 3)
+        else:
+            self.precision_panel.threshold.setDecimals(0)
+            self.precision_panel.set_threshold_unit("° or less", 10)
+        if self.precision_panel.colour.isChecked():
+            self._apply_precision_colours()
+
+    def _apply_precision_colours(self) -> None:
+        measure = self.precision_panel.current_measure()
+        got = self._precision_values(measure)
+        if got is None:
+            return
+        values, where = got
+        map_ = self._current_precision()
+        if where == "cloud":
+            unseen = map_.views == 0
+            self.viewport.set_point_overlay(precision.colors(measure, values, unseen=unseen))
+        else:
+            self.viewport.set_mesh_colors(precision.colors(measure, values)[:, :3])
+
+    def _toggle_precision_colours(self, checked: bool) -> None:
+        if not checked:
+            self.viewport.set_point_overlay(None)
+            self.viewport.set_mesh_colors(None)
+            if self.act_show_detail.isChecked():
+                self._toggle_detail_colours(True)
+            return
+        self.act_show_materials.setChecked(False)
+        self.act_show_surfaces.setChecked(False)
+        self.act_show_detail.setChecked(False)
+        self._apply_precision_colours()
+
+    def _select_imprecise(self, threshold: float) -> None:
+        map_ = self._current_precision()
+        if map_ is None:
+            return
+        measure = self.precision_panel.current_measure()
+        if measure == "model_distance":
+            QMessageBox.information(self, "Select Worse", "Selection works on the cloud: pick another measure.")
+            return
+        if self._ensure_cloud_view() is None:
+            return
+        unit, factor = self._precision_unit(measure)
+        values = map_.values(measure) * factor
+        better_high = precision.MEASURES[measure][2]
+        mask = values <= threshold if better_high else ~(values <= threshold)
+        shown = self.viewport.highlight_points(mask, (1.0, 0.1, 0.9, 1.0))
+        self.statusBar().showMessage(
+            f"{int(mask.sum()):,} points worse than {threshold:g} {unit} ({shown:,} on screen). "
+            "Delete removes them; Refine Picked Surface rebuilds a zone at full detail.", 10000
+        )
+
+    # ------------------------------------------------------------ clean model
+
+    def _clean_model(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        dense = self._dense_clouds.get(chunk.id)
+        if dense is None:
+            self._notice("Clean Model", "Build the dense cloud first.")
+            return
+        asked = self._preset("Clean Model") or self._ask_clean_settings(chunk, dense)
+        if asked is None:
+            return
+        settings = asked
+        cloud = dense
+        if settings.limited_to_region:
+            mask = self.viewport.points_in_region(cloud.xyz)
+            if mask is not None:
+                cloud = cloud.subset(mask)
+            else:
+                settings.limited_to_region = False
+        # The surfaces already detected on this very cloud save a step.
+        found = self._segmentation[1] if self._segmentation is not None and self._segmentation[0] is dense else None
+        if found is not None and len(found.labels) != len(cloud):
+            found = None
+        source = Path(chunk.mesh_path) if chunk.mesh_path and chunk.mesh_status == ReconstructionStatus.BUILT else None
+        centers = [pose.center for pose in self._camera_poses.get(chunk.id, [])]
+        output_path = self.project.processing_dir / "meshes" / chunk.id / f"{self._version_name('model_clean')}.ply"
+        self._run_stage(
+            f"Cleaning model for {chunk.name}",
+            retopology.clean_model,
+            (cloud, output_path, settings, self.viewport.up_in_cloud()),
+            self._on_model_cleaned,
+            step=("Clean Model", settings, {"start_from": "dense cloud" if settings.rebuild or source is None else "current model"}),
+            kwargs={"source_mesh": source, "segmentation": found, "camera_centers": centers or None},
+            estimate=("clean_model", retopology.estimate_seconds(len(cloud), settings.rebuild or source is None)),
+        )
+
+    def _ask_clean_settings(self, chunk, dense: SparsePointCloud) -> retopology.CleanSettings | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Clean Model")
+        form = QFormLayout(dialog)
+        intro = QLabel(
+            "Makes a light model the way a modeller would: walls, ground and roofs found in the dense cloud "
+            "become flat, with a few large triangles and straight, sharp edges. Relief the cloud confirms "
+            "(chips, cracks, steps) keeps its triangles. Vegetation is simplified more."
+        )
+        intro.setWordWrap(True)
+        intro.setMinimumWidth(460)
+        form.addRow(intro)
+
+        source_box = QComboBox(dialog)
+        source_box.addItem("Rebuild at full detail from the dense cloud (recommended)", True)
+        has_mesh = chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
+        if has_mesh:
+            source_box.addItem(f"Simplify the current model ({chunk.mesh_face_count:,} faces)", False)
+        source_box.setToolTip(
+            "A full-detail surface keeps small relief that an already-decimated model has lost"
+        )
+        form.addRow("Start from:", source_box)
+
+        detail_box = QComboBox(dialog)
+        unit = chunk.metres_per_unit
+        for name, factor in retopology.DETAIL_FACTORS.items():
+            detail_box.addItem(f"{name} ({factor:g}× the cloud's noise)", name)
+        detail_box.setCurrentIndex(1)
+        detail_box.setToolTip(
+            "How far the model may move from the measured surface where it is not flat. The cloud's noise "
+            "is measured on its flat surfaces" + (", in metres once the scale is known" if unit is None else "")
+        )
+        form.addRow("Detail:", detail_box)
+
+        flatten_box = QCheckBox("Flatten walls, ground and roofs", dialog)
+        flatten_box.setChecked(True)
+        edges_box = QCheckBox("Sharp edges and corners where surfaces meet", dialog)
+        edges_box.setChecked(True)
+        flatten_box.toggled.connect(edges_box.setEnabled)
+        vegetation_box = QCheckBox("Simplify vegetation more", dialog)
+        vegetation_box.setChecked(True)
+        for box in (flatten_box, edges_box, vegetation_box):
+            form.addRow(box)
+
+        interpolation_box = QComboBox(dialog)
+        interpolation_box.addItems(list(meshing.INTERPOLATION_MODES))
+        interpolation_box.setCurrentText("Enabled")
+        interpolation_box.setToolTip("For the rebuilt surface: as in Build Model")
+        source_box.currentIndexChanged.connect(lambda: interpolation_box.setEnabled(bool(source_box.currentData())))
+        form.addRow("Interpolation:", interpolation_box)
+
+        region_box = QCheckBox("Only inside the region box", dialog)
+        has_region = self.viewport.points_in_region(np.zeros((1, 3))) is not None
+        region_box.setChecked(has_region)
+        region_box.setEnabled(has_region)
+        form.addRow(region_box)
+
+        estimate_label = QLabel(dialog)
+
+        def update_estimate() -> None:
+            n = len(dense)
+            if region_box.isChecked():
+                mask = self.viewport.points_in_region(dense.xyz)
+                n = int(mask.sum()) if mask is not None else n
+            seconds = retopology.estimate_seconds(n, bool(source_box.currentData())) * stage_factor("clean_model")
+            estimate_label.setText(f"<b>{format_duration(seconds)}</b> for {n:,} points")
+
+        source_box.currentIndexChanged.connect(update_estimate)
+        region_box.toggled.connect(update_estimate)
+        update_estimate()
+        form.addRow("Estimated time:", estimate_label)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return retopology.CleanSettings(
+            detail=detail_box.currentData(),
+            flatten=flatten_box.isChecked(),
+            sharp_edges=edges_box.isChecked() and flatten_box.isChecked(),
+            coarse_vegetation=vegetation_box.isChecked(),
+            rebuild=bool(source_box.currentData()),
+            interpolation=interpolation_box.currentText(),
+            limited_to_region=region_box.isChecked(),
+        )
+
+    def _on_model_cleaned(self, result: retopology.CleanResult) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        chunk.mesh_status = ReconstructionStatus.BUILT
+        chunk.mesh_path = str(result.mesh_path)
+        chunk.mesh_detail_path = str(result.classes_path)
+        chunk.mesh_vertex_count = result.vertices_after
+        chunk.mesh_face_count = result.faces_after
+        # The old texture's UVs belong to the previous mesh.
+        chunk.texture_status = ReconstructionStatus.NOT_BUILT
+        chunk.texture_dir = None
+        self._commit(f"Clean Model ({result.faces_after:,} faces)")
+        self._refresh_all()
+        self._set_display_mode("solid")
+        self.act_wireframe.setChecked(True)
+        self.act_show_detail.setChecked(True)
+
+        def length(value: float) -> str:
+            if chunk.metres_per_unit:
+                return f"{value * chunk.metres_per_unit * 1000:.1f} mm"
+            return f"{value:.3g} units"
+
+        share = result.class_share
+        parts = [f"{100 * share[name]:.0f}% {name}" for name in retopology.CLASS_NAMES if share.get(name, 0) >= 0.005]
+        box = QMessageBox(
+            QMessageBox.Icon.Information,
+            "Clean Model",
+            f"{result.faces_before:,} → {result.faces_after:,} faces "
+            f"({100 * result.faces_after / max(result.faces_before, 1):.1f}%), in {format_duration(result.seconds)}.\n\n"
+            f"{result.planes} flat surfaces; {result.relief_patches} relief patches kept.\n"
+            f"Measured noise {length(result.noise)}; tolerance {length(result.tolerance)}.\n"
+            f"Surface before cleaning: {', '.join(parts)}.\n\n"
+            "Colour by Detail and Wireframe (W) show what was kept. Undo brings the previous model back.",
+            QMessageBox.StandardButton.Ok,
+            self,
+        )
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setModal(False)
+        box.show()
+
+    def _detail_classes(self, chunk) -> np.ndarray | None:
+        """The current mesh's Clean Model classes, if it has them."""
+        path = getattr(chunk, "mesh_detail_path", None) if chunk is not None else None
+        if not path or chunk.mesh_status != ReconstructionStatus.BUILT:
+            return None
+        cached = getattr(self, "_detail_cache", None)
+        if cached is not None and cached[0] == path:
+            return cached[1]
+        try:
+            classes = np.load(path)["classes"]
+        except (OSError, KeyError, ValueError):
+            return None
+        self._detail_cache = (path, classes)
+        return classes
+
+    def _toggle_detail_colours(self, checked: bool) -> None:
+        if checked:
+            self.precision_panel.colour.setChecked(False)
+        chunk = self.project.active_chunk if self.project else None
+        classes = self._detail_classes(chunk) if checked else None
+        self.viewport.set_mesh_colors(retopology.class_colors(classes) if classes is not None else None)
+        if classes is not None and self.viewport.display_mode not in ("solid",):
+            self._set_display_mode("solid")
+
     def _build_texture(self) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
         if chunk.mesh_status != ReconstructionStatus.BUILT or not chunk.mesh_path:
-            QMessageBox.information(self, "Build Texture", "Build the model first.")
+            self._notice("Build Texture", "Build the model first.")
             return
-        settings = self._ask_texture_settings(chunk)
+        settings = self._preset("Build Texture") or self._ask_texture_settings(chunk)
         if settings is None:
             return
         self._run_stage(
@@ -1515,6 +2512,7 @@ class MainWindow(QMainWindow):
                 self.project.processing_dir / "textures" / chunk.id / self._version_name("texture"),
             ),
             self._on_texture_succeeded,
+            step=("Build Texture", settings, None),
             kwargs={"settings": settings},
             estimate=(
                 "texture",
@@ -1669,6 +2667,37 @@ class MainWindow(QMainWindow):
         else:
             self.act_build_mesh.setToolTip("Screened Poisson surface reconstruction")
 
+        dense_ready = chunk is not None and chunk.id in self._dense_clouds
+        self.act_clean_model.setEnabled(meshing.is_available() and dense_ready)
+        if not meshing.is_available():
+            self.act_clean_model.setToolTip("Requires Open3D — install with: pip install hylomorph[mesh]")
+        elif not dense_ready:
+            self.act_clean_model.setToolTip("Build the dense cloud first")
+        else:
+            self.act_clean_model.setToolTip(
+                "A light model: flat walls, ground and roofs become a few flat triangles with sharp edges; "
+                "relief keeps its detail"
+            )
+        can_analyse = dense_ready and bool(chunk.sparse_model_dir)
+        self.act_analyse_precision.setEnabled(can_analyse)
+        self.precision_panel.analyse_button.setEnabled(can_analyse)
+        self.act_analyse_precision.setToolTip(
+            "Which zones are measured well and which poorly: photos per point, pixel size, view angles, noise "
+            "and estimated precision" if can_analyse else "Build the dense cloud first"
+        )
+        has_photos = chunk is not None and chunk.photo_count > 0
+        has_masks = has_photos and bool(chunk.masks_dir)
+        self.act_import_masks.setEnabled(has_photos)
+        for action in (self.act_show_masks, self.act_use_masks, self.act_clear_masks):
+            action.setEnabled(has_masks)
+        if chunk is not None:
+            self.act_use_masks.blockSignals(True)
+            self.act_use_masks.setChecked(chunk.masks_enabled)
+            self.act_use_masks.blockSignals(False)
+        self.act_show_detail.setEnabled(self._detail_classes(chunk) is not None)
+        if not self.act_show_detail.isEnabled() and self.act_show_detail.isChecked():
+            self.act_show_detail.setChecked(False)
+
         mesh_built = chunk is not None and chunk.mesh_status == ReconstructionStatus.BUILT and sparse_built
         self.act_build_texture.setEnabled(texturing.is_available() and mesh_built)
         if not texturing.is_available():
@@ -1678,11 +2707,848 @@ class MainWindow(QMainWindow):
         else:
             self.act_build_texture.setToolTip("Texture the model from the aligned photos (mosaic)")
 
+        dense_built = chunk is not None and chunk.dense_cloud_status == ReconstructionStatus.BUILT
+        self.act_detect_materials.setEnabled(ai.is_available() and dense_built and sparse_built)
+        self.materials_panel.detect_button.setEnabled(self.act_detect_materials.isEnabled())
+        if not ai.is_available():
+            self.act_detect_materials.setToolTip(ai.missing_reason())
+        elif not dense_built:
+            self.act_detect_materials.setToolTip("Build the dense cloud first")
+        else:
+            self.act_detect_materials.setToolTip(
+                "Recognise metal, wood, sand, plaster, tiles… on the dense cloud from the photos "
+                "(DINOv2 + SigLIP 2, on the GPU)"
+            )
+        has_materials = self._mat_map is not None
+        for action in (self.act_show_materials, self.act_paint_material, self.act_reclassify_materials,
+                       self.act_build_pbr):
+            action.setEnabled(has_materials)
+        self.act_export_blender.setEnabled(meshing.is_available() and chunk is not None
+                                           and chunk.mesh_status == ReconstructionStatus.BUILT
+                                           and bool(chunk.mesh_path))
+        self.act_show_pbr.setEnabled(
+            chunk is not None and bool(chunk.materials_pbr_dir) and Path(chunk.materials_pbr_dir or "").is_dir()
+        )
+        has_dense = chunk is not None and chunk.id in self._dense_clouds
+        has_mesh = chunk is not None and chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
+        self.act_build_dem.setEnabled(has_dense or has_mesh)
+        self.act_build_dem.setToolTip(self.act_build_dem.toolTip() if has_dense or has_mesh
+                                      else "Build the dense cloud (or a model) first")
+        has_dem = self._map_dir(chunk, "dem") is not None
+        has_ortho = self._map_dir(chunk, "ortho") is not None
+        self.act_build_ortho.setEnabled(chunk is not None and bool(chunk.sparse_model_dir)
+                                        and chunk.sparse_cloud_status == ReconstructionStatus.BUILT)
+        self.act_show_map.setEnabled(has_dem or has_ortho)
+        self.act_export_dem.setEnabled(has_dem)
+        self.act_export_ortho.setEnabled(has_ortho)
+        self.act_orthomosaics.setEnabled(chunk is not None and bool(self._ortho_entries(chunk)))
+        self.act_floor_plan.setEnabled(has_dense)
+
         available = self._available_display_modes()
         for mode, action in self.display_actions.items():
             action.setEnabled(mode in available)
         if self.viewport.display_mode not in available and available:
             self._show_best_view()
+
+    # -- batch process ----------------------------------------------------
+
+    def _notice(self, title: str, text: str) -> None:
+        """A 'cannot do this yet' message: a dialog, or in a batch a note
+        for the report (a batch never waits on a dialog)."""
+        if self._batch is not None:
+            self._batch["error"] = text
+            self.console_panel.append_stage(f"Batch: {title}: {text}")
+        else:
+            QMessageBox.information(self, title, text)
+
+    def _preset(self, kind: str):
+        """The running batch job's settings for this stage, or None."""
+        if self._batch is None or self._batch.get("job") is None or self._batch["job"].kind != kind:
+            return None
+        return self._batch["job"].settings()
+
+    def _batch_process(self) -> None:
+        if self.project is None:
+            return
+        if not self._batch_jobs:
+            self._batch_jobs = [batch.BatchJob(kind) for kind in (
+                "Align Photos", "Build Dense Cloud", "Build Model", "Build Texture", "Save Project")]
+        dialog = BatchDialog(self._batch_jobs, len(self.project.manifest.chunks), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._batch_jobs = dialog.jobs
+        self._start_batch(self._batch_jobs)
+
+    def _start_batch(self, jobs: list[batch.BatchJob], title: str = "Batch Process") -> None:
+        chunk_ids = list(self.project.manifest.chunks)
+        steps = batch.plan(jobs, chunk_ids, self.project.manifest.active_chunk_id)
+        if not steps:
+            return
+        self._batch = {"title": title, "steps": steps, "index": -1, "results": [], "failed": set(), "running": False,
+                       "job": None, "started": time.monotonic(),
+                       "home": self.project.manifest.active_chunk_id}
+        self.bottom_tabs.setCurrentWidget(self.console_panel)
+        self.console_panel.append_stage(f"— {title}: {len(steps)} step(s) —")
+        QTimer.singleShot(0, self._batch_next)
+
+    def _batch_next(self) -> None:
+        run = self._batch
+        if run is None:
+            return
+        run["index"] += 1
+        if run.get("cancelled") or run["index"] >= len(run["steps"]):
+            self._batch_finish()
+            return
+        chunk_id, job = run["steps"][run["index"]]
+        manifest = self.project.manifest
+        if chunk_id is not None:
+            if chunk_id not in manifest.chunks:
+                self._batch_record(chunk_id, job, "skipped", "chunk removed")
+                QTimer.singleShot(0, self._batch_next)
+                return
+            if chunk_id in run["failed"]:
+                self._batch_record(chunk_id, job, "skipped", "an earlier job failed on this chunk")
+                QTimer.singleShot(0, self._batch_next)
+                return
+            if manifest.active_chunk_id != chunk_id:
+                manifest.active_chunk_id = chunk_id
+                self._refresh_all()
+        run.update(job=job, error=None, chunk=chunk_id, running=True)
+        if self._graph_editor is not None:
+            self._graph_editor.set_running(job.kind)
+        self.console_panel.append_stage(f"Batch step {run['index'] + 1}/{len(run['steps'])}: {job.kind}"
+                                        + (f" on {manifest.chunks[chunk_id].name}" if chunk_id else ""))
+        handlers = {
+            "Align Photos": self._align_photos,
+            "Build Dense Cloud": self._build_dense_cloud,
+            "Build Model": self._build_mesh,
+            "Clean Model": self._clean_model,
+            "Build Texture": self._build_texture,
+            "Build DEM": self._build_dem,
+            "Build Orthomosaic": self._build_orthomosaic,
+            "Analyse Precision": self._analyse_precision,
+        }
+        # Whatever goes wrong in a step is reported, never left hanging.
+        try:
+            if job.kind in handlers:
+                handlers[job.kind]()
+                if self._stage_thread is None:  # did not start: a missing prerequisite
+                    self._batch_step_done(False)
+                return
+            ok = True
+            if job.kind == "Photo Copy":
+                chunk = self.project.active_chunk
+                size = int(job.values["max_size"])
+                same = [ps for ps in chunk.photo_sets.values() if ps.max_size == size and Path(ps.directory).is_dir()]
+                if size > 0 and not same:
+                    self._create_photo_copy(size)  # a stage: the batch goes on when it ends
+                    if self._stage_thread is not None:
+                        return
+                    ok = False
+                else:
+                    chunk.active_photo_set = same[0].id if size > 0 else ORIGINAL_PHOTO_SET
+                    self._commit("Choose photos for alignment")
+            elif job.kind == "Set Scale":
+                self.project.active_chunk.metres_per_unit = float(job.values["metres_per_unit"])
+                self.project.active_chunk.scale_source = "Replayed flow"
+                self._commit("Set Scale")
+                self._refresh_all()
+            elif job.kind in ("Export DEM", "Export Orthomosaic"):
+                ok = self._batch_export(job)
+            elif job.kind == "Save Project":
+                if self.project.manifest_path is None:
+                    run["error"] = "the project has never been saved: use Save Project As first"
+                    ok = False
+                else:
+                    self.project.save()
+        except Exception as exc:  # one failed step must not stop the report
+            logger.exception("Batch step %s failed", job.kind)
+            run["error"] = str(exc) or type(exc).__name__
+            ok = False
+        if self._stage_thread is None:
+            self._batch_step_done(ok)
+
+    def _batch_export(self, job: batch.BatchJob) -> bool:
+        chunk = self.project.active_chunk
+        kind = "dem" if job.kind == "Export DEM" else "ortho"
+        source = self._map_dir(chunk, kind)
+        if source is None:
+            self._batch["error"] = f"no {'DEM' if kind == 'dem' else 'orthomosaic'} to export"
+            return False
+        name = f"{chunk.name}_{'dem' if kind == 'dem' else 'orthomosaic'}"
+        try:
+            folder = Path(job.values["folder"])
+            written = (mapping.export_raster(source / "dem.tif", folder, name) if kind == "dem"
+                       else mapping.export_orthomosaic(source, folder, name))
+        except (OSError, ValueError) as exc:
+            self._batch["error"] = str(exc)
+            return False
+        self.console_panel.append_stage(f"Exported {', '.join(p.name for p in written)}")
+        return True
+
+    def _batch_step_done(self, ok: bool) -> None:
+        run = self._batch
+        if run is None or not run.get("running"):
+            return
+        run["running"] = False
+        chunk_id, job = run["chunk"], run["job"]
+        if run.get("cancelled"):
+            self._batch_record(chunk_id, job, "cancelled", "")
+        elif ok:
+            self._batch_record(chunk_id, job, "done", "")
+        else:
+            self._batch_record(chunk_id, job, "failed", run.get("error") or "")
+            if chunk_id is not None:
+                run["failed"].add(chunk_id)
+        run["job"] = None
+        QTimer.singleShot(0, self._batch_next)
+
+    def _batch_record(self, chunk_id, job: batch.BatchJob, status: str, note: str) -> None:
+        chunk = self.project.manifest.chunks.get(chunk_id) if chunk_id else None
+        self._batch["results"].append((chunk.name if chunk else "", job.kind, status, note))
+
+    def _batch_finish(self) -> None:
+        run, self._batch = self._batch, None
+        if run is None:
+            return
+        if self._graph_editor is not None:
+            self._graph_editor.set_running(None)
+        home = run.get("home")
+        if home in self.project.manifest.chunks and self.project.manifest.active_chunk_id != home:
+            self.project.manifest.active_chunk_id = home
+            self._refresh_all()
+        elapsed = time.monotonic() - run["started"]
+        done = sum(1 for r in run["results"] if r[2] == "done")
+        lines = []
+        for chunk_name, kind, status, note in run["results"]:
+            where = f" ({chunk_name})" if chunk_name and len(self.project.manifest.chunks) > 1 else ""
+            lines.append(f"{'✓' if status == 'done' else '✗'} {kind}{where}: {status}" + (f" — {note}" if note else ""))
+        self.console_panel.append_stage(f"— {run['title']}: {done}/{len(run['results'])} done in "
+                                        f"{format_duration(elapsed)} —")
+        for line in lines:
+            self.console_panel.append_stage(line)
+        box = QMessageBox(QMessageBox.Icon.Information if done == len(run["results"]) else QMessageBox.Icon.Warning,
+                          run["title"],
+                          f"{done} of {len(run['results'])} step(s) done in {format_duration(elapsed)}.",
+                          QMessageBox.StandardButton.Ok, self)
+        box.setDetailedText("\n".join(lines))
+        box.setInformativeText("\n".join(lines[:12]) + ("\n…" if len(lines) > 12 else ""))
+        box.setModal(False)
+        box.show()
+        self._update_action_states()
+
+    # -- processing graph ---------------------------------------------------
+
+    def _show_graph(self) -> None:
+        """Workflow > Processing Graph: the Graph tab of the bottom dock."""
+        self._sync_graph()
+        self._docks["bottom"].show()
+        self._docks["bottom"].raise_()
+        self.bottom_tabs.setCurrentWidget(self.graph_editor)
+
+    def _chunk_graph(self, chunk) -> processing_graph.Graph:
+        if chunk.graph:
+            try:
+                return processing_graph.Graph.from_json(chunk.graph)
+            except (ValueError, TypeError, KeyError):
+                pass
+        done = [s for s in chunk.processing_steps if s.get("replayable")]
+        return (processing_graph.from_steps(chunk.processing_steps) if done
+                else processing_graph.from_template("3D model (textured)"))
+
+    def _sync_graph(self) -> None:
+        """The Graph tab shows the active chunk's graph (another chunk, or
+        undo changed it)."""
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            self.graph_editor.load_graph(processing_graph.Graph())
+            self._graph_chunk = None
+            return
+        if getattr(self, "_graph_chunk", None) == chunk.id and chunk.graph == self.graph_editor.graph.to_json():
+            self.graph_editor.refresh()
+            return
+        graph = self._chunk_graph(chunk)
+        if chunk.graph is None:
+            chunk.graph = graph.to_json()  # kept from now on (not an edit: no undo step)
+        self._graph_chunk = chunk.id
+        self.graph_editor.load_graph(graph)
+
+    def _graph_state(self) -> tuple[list, int]:
+        project = getattr(self, "project", None)
+        chunk = project.active_chunk if project else None
+        return (list(chunk.processing_steps), chunk.photo_count) if chunk is not None else ([], 0)
+
+    def _graph_changed(self, data: dict) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is not None:
+            chunk.graph = data
+            self.project.mark_dirty()
+
+    def _run_graph_jobs(self, jobs: list[batch.BatchJob], title: str) -> None:
+        if self._stage_thread is not None or self._batch is not None:
+            QMessageBox.information(self, title, "Another stage is already running.")
+            return
+        self.console_panel.append_stage(f"{title}: " + ", ".join(j.kind for j in jobs))
+        self._start_batch(jobs, title)
+
+    # -- processing flow: record, report, replay, compare -------------------
+
+    def _export_flow(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.photo_count == 0:
+            QMessageBox.information(self, "Export Processing Report", "Import photos first.")
+            return
+        folder = pick_folder(self, "Folder for the flow file and the report")
+        if folder is None:
+            return
+        self._flow_export_target = Path(folder)
+        self._flow_view = self._viewport_jpeg()
+        self._run_stage("Fingerprinting the photos", provenance.photo_manifest, (chunk,), self._on_flow_photos)
+
+    def _viewport_jpeg(self) -> bytes | None:
+        """The 3D view as it is now, as JPEG bytes, for the report."""
+        from PySide6.QtCore import QBuffer, QIODevice
+
+        image = self.viewport.grab().toImage()
+        if image.isNull():
+            return None
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "JPG", 85)
+        return bytes(buffer.data())
+
+    def _on_flow_photos(self, photos: list) -> None:
+        chunk = self.project.active_chunk
+        folder = self._flow_export_target
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", f"{self.project.name}_{chunk.name}").strip("_") or "flow"
+        flow = provenance.build_flow(self.project.name, chunk, photos)
+        images: dict[str, bytes] = {}
+        if self._flow_view:
+            images["3D view"] = self._flow_view
+        for kind, name, preview in (("ortho", "Orthomosaic", "ortho_preview.png"), ("dem", "DEM", "dem_preview.png")):
+            directory = self._map_dir(chunk, kind)
+            data = flow_report.preview_jpeg(directory / preview) if directory else None
+            if data:
+                images[name] = data
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            flow_path = folder / f"{stem}.hylflow"
+            provenance.save_flow(flow_path, flow)
+            report_path = folder / f"{stem}_report.html"
+            report_path.write_text(flow_report.render_report(flow, images, flow_path.name), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Export Processing Report", f"Could not write: {exc}")
+            return
+        self.console_panel.append_stage(f"Flow: {flow_path}\nReport: {report_path}")
+        self._open_file(report_path)
+        manual = sum(1 for s in flow["steps"] if not s.get("replayable") and not s.get("input"))
+        self.statusBar().showMessage(
+            f"Exported {flow_path.name} and {report_path.name} ({len(flow['steps'])} steps"
+            + (f", {manual} manual" if manual else "") + ")", 15000)
+
+    def _open_file(self, path: Path) -> None:
+        """Open in the system's viewer (Windows' under WSL)."""
+        import shutil
+        import subprocess
+
+        try:
+            if shutil.which("wslview"):
+                subprocess.Popen(["wslview", str(path)])
+                return
+            if shutil.which("explorer.exe") and shutil.which("wslpath"):
+                win = subprocess.run(["wslpath", "-w", str(path)], capture_output=True, text=True, check=False)
+                subprocess.Popen(["explorer.exe", win.stdout.strip()])
+                return
+        except OSError:
+            pass
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _pick_flow_file(self, title: str) -> Path | None:
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getOpenFileName(self, title, "", "Processing flow (*.hylflow);;All files (*)")
+        return Path(path) if path else None
+
+    def _replay_flow(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        path = self._pick_flow_file("Replay Processing Flow")
+        if path is None:
+            return
+        try:
+            flow = provenance.load_flow(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Replay Processing Flow", f"Could not read the flow: {exc}")
+            return
+        jobs, manual = provenance.replay_plan(flow)
+        if not jobs:
+            QMessageBox.information(self, "Replay Processing Flow", "The flow has no steps that can be replayed.")
+            return
+        listing = "\n".join(f"{n}. {stage}" for n, (stage, _s) in enumerate(jobs, 1))
+        text = (f"{len(flow.get('photos', []))} photos, {len(jobs)} step(s) to run with the recorded settings "
+                f"and seed:\n\n{listing}")
+        if manual:
+            text += ("\n\nNot replayable (manual edits, repeat them by hand if needed): "
+                     + ", ".join(s.get("stage", "") for s in manual[:10]) + ("…" if len(manual) > 10 else ""))
+        if chunk.photo_count == 0:
+            text += "\n\nNext, choose the folder with the original photos: they are matched by fingerprint."
+        else:
+            text += "\n\nThe chunk's photos are checked against the flow's fingerprints first."
+        answer = QMessageBox.question(self, "Replay Processing Flow", text,
+                                      QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Ok:
+            return
+        self._replay = {"flow": flow, "jobs": jobs, "name": path.name}
+        if chunk.photo_count == 0:
+            folder = pick_folder(self, "Folder with the original photos")
+            if folder is None:
+                return
+            self._run_stage("Fingerprinting the photos", provenance.hash_folder, (Path(folder),),
+                            self._on_replay_folder_hashed)
+        else:
+            self._run_stage("Fingerprinting the photos", provenance.photo_manifest, (chunk,),
+                            self._on_replay_chunk_hashed)
+
+    def _on_replay_folder_hashed(self, available: dict) -> None:
+        flow = self._replay["flow"]
+        found, missing = provenance.match_photos(flow, available)
+        if not found:
+            QMessageBox.warning(self, "Replay Processing Flow", "None of the flow's photos are in that folder.")
+            return
+        if missing and not self._replay_accepts_missing(missing, len(flow["photos"])):
+            return
+        self._import_photo_paths(found)
+        self._after_stage = self._replay_run
+
+    def _on_replay_chunk_hashed(self, photos: list) -> None:
+        flow = self._replay["flow"]
+        have = {p["sha256"]: Path(p["name"]) for p in photos if p.get("sha256")}
+        _found, missing = provenance.match_photos(flow, have)
+        expected = {p.get("sha256") for p in flow.get("photos", [])}
+        extra = sum(1 for p in photos if p.get("sha256") not in expected)
+        if extra:
+            QMessageBox.warning(self, "Replay Processing Flow",
+                                f"The chunk has {extra} photo(s) that are not in the flow: the result would "
+                                "differ. Replay into a new project or chunk with only the flow's photos.")
+            return
+        if missing and not self._replay_accepts_missing(missing, len(flow["photos"])):
+            return
+        self._after_stage = self._replay_run
+
+    def _replay_accepts_missing(self, missing: list[str], total: int) -> bool:
+        names = ", ".join(missing[:8]) + ("…" if len(missing) > 8 else "")
+        answer = QMessageBox.question(
+            self, "Replay Processing Flow",
+            f"{len(missing)} of {total} photos were not found ({names}). Replaying without them will give a "
+            "different result. Replay anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _replay_run(self) -> None:
+        replay, self._replay = self._replay, None
+        if replay is None:
+            return
+        jobs = [batch.BatchJob(stage, settings, all_chunks=False) for stage, settings in replay["jobs"]]
+        self._start_batch(jobs, f"Replay of {replay['name']}")
+
+    def _compare_flows(self) -> None:
+        first = self._pick_flow_file("Compare Flows — first flow (A)")
+        if first is None:
+            return
+        second = self._pick_flow_file("Compare Flows — second flow (B)")
+        if second is None:
+            return
+        try:
+            a, b = provenance.load_flow(first), provenance.load_flow(second)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Compare Flows", f"Could not read the flows: {exc}")
+            return
+        out = second.with_name(f"compare_{first.stem}_vs_{second.stem}.html")
+        try:
+            out.write_text(flow_report.render_comparison(a, b, first.name, second.name), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Compare Flows", f"Could not write the comparison: {exc}")
+            return
+        self._open_file(out)
+        self.statusBar().showMessage(f"Comparison written to {out}", 15000)
+
+    # -- maps: DEM and orthomosaic ----------------------------------------
+
+    @staticmethod
+    def _map_dir(chunk, kind: str) -> Path | None:
+        path = (chunk.dem_path if kind == "dem" else chunk.ortho_path) if chunk is not None else None
+        name = "dem.json" if kind == "dem" else "ortho.json"
+        return Path(path) if path and (Path(path) / name).is_file() else None
+
+    def _map_frame(self, chunk) -> mapping.MapFrame:
+        return mapping.map_frame(chunk, self._camera_poses.get(chunk.id), self.viewport.display_transform())
+
+    def _build_dem(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        dense = self._dense_clouds.get(chunk.id)
+        has_mesh = chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
+        if dense is None and not has_mesh:
+            self._notice("Build DEM", "Build the dense cloud (or a model) first.")
+            return
+        frame = self._map_frame(chunk)
+        corners = self.viewport.region_corners_in_cloud()
+        preset = self._preset("Build DEM")
+        if preset is not None and preset.source == "Mesh" and not has_mesh:
+            preset.source = "Dense cloud"
+        if preset is not None and preset.source == "Dense cloud" and dense is None:
+            preset.source = "Mesh"
+        answer = (preset, False) if preset is not None else maps.ask_dem_settings(
+            self, frame, dense is not None, has_mesh, corners is not None, len(dense) if dense is not None else 0)
+        if answer is None:
+            return
+        settings, in_region = answer
+        if in_region and corners is not None:
+            xy = frame.to_plane(corners)[:, :2]
+            settings.bounds = (*xy.min(axis=0), *xy.max(axis=0))
+        out_dir = self.project.processing_dir / "maps" / chunk.id / self._version_name("dem")
+        xyz = dense.xyz if dense is not None and settings.source == "Dense cloud" else None
+        self._run_stage(
+            "Build DEM",
+            mapping.build_dem,
+            (xyz, Path(chunk.mesh_path) if has_mesh else None, frame, out_dir, settings),
+            self._on_dem_built,
+            step=("Build DEM", settings, {"units": frame.units, "coordinates": frame.crs_name}),
+            estimate=("dem", mapping.dem_estimate_seconds(len(dense) if dense is not None else 1_000_000)),
+        )
+
+    def _on_dem_built(self, result: mapping.DemResult) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        chunk.dem_path = str(result.out_dir)
+        self._commit("Build DEM")
+        self._update_action_states()
+        info = result.info
+        units = mapping.MapFrame.from_json(info.frame).units
+        self.statusBar().showMessage(
+            f"DEM: {info.width:,} × {info.height:,} at {info.resolution:g} {units}/pixel, heights "
+            f"{info.zmin:.2f}–{info.zmax:.2f} {units}", 15000)
+        if self._batch is None:
+            self._show_map()
+
+    def _build_orthomosaic(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.sparse_model_dir or chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
+            self._notice("Build Orthomosaic", "Align the photos first.")
+            return
+        dem_dir = self._map_dir(chunk, "dem")
+        info = mapping.load_dem(dem_dir)[1] if dem_dir is not None else None
+        has_mesh = chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
+        has_masks = bool(chunk.masks_dir) and chunk.masks_enabled
+        dense = self._dense_clouds.get(chunk.id)
+        sparse = self._sparse_clouds.get(chunk.id)
+        corners = self.viewport.region_corners_in_cloud()
+        has_materials = self._mat_sites is not None and self._mat_map is not None
+        frame = self._map_frame(chunk)
+        settings = self._preset("Build Orthomosaic")
+        if settings is not None:
+            # A batch asks for a surface that may not exist: the next best.
+            top = settings.view == "Top" and settings.view_axes is None
+            available = [s for s, ok in (("DEM", info is not None and top), ("Mesh", has_mesh),
+                                         ("Dense cloud", dense is not None), ("Plane", top)) if ok]
+            if not available:
+                self._notice("Build Orthomosaic", "A side view needs the model or the dense cloud.")
+                return
+            if settings.surface not in available:
+                settings.surface = available[0]
+            settings.materials = settings.materials and has_materials
+            settings.region = settings.region and corners is not None
+        else:
+            current = self._current_view_axes(frame)
+            settings = maps.ask_ortho_settings(
+                self, frame, info, has_mesh, has_masks, has_dense=dense is not None, has_region=corners is not None,
+                has_materials=has_materials, current_axes=current,
+                estimate=self._ortho_estimator(chunk, frame, info, dense, sparse, corners))
+        if settings is None:
+            return
+        name = settings.name or f"Orthomosaic {mapping.view_title(settings.view)}"
+        settings.name = name
+        out_dir = self._ortho_folder(chunk, name)
+        try:
+            estimate = self._ortho_estimator(chunk, frame, info, dense, sparse, corners)(settings).seconds
+        except (ValueError, np.linalg.LinAlgError):
+            estimate = mapping.ortho_estimate_seconds(100.0, chunk.camera_count_aligned)
+        self._run_stage(
+            "Build Orthomosaic",
+            mapping.orthomosaic,
+            (chunk, Path(chunk.sparse_model_dir), out_dir, settings),
+            self._on_ortho_built,
+            step=("Build Orthomosaic", settings, {"units": frame.units, "coordinates": frame.crs_name}),
+            kwargs={"dem_dir": dem_dir, "frame": frame, "mesh_path": Path(chunk.mesh_path) if has_mesh else None,
+                    "tie_points": sparse.xyz if sparse is not None else None,
+                    "dense_points": dense.xyz if dense is not None else None,
+                    "region": corners,
+                    "materials": (self._mat_sites, self._mat_map) if settings.materials and has_materials else None},
+            estimate=("ortho", estimate),
+        )
+
+    def _show_floor_plan(self) -> None:
+        """The plan window, on the dense cloud in the map frame (prepared
+        once per cloud: voxel grid and normals)."""
+        from hylomorph.reconstruction import plans
+        from hylomorph.ui.plans_view import FloorPlanDialog
+
+        chunk = self.project.active_chunk if self.project else None
+        dense = self._dense_clouds.get(chunk.id) if chunk is not None else None
+        if dense is None:
+            self._notice("Floor Plan", "Build the dense cloud first.")
+            return
+        frame = self._map_frame(chunk)
+        region = self.viewport.region_corners_in_cloud()
+        key = (id(dense), frame.linear.tobytes(), frame.offset.tobytes(),
+               None if region is None else region.tobytes())
+        cached = getattr(self, "_plan_data", None)
+        if cached is None or cached[0] != key:
+            poses = self._camera_poses.get(chunk.id) or []
+            centres = np.array([p.center for p in poses], dtype=np.float64) if poses else None
+            self.statusBar().showMessage("Preparing the cloud for the plan (normals)…")
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                QApplication.processEvents()
+                data = plans.prepare(dense.xyz, frame, centres, region=region)
+            except ValueError as exc:
+                self._notice("Floor Plan", str(exc))
+                return
+            finally:
+                QApplication.restoreOverrideCursor()
+                self.statusBar().clearMessage()
+            self._plan_data = (key, data)
+        data = self._plan_data[1]
+        dialog = FloorPlanDialog(self, data, f"{chunk.name} · {frame.crs_name}", chunk.name, pick_folder)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+
+    def _current_view_axes(self, frame: mapping.MapFrame) -> np.ndarray | None:
+        """The viewport camera's rows (right, up, toward) in the map frame."""
+        try:
+            opts = self.viewport.gl_view.opts
+            rows = mapping.view_axes(float(opts["elevation"]), float(opts["azimuth"]))
+            rotation, _t = self.viewport.display_transform()
+            return mapping.rows_in_frame(frame, rows @ np.asarray(rotation, dtype=np.float64))
+        except (AttributeError, KeyError, ValueError, np.linalg.LinAlgError):
+            return None
+
+    def _ortho_estimator(self, chunk, frame, dem_info, dense, sparse, corners):
+        """settings -> mapping.OrthoEstimate, from samples of the surfaces
+        and the aligned cameras (read once)."""
+        rng = np.random.default_rng(0)
+
+        def sample(xyz):
+            if xyz is None or len(xyz) == 0:
+                return None
+            xyz = np.asarray(xyz)
+            # the bounds follow the density as the build sees it: keep most points
+            return xyz[rng.choice(len(xyz), 3_000_000, replace=False)] if len(xyz) > 3_000_000 else xyz
+
+        samples = {"Dense cloud": sample(dense.xyz) if dense is not None else None,
+                   "Plane": sample(sparse.xyz) if sparse is not None else None}
+        counts = {"Dense cloud": len(dense.xyz) if dense is not None else 0}
+        mesh_cache: dict[str, np.ndarray | None] = {}
+
+        def mesh_vertices():
+            if "v" not in mesh_cache:
+                mesh_cache["v"] = None
+                if chunk.mesh_path and Path(chunk.mesh_path).is_file():
+                    import open3d as o3d
+
+                    vertices = np.asarray(o3d.io.read_triangle_mesh(str(chunk.mesh_path)).vertices)
+                    counts["Mesh"] = len(vertices)
+                    mesh_cache["v"] = sample(vertices)
+            return mesh_cache["v"]
+
+        from hylomorph.reconstruction.masks import alignment_names, photo_size
+
+        cameras = []
+        names = alignment_names(chunk)
+        for pose in self._camera_poses.get(chunk.id) or []:
+            image_id = names.get(pose.image_name)
+            try:
+                width = photo_size(chunk, image_id)[0] if image_id in chunk.images else pose.width
+            except OSError:
+                width = pose.width
+            cameras.append(mapping.EstimateCamera(np.asarray(pose.center, dtype=np.float64),
+                                                  np.asarray(pose.world_from_cam, dtype=np.float64),
+                                                  pose.width, pose.height, pose.focal, width / max(pose.width, 1)))
+        voxel = self._mat_sites.voxel if self._mat_sites is not None else None
+
+        def estimate(settings: mapping.OrthoSettings) -> mapping.OrthoEstimate:
+            if settings.surface == "Mesh":
+                points = mesh_vertices()
+            elif settings.surface == "DEM" and dem_info is not None:
+                points = samples["Dense cloud"] if samples["Dense cloud"] is not None else samples["Plane"]
+                if points is None:
+                    points = sample(frame.to_cloud(np.array([[*dem_info.bounds[:2], dem_info.zmin],
+                                                             [*dem_info.bounds[2:], dem_info.zmax]])))
+            else:
+                points = samples.get(settings.surface)
+            if points is None:
+                points = samples["Plane"]
+            if points is None:
+                raise ValueError("No surface to estimate from")
+            return mapping.estimate_orthomosaic(points, frame, cameras, settings, corners,
+                                                counts.get(settings.surface, len(points)), voxel)
+
+        return estimate
+
+    def _ortho_folder(self, chunk, name: str) -> Path:
+        """maps/<chunk>/orthomosaics/<name>, never an existing one."""
+        root = self.project.processing_dir / "maps" / chunk.id / "orthomosaics"
+        clean = "".join(c if c.isalnum() or c in " -_()" else "_" for c in name).strip() or "Orthomosaic"
+        folder, n = root / clean, 2
+        while folder.exists():
+            folder, n = root / f"{clean} ({n})", n + 1
+        return folder
+
+    def _on_ortho_built(self, result: mapping.OrthoResult) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        info = result.info
+        units = mapping.MapFrame.from_json(info.frame).units
+        chunk.orthomosaics = [*self._ortho_entries(chunk), self._ortho_entry(result.out_dir, info, units)]
+        chunk.ortho_path = str(result.out_dir)
+        self._commit(f"Build Orthomosaic ({info.name})")
+        self._update_action_states()
+        self.statusBar().showMessage(
+            f"{info.name}: {info.width:,} × {info.height:,} at {info.resolution:g} {units}/pixel from "
+            f"{info.photos_used} photos, {maps.human_bytes(info.bytes)}", 15000)
+        if self._orthos_dialog is not None:
+            self._orthos_dialog.set_entries(self._ortho_entries(chunk))
+        if self._batch is None:
+            self._open_orthomosaic(chunk.orthomosaics[-1])
+
+    @staticmethod
+    def _ortho_entry(out_dir: Path, info: mapping.OrthoInfo, units: str) -> dict:
+        return {"id": uuid4().hex[:8], "name": info.name or "Orthomosaic", "view": info.view, "path": str(out_dir),
+                "surface": info.surface, "created": time.strftime("%Y-%m-%d %H:%M"), "format": info.format,
+                "resolution": info.resolution, "units": units, "width": info.width, "height": info.height,
+                "bytes": info.bytes}
+
+    def _ortho_entries(self, chunk) -> list[dict]:
+        """The chunk's orthomosaics; one built before the list existed
+        (ortho_path only) shows as a Top view."""
+        entries = list(chunk.orthomosaics) if chunk is not None else []
+        if chunk is not None and chunk.ortho_path and not any(e["path"] == chunk.ortho_path for e in entries):
+            directory = self._map_dir(chunk, "ortho")
+            if directory is not None:
+                try:
+                    info = mapping.load_ortho_info(directory)
+                    units = mapping.MapFrame.from_json(info.frame).units
+                    entry = self._ortho_entry(directory, info, units)
+                    entry["name"] = info.name or "Orthomosaic Top view"
+                    entries.insert(0, entry)
+                except (OSError, ValueError, TypeError, KeyError):
+                    pass
+        return entries
+
+    def _show_orthomosaics(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        if self._orthos_dialog is not None:
+            self._orthos_dialog.set_entries(self._ortho_entries(chunk))
+            self._orthos_dialog.raise_()
+            self._orthos_dialog.activateWindow()
+            return
+        dialog = maps.OrthomosaicsDialog(
+            self, self._ortho_entries(chunk), self._open_orthomosaic, self._export_orthomosaic,
+            self._rename_orthomosaic, self._delete_orthomosaic, self._build_orthomosaic,
+            lambda entry: self._open_file(Path(entry["path"])))
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.destroyed.connect(lambda *_a: setattr(self, "_orthos_dialog", None))
+        self._orthos_dialog = dialog
+        dialog.show()
+
+    def _open_orthomosaic(self, entry: dict) -> None:
+        path = Path(entry["path"])
+        if not (path / "ortho.json").is_file():
+            QMessageBox.warning(self, "Orthomosaic", "Its files are gone (freed from disk?).")
+            return
+        chunk = self.project.active_chunk if self.project else None
+        dem_dir = self._map_dir(chunk, "dem") if entry.get("view", "Top") == "Top" else None
+        viewer = maps.MapViewer(self, dem_dir, path)
+        viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        viewer.show()
+
+    def _export_orthomosaic(self, entry: dict) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        path = Path(entry["path"])
+        if chunk is None or not (path / "ortho.json").is_file():
+            return
+        folder = pick_folder(self, "Export to folder")
+        if folder is None:
+            return
+        name = "".join(c if c.isalnum() or c in "-_" else "_" for c in f"{chunk.name}_{entry['name']}")
+        try:
+            written = mapping.export_orthomosaic(path, folder, name)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Export", f"Could not export: {exc}")
+            return
+        self.statusBar().showMessage(f"Exported {', '.join(p.name for p in written)} to {folder}", 15000)
+
+    def _rename_orthomosaic(self, entry: dict, name: str) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        chunk.orthomosaics = [dict(e, name=name) if e["id"] == entry["id"] else e for e in self._ortho_entries(chunk)]
+        self._commit(f"Rename orthomosaic to {name}")
+        if self._orthos_dialog is not None:
+            self._orthos_dialog.set_entries(self._ortho_entries(chunk))
+
+    def _delete_orthomosaic(self, entry: dict) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        answer = QMessageBox.question(self, "Delete orthomosaic",
+                                      f"Delete “{entry['name']}” from the chunk? (Undo brings it back.)")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        rest = [e for e in self._ortho_entries(chunk) if e["id"] != entry["id"]]
+        chunk.orthomosaics = rest
+        if chunk.ortho_path == entry["path"]:
+            chunk.ortho_path = rest[-1]["path"] if rest else None
+        self._commit(f"Delete orthomosaic {entry['name']}")
+        self._update_action_states()
+        if self._orthos_dialog is not None:
+            self._orthos_dialog.set_entries(self._ortho_entries(chunk))
+
+    def _show_map(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        dem_dir, ortho_dir = self._map_dir(chunk, "dem"), self._map_dir(chunk, "ortho")
+        if dem_dir is None and ortho_dir is None:
+            QMessageBox.information(self, "Map", "Build a DEM (Workflow > Build DEM) first.")
+            return
+        viewer = maps.MapViewer(self, dem_dir, ortho_dir)
+        viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        viewer.show()
+
+    def _export_map(self, kind: str) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        source = self._map_dir(chunk, kind)
+        if source is None:
+            return
+        folder = pick_folder(self, "Export to folder")
+        if folder is None:
+            return
+        name = f"{chunk.name}_{'dem' if kind == 'dem' else 'orthomosaic'}"
+        try:
+            written = (mapping.export_raster(source / "dem.tif", folder, name) if kind == "dem"
+                       else mapping.export_orthomosaic(source, folder, name))
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Export", f"Could not export: {exc}")
+            return
+        self.statusBar().showMessage(f"Exported {', '.join(p.name for p in written)} to {folder}", 15000)
 
     def _show_about(self) -> None:
         QMessageBox.about(
@@ -1951,6 +3817,9 @@ class MainWindow(QMainWindow):
             self._after_stage = lambda: self._on_point_picked(pick)
 
     def _toggle_surface_colours(self, checked: bool) -> None:
+        if checked:
+            self.act_show_materials.setChecked(False)
+            self.precision_panel.colour.setChecked(False)
         result = self._current_segmentation()
         if checked and result is None:
             self.act_show_surfaces.setChecked(False)
@@ -1990,7 +3859,7 @@ class MainWindow(QMainWindow):
             up = self.viewport.up_in_cloud()
             tilt = np.degrees(np.arccos(min(abs(float(surface.normal @ up)) / np.linalg.norm(up), 1.0)))
             text = (
-                f"{surface.label}: {surface.points:,} points, ~{surface.area:.2f} units² "
+                f"{surface.label}: {surface.points:,} points, ~{self.project.active_chunk.area_text(surface.area)} "
                 f"(tilt {tilt:.0f}° from horizontal)"
             )
         self.properties_panel.clear()
@@ -2087,7 +3956,8 @@ class MainWindow(QMainWindow):
         inside = int(box.contains(dense.xyz).sum())
         size = 2 * box.half
         intro = QLabel(
-            f"Rebuilds <b>{surface.label}</b> ({size[0]:.2f} × {size[1]:.2f} units, {inside:,} points now) in "
+            f"Rebuilds <b>{surface.label}</b> ({chunk.length_text(size[0])} × {chunk.length_text(size[1])}, "
+            f"{inside:,} points now) in "
             "high detail from the photos that see it best, each cropped to the area. The points in the "
             "area are replaced; Undo brings the old ones back."
         )
@@ -2192,25 +4062,605 @@ class MainWindow(QMainWindow):
             f"{int(mask.sum()):,} vegetation points selected ({shown:,} drawn) — Delete removes them.", 10000
         )
 
+    # -- materials -------------------------------------------------------------
+
+    def _sync_materials(self, chunk) -> None:
+        """Load the chunk's material files when they changed (open, undo)."""
+        paths = (chunk.materials_features_path, chunk.materials_labels_path) if chunk else (None, None)
+        if paths == self._mat_paths:
+            return
+        self._mat_paths = paths
+        features, labels = paths
+        try:
+            if features is None or labels is None:
+                raise FileNotFoundError
+            if self._mat_sites is None or features != getattr(self._mat_sites, "_path", None):
+                self._mat_sites = materials.SiteFeatures.load(Path(features))
+                self._mat_sites._path = features  # type: ignore[attr-defined]
+                self._mat_point_site = None
+                self._mat_tree = None
+            self._mat_map = materials.MaterialMap.load(Path(labels))
+        except (OSError, KeyError, ValueError):
+            self._mat_sites = self._mat_map = None
+            self._mat_point_site = None
+            self._mat_tree = None
+            self.act_show_materials.setChecked(False)
+            if self.viewport.tool_mode == "paint":
+                self.act_navigate.trigger()
+        self.materials_panel.set_map(self._mat_map)
+
+    def _material_point_site(self, cloud) -> np.ndarray | None:
+        if cloud is None or self._mat_sites is None:
+            return None
+        if self._mat_point_site is not None and self._mat_point_site[0] == id(cloud) and len(
+            self._mat_point_site[1]
+        ) == len(cloud):
+            return self._mat_point_site[1]
+        site = materials.site_of_points(self._mat_sites, cloud.xyz)
+        self._mat_point_site = (id(cloud), site)
+        return site
+
+    def _material_colors(self, cloud) -> np.ndarray | None:
+        site = self._material_point_site(cloud)
+        if site is None or self._mat_map is None:
+            return None
+        return materials.point_colors(self._mat_map, site)
+
+    def _reapply_material_overlay(self) -> None:
+        """After a refresh (new cloud, undo): keep showing materials."""
+        if not self.act_show_materials.isChecked() or self._mat_map is None:
+            return
+        cloud = self._displayed_cloud()
+        current = self.viewport._point_overlay
+        if cloud is not None and (current is None or len(current) != len(cloud)):
+            colors = self._material_colors(cloud)
+            if colors is not None:
+                self.viewport.set_point_overlay(colors)
+
+    def _toggle_material_colours(self, checked: bool) -> None:
+        if not checked:
+            self.viewport.set_point_overlay(None)
+            return
+        if self._mat_map is None or self._ensure_cloud_view() is None:
+            self.act_show_materials.setChecked(False)
+            return
+        self.act_show_surfaces.setChecked(False)
+        self.precision_panel.colour.setChecked(False)
+        colors = self._material_colors(self._displayed_cloud())
+        self.viewport.set_point_overlay(colors)
+
+    def _show_materials(self) -> None:
+        self.act_show_materials.setChecked(True)
+        self._toggle_material_colours(True)
+        self._docks["materials"].show()
+        self._docks["materials"].raise_()
+
+    def _detect_materials(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        title = "Detect Materials"
+        if chunk is None:
+            return
+        if not ai.is_available():
+            QMessageBox.information(self, title, ai.missing_reason())
+            return
+        dense = self._dense_clouds.get(chunk.id)
+        if dense is None or chunk.dense_cloud_status != ReconstructionStatus.BUILT:
+            QMessageBox.information(self, title, "Build the dense cloud first: materials are found on its points.")
+            return
+        if not chunk.sparse_model_dir or not chunk.alignment_image_dir:
+            QMessageBox.information(self, title, "Needs the alignment (Align Photos).")
+            return
+        reuse = (
+            chunk.materials_features_path
+            and chunk.materials_cloud_path == chunk.dense_cloud_path
+            and Path(chunk.materials_features_path).is_file()
+        )
+        work = (
+            Path(chunk.materials_features_path).parent
+            if reuse
+            else self.project.processing_dir / "materials" / chunk.id / self._version_name("mat")
+        )
+        images = chunk.camera_count_aligned or len(chunk.images)
+        self._mat_target = (chunk.id, chunk.dense_cloud_path, dense)
+        if not self._ai_models_cached():
+            self.console_panel.append_stage(
+                "First use: downloading the DINOv2 and SigLIP 2 models (~5 GB, once) — this adds a few minutes."
+            )
+        self._run_stage(
+            title,
+            materials.detect_materials,
+            (dense.xyz, Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), work),
+            self._on_materials_detected,
+            kwargs={
+                "features_path": Path(chunk.materials_features_path) if reuse else None,
+                "up": self.viewport.up_in_cloud(),
+            },
+            estimate=("materials", materials.estimate_seconds(images, cached=bool(reuse))),
+        )
+
+    @staticmethod
+    def _ai_models_cached() -> bool:
+        from huggingface_hub.constants import HF_HUB_CACHE
+
+        from hylomorph.ai import backbones
+
+        hub = Path(HF_HUB_CACHE)
+        return all(
+            (hub / ("models--" + name.replace("/", "--"))).is_dir()
+            for name in (backbones.DINO_MODEL, backbones.SIGLIP_MODEL)
+        )
+
+    def _on_materials_detected(self, result: materials.MaterialResult) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        target, self._mat_target = self._mat_target, None
+        if chunk is None or target is None or target[0] != chunk.id:
+            return
+        chunk.materials_features_path = str(result.features_path)
+        chunk.materials_labels_path = str(result.labels_path)
+        chunk.materials_cloud_path = target[1]
+        self._mat_sites = result.sites
+        self._mat_sites._path = str(result.features_path)  # type: ignore[attr-defined]
+        self._mat_map = result.map
+        self._mat_paths = (chunk.materials_features_path, chunk.materials_labels_path)
+        self._mat_tree = None
+        dense = target[2]
+        if result.point_site is not None and len(result.point_site) == len(dense):
+            self._mat_point_site = (id(dense), result.point_site.astype(np.int64))
+        else:
+            self._mat_point_site = None
+        self.project.mark_dirty()
+        self._commit("Detect Materials")
+        self.materials_panel.set_map(self._mat_map)
+        self._update_action_states()
+        self._after_stage = self._show_materials
+        names = ", ".join(m.name for m in result.map.materials)
+        self.statusBar().showMessage(
+            f"Materials: {names}. Wrong somewhere? Paint Material (P) on a few spots, then Reclassify.", 30000
+        )
+
+    def _save_material_map(self, label: str) -> None:
+        """Write the labels to a new file (undo points back at the old one)."""
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or self._mat_map is None or not chunk.materials_features_path:
+            return
+        from uuid import uuid4
+
+        path = Path(chunk.materials_features_path).parent / f"labels_{time.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.npz"
+        self._mat_map.save(path)
+        chunk.materials_labels_path = str(path)
+        self._mat_paths = (chunk.materials_features_path, chunk.materials_labels_path)
+        self.project.mark_dirty()
+        self._commit(label)
+
+    def _material_edited(self, label: str) -> None:
+        self._save_material_map(label)
+        self.materials_panel.set_map(self._mat_map)
+        self._recolor_materials()
+
+    def _recolor_materials(self) -> None:
+        if not self.act_show_materials.isChecked():
+            return
+        colors = self._material_colors(self._displayed_cloud())
+        if colors is not None:
+            self.viewport.recolor_overlay(colors)
+
+    def _reclassify_materials(self) -> None:
+        if self._mat_map is None or self._mat_sites is None:
+            QMessageBox.information(self, "Reclassify Materials", "Run Detect Materials first.")
+            return
+        if not (self._mat_map.user_label >= 0).any():
+            QMessageBox.information(
+                self, "Reclassify Materials",
+                "Paint a few examples first: select a material in the Materials panel, Paint Material (P), "
+                "and drag over some points that are that material.",
+            )
+            return
+        self._run_stage(
+            "Reclassify Materials",
+            materials.classify,
+            (self._mat_sites, self._mat_map),
+            self._on_materials_classified,
+            estimate=("materials_classify", 4.0),
+        )
+
+    def _on_materials_classified(self, new_map: materials.MaterialMap) -> None:
+        if self._mat_map is None or len(new_map.label) != len(self._mat_map.label):
+            return
+        self._mat_map = new_map
+        self._material_edited("Reclassify Materials")
+        self._after_stage = self._show_materials
+
+    def _activate_paint_material(self) -> None:
+        if self._mat_map is None:
+            self.act_navigate.trigger()
+            return
+        if not self.act_show_materials.isChecked():
+            self._show_materials()
+        self.viewport.set_tool_mode("paint")
+        self.materials_panel.paint_button.blockSignals(True)
+        self.materials_panel.paint_button.setChecked(True)
+        self.materials_panel.paint_button.blockSignals(False)
+        row = self.materials_panel.current_row()
+        name = self._mat_map.materials[row].name if 0 <= row < len(self._mat_map.materials) else "?"
+        self.statusBar().showMessage(f"Paint Material: drag over points that are {name} (Materials panel row).", 8000)
+
+    def _on_paint_toggled(self, on: bool) -> None:
+        (self.act_paint_material if on else self.act_navigate).trigger()
+
+    def _on_point_painted(self, index: int) -> None:
+        if self._mat_map is None or self._mat_sites is None:
+            return
+        row = self.materials_panel.current_row()
+        site = self._material_point_site(self._displayed_cloud())
+        if row < 0 or site is None or not 0 <= index < len(site) or site[index] < 0:
+            return
+        if self._mat_tree is None:
+            from scipy.spatial import cKDTree
+
+            self._mat_tree = cKDTree(self._mat_sites.centres)
+        radius = self.materials_panel.brush.value() * self._mat_sites.voxel
+        near = np.asarray(self._mat_tree.query_ball_point(self._mat_sites.centres[site[index]], radius), dtype=np.int64)
+        if len(near) == 0:
+            return
+        m = self._mat_map
+        m.user_label[near] = row
+        m.label[near] = row
+        m.confidence[near] = 1.0
+        self._mat_stroke = True
+        self._recolor_materials()
+
+    def _on_paint_finished(self) -> None:
+        if self._mat_stroke:
+            self._mat_stroke = False
+            self.materials_panel.update_examples(self._mat_map)
+            self._save_material_map("Paint material examples")
+
+    def _assign_selection_to_material(self) -> None:
+        row = self.materials_panel.current_row()
+        cloud = self._displayed_cloud()
+        site = self._material_point_site(cloud)
+        if self._mat_map is None or row < 0 or site is None:
+            return
+        picked = self.viewport.selected_points()
+        sites = np.unique(site[picked[picked < len(site)]])
+        sites = sites[sites >= 0]
+        if len(sites) == 0:
+            QMessageBox.information(
+                self, "Assign Selection",
+                "Select points first: Rectangle Selection (M) or Pick Surface (S), then Assign Selection.",
+            )
+            return
+        self._mat_map.user_label[sites] = row
+        self._mat_map.label[sites] = row
+        self._mat_map.confidence[sites] = 1.0
+        self.viewport.highlight_points(None)
+        self._material_edited(f"Assign to {self._mat_map.materials[row].name}")
+
+    def _clear_material_examples(self) -> None:
+        if self._mat_map is not None and (self._mat_map.user_label >= 0).any():
+            self._mat_map.user_label[:] = materials.UNKNOWN
+            self._material_edited("Clear material examples")
+
+    def _add_material(self, key: str) -> None:
+        if self._mat_map is None:
+            return
+        material = materials.Material.of_kind(key)
+        names = {m.name for m in self._mat_map.materials}
+        base, n = material.name, 2
+        while material.name in names:
+            material.name, n = f"{base} {n}", n + 1
+        self._mat_map.materials.append(material)
+        self._material_edited(f"Add material {material.name}")
+        self.materials_panel.table.selectRow(len(self._mat_map.materials) - 1)
+
+    def _remove_material(self, row: int) -> None:
+        m = self._mat_map
+        if m is None or not 0 <= row < len(m.materials):
+            return
+        name = m.materials.pop(row).name
+        for array in (m.label, m.user_label):
+            array[array == row] = materials.UNKNOWN
+            array[array > row] -= 1
+        self._material_edited(f"Remove material {name}")
+
+    def _rename_material(self, row: int, name: str) -> None:
+        if self._mat_map is not None and 0 <= row < len(self._mat_map.materials):
+            self._mat_map.materials[row].name = name
+            self._material_edited(f"Rename material to {name}")
+
+    def _set_material_kind(self, row: int, key: str) -> None:
+        if self._mat_map is None or not 0 <= row < len(self._mat_map.materials):
+            return
+        material = self._mat_map.materials[row]
+        kind = materials.KIND_BY_KEY.get(key)
+        if kind is None or material.kind == key:
+            return
+        if material.name == materials.KIND_BY_KEY.get(material.kind, kind).name:
+            material.name = kind.name  # still the default name: follow the kind
+        material.kind, material.color = key, kind.color
+        self._material_edited(f"{material.name}: kind {kind.name}")
+
+    def _select_material(self, row: int) -> None:
+        site = self._material_point_site(self._displayed_cloud())
+        if self._mat_map is None or site is None or not 0 <= row < len(self._mat_map.materials):
+            return
+        label = np.where(site >= 0, self._mat_map.label[np.maximum(site, 0)], materials.UNKNOWN)
+        shown = self.viewport.highlight_points(label == row)
+        self.statusBar().showMessage(
+            f"{self._mat_map.materials[row].name}: {int((label == row).sum()):,} points ({shown:,} drawn) — "
+            "Esc clears, Delete removes them.", 10000
+        )
+
+    def _build_pbr(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        title = "Build PBR Textures"
+        if chunk is None or self._mat_map is None or self._mat_sites is None:
+            QMessageBox.information(self, title, "Run Detect Materials first.")
+            return
+        if not chunk.sparse_model_dir or not chunk.alignment_image_dir or not chunk.materials_features_path:
+            QMessageBox.information(self, title, "Needs the alignment and the detected materials.")
+            return
+        originals = self._original_photos(chunk)
+        scale = chunk.metres_per_unit
+        text = (
+            f"Build a tileable texture set for each of the {len(self._mat_map.materials)} materials "
+            "(base colour, normal, roughness, height; metallic for metals), sampled from flat, clearly seen "
+            "areas of each one.\n\n"
+            + (f"Real scale: 1 unit = {scale:.4g} m — texture sizes are in metres."
+               if scale else "No real scale yet (Tools > Scale…): sizes will be in model units.")
+            + ("\nUsing the original photos (full resolution)." if originals else "")
+            + "\n\nColour comes from the photos (haze and the day's light stay in it); roughness and metallic "
+            "come from each material's kind."
+        )
+        if QMessageBox.question(self, title, text) != QMessageBox.StandardButton.Yes:
+            return
+        out = Path(chunk.materials_features_path).parent / self._version_name("pbr")
+        self._pbr_chunk = chunk.id
+        self._run_stage(
+            title,
+            pbr.build_pbr,
+            (self._mat_sites, self._mat_map, Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), out,
+             self.viewport.up_in_cloud()),
+            self._on_pbr_built,
+            kwargs={"metres_per_unit": scale, "originals": originals},
+            estimate=("pbr", pbr.estimate_seconds(len(self._mat_map.materials), len(chunk.images))),
+        )
+
+    def _on_pbr_built(self, result: pbr.PbrResult) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.id != self._pbr_chunk:
+            return
+        chunk.materials_pbr_dir = str(result.out_dir)
+        self.project.mark_dirty()
+        self._commit("Build PBR Textures")
+        self._update_action_states()
+        for note in result.skipped:
+            self.console_panel.append_stage(f"Skipped {note}")
+        self._after_stage = self._show_pbr_results
+
+    def _show_pbr_results(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        folder = Path(chunk.materials_pbr_dir) if chunk and chunk.materials_pbr_dir else None
+        manifest = folder / "materials.json" if folder else None
+        if manifest is None or not manifest.is_file():
+            QMessageBox.information(self, "PBR Textures", "Build PBR Textures first.")
+            return
+        import json
+
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices, QPixmap
+        from PySide6.QtWidgets import (
+            QDialog,
+            QDialogButtonBox,
+            QGridLayout,
+            QLabel,
+            QScrollArea,
+            QVBoxLayout,
+            QWidget,
+        )
+
+        data = json.loads(manifest.read_text())
+        dialog = QDialog(self)
+        dialog.setWindowTitle("PBR Textures")
+        dialog.resize(900, 700)
+        grid_host = QWidget()
+        grid = QGridLayout(grid_host)
+        for row, item in enumerate(data["materials"]):
+            size = (f"{item['tile_size_m']:.2f} m repeat, {item['texel_mm']:.1f} mm/texel"
+                    if item.get("tile_size_m") else f"{item['tile_size']:.3g} units repeat")
+            info = QLabel(
+                f"<b>{item['name']}</b> ({item['kind']})<br>{size}<br>roughness {item['roughness']:.2f}, "
+                f"metallic {item['metallic']:.0f}<br>{item['patches']} samples"
+            )
+            preview = QLabel()
+            preview.setPixmap(QPixmap(str(folder / item["folder"] / "preview.png")))
+            grid.addWidget(info, row, 0)
+            grid.addWidget(preview, row, 1)
+        for k, note in enumerate(data.get("skipped", [])):
+            grid.addWidget(QLabel(f"Skipped — {note}"), len(data["materials"]) + k, 0, 1, 2)
+        scroll = QScrollArea()
+        scroll.setWidget(grid_host)
+        scroll.setWidgetResizable(True)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        open_button = buttons.addButton("Open Folder", QDialogButtonBox.ButtonRole.ActionRole)
+        open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel(f"Base colour | normal | roughness — in {folder}"))
+        layout.addWidget(scroll)
+        layout.addWidget(buttons)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+
+    def _export_for_blender(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        title = "Export Model for Blender"
+        if chunk is None or chunk.mesh_status != ReconstructionStatus.BUILT or not chunk.mesh_path:
+            QMessageBox.information(self, title, "Build Model first: the export is the mesh with its materials.")
+            return
+        notes = []
+        if self._mat_map is None:
+            notes.append("No materials detected: the model gets one material with its vertex colours "
+                         "(AI > Detect Materials, then Build PBR Textures, for real materials).")
+        elif not chunk.materials_pbr_dir:
+            notes.append("No PBR textures yet: materials get flat colours (Build PBR Textures for textures).")
+        if not chunk.metres_per_unit:
+            notes.append("No real scale: exported in model units (Tools > Scale & Orient from GPS, or Set Scale).")
+        if notes and QMessageBox.question(
+            self, title, "\n\n".join(notes) + "\n\nExport anyway?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        folder = pick_folder(self, "Export to folder")
+        if folder is None:
+            return
+        name = re.sub(r"[^A-Za-z0-9]+", "_", self.project.name).strip("_")
+        out = Path(folder) / f"{name or 'model'}_blender_{time.strftime('%Y%m%d_%H%M%S')}"
+        pbr_dir = Path(chunk.materials_pbr_dir) if chunk.materials_pbr_dir else None
+        self._run_stage(
+            title,
+            export.export_model,
+            (Path(chunk.mesh_path), self._mat_sites, self._mat_map, pbr_dir, out, self.viewport.display_transform()),
+            self._on_exported,
+            kwargs={"metres_per_unit": chunk.metres_per_unit},
+            estimate=("export", export.estimate_seconds(chunk.mesh_face_count)),
+        )
+
+    def _on_exported(self, result: export.ExportResult) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        lines = "\n".join(f"  {name}: {faces:,} faces" for name, faces in result.materials)
+        box = QMessageBox(self)
+        box.setWindowTitle("Exported")
+        box.setText(
+            f"Exported {result.faces:,} faces to\n{result.out_dir}\n\n{lines}\n\n"
+            "In Blender: Scripting tab > Open blender_setup.py > Run Script (or File > Import > glTF for "
+            "the plain model)."
+            + ("" if result.metres else "\n\nUnits: model units (no real scale set).")
+        )
+        open_button = box.addButton("Open Folder", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.out_dir))))
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.show()
+
+    # -- scale ---------------------------------------------------------------
+
+    def _activate_measure(self) -> None:
+        self.viewport.set_tool_mode("measure")
+        self.statusBar().showMessage("Measure Distance: click two points (Esc clears).", 8000)
+
+    def _on_measured(self, units: float) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        self._last_measurement = units
+        self.act_scale_measure.setEnabled(units > 0)
+        hint = "" if chunk.metres_per_unit else " — Tools > Set Scale from Measurement… to give its real length"
+        self.statusBar().showMessage(f"Distance: {chunk.length_text(units)}{hint}")
+
+    def _scale_from_measurement(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not self._last_measurement:
+            return
+        current = self._last_measurement * chunk.metres_per_unit if chunk.metres_per_unit else 1.0
+        metres, ok = QInputDialog.getDouble(
+            self, "Set Scale", "Real length of the measured distance (metres):", current, 0.001, 1e6, 3
+        )
+        if not ok or metres <= 0:
+            return
+        chunk.metres_per_unit = metres / self._last_measurement
+        chunk.scale_source = f"measured distance ({metres:g} m)"
+        self.project.mark_dirty()
+        self._commit("Set Scale")
+        self._refresh_all()
+        self.statusBar().showMessage(f"Scale set: 1 unit = {chunk.metres_per_unit:.4g} m", 10000)
+
+    def _scale_from_gps(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        poses = self._camera_poses.get(chunk.id)
+        if not poses:
+            QMessageBox.information(self, "Scale from GPS", "Align the photos first.")
+            return
+        fit = georef.gps_fit_for_chunk(chunk, poses)
+        if fit is None:
+            QMessageBox.information(
+                self, "Scale from GPS",
+                "Not enough aligned photos with GPS positions (needs at least three, taken from different "
+                "places). Measure a known distance instead: Measure Distance (D), then Set Scale from "
+                "Measurement.",
+            )
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Scale & Orient from GPS")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(f"<b>1 model unit = {fit.scale:.4g} m</b>")
+        box.setInformativeText(
+            f"From {fit.used} of {fit.total} aligned photos with GPS (the rest disagreed and were left out). "
+            f"GPS error after fitting: {fit.rms:.2f} m over a {fit.extent:.0f} m flight, so the scale is good "
+            f"to about {fit.relative_error:.2%}.\n\nOrient also turns the model so up is vertical and north "
+            "is +Y, and puts the ground grid under it."
+        )
+        orient = box.addButton("Scale && Orient", QMessageBox.ButtonRole.AcceptRole)
+        scale_only = box.addButton("Scale Only", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() not in (orient, scale_only):
+            return
+        chunk.metres_per_unit = fit.scale
+        chunk.scale_source = f"GPS ({fit.used} photos, {fit.rms:.2f} m RMS)"
+        if box.clickedButton() is orient:
+            # display = M (U x - origin) + T, and we want display axes = east/north/up:
+            # M U = R  ->  M = R U^T.
+            up_rotation = rotation_for_up_axis(chunk.up_axis)
+            chunk.model_rotation = (fit.rotation @ up_rotation.T).tolist()
+            chunk.model_translation = [0.0, 0.0, 0.0]
+            chunk.region_center = chunk.region_size = None  # refit the box to the turned model
+        self.project.mark_dirty()
+        self._refresh_all()
+        if box.clickedButton() is orient:
+            level = self.viewport.lowest_points_level()
+            if level is not None:
+                chunk.ground_level = level
+                self.viewport.set_ground_level(level)
+        self._commit("Scale from GPS")
+        self.statusBar().showMessage(f"Scale set from GPS: 1 unit = {fit.scale:.4g} m", 10000)
+
     def _refresh_all(self) -> None:
         self._refreshing = True
         try:
             self._refresh_all_inner()
         finally:
             self._refreshing = False
+        self._sync_graph()  # another chunk, undo, a finished stage: graph and states follow
+        if self._orthos_dialog is not None:
+            self._orthos_dialog.set_entries(self._ortho_entries(self.project.active_chunk if self.project else None))
 
     def _refresh_all_inner(self) -> None:
         self._load_saved_results()
         chunk = self.project.active_chunk if self.project else None
         self.workspace_panel.refresh(self.project)
         self.photos_panel.refresh(chunk)
+        self.photos_panel.set_masked(masks.masked_ids(chunk.masks_dir) if chunk is not None else set())
+        if self.photos_panel.mode == "details":
+            self._fill_photo_stats()
+        self._on_photos_selected(self.photos_panel.selected_ids())
         self.quality_panel.refresh(chunk)
         self._drop_stale_segmentation(chunk)
+        self._sync_materials(chunk)
+        self._sync_precision(chunk)
+        classes = self._detail_classes(chunk) if self.act_show_detail.isChecked() else None
+        self.viewport.set_mesh_colors(retopology.class_colors(classes) if classes is not None else None, redraw=False)
         self.viewport.refresh(
             chunk,
             self._sparse_clouds.get(chunk.id) if chunk else None,
             self._dense_clouds.get(chunk.id) if chunk else None,
             self._camera_poses.get(chunk.id) if chunk else None,
         )
+        self._reapply_material_overlay()
+        if self.precision_panel.colour.isChecked():
+            self._apply_precision_colours()
         self.properties_panel.clear()
         self._update_action_states()

@@ -194,6 +194,9 @@ def dense_reconstruct(
     # Geometric-consistency depth maps only exist when that pass ran above —
     # fusing "geometric" input without it silently produces zero points.
     fusion_input_type = "geometric" if preset.geom_consistency else "photometric"
+    mask_dir = _fusion_masks(chunk, model_dir, dense_dir, fusion_input_type, report)
+    if mask_dir is not None:
+        fusion_options.mask_path = str(mask_dir)
     pycolmap.stereo_fusion(
         fused_path,
         dense_dir,
@@ -222,6 +225,37 @@ def dense_reconstruct(
         patch_match_seconds=patch_match_seconds,
         work_units=units,
     )
+
+
+def _depth_map_size(path: Path) -> tuple[int, int] | None:
+    """(width, height) from a COLMAP depth map's text header."""
+    try:
+        with path.open("rb") as f:
+            head = f.read(64).split(b"&")
+        return int(head[0]), int(head[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _fusion_masks(chunk: Chunk, model_dir: Path, dense_dir: Path, input_type: str, report) -> Path | None:
+    """The chunk's photo masks carried into the undistorted images, at the
+    depth maps' size, for stereo fusion (masked pixels give no points)."""
+    if not chunk.masks_dir or not chunk.masks_enabled:
+        return None
+    from hylomorph.reconstruction import masks as photo_masks
+
+    sizes = {}
+    for path in (dense_dir / "stereo" / "depth_maps").glob(f"*.{input_type}.bin"):
+        size = _depth_map_size(path)
+        if size is not None:
+            sizes[path.name[: -len(f".{input_type}.bin")]] = size
+    carried = photo_masks.undistorted_masks(chunk, chunk.masks_dir, model_dir, dense_dir / "sparse", sizes)
+    if not carried:
+        return None
+    out = dense_dir / "masks"
+    photo_masks.write_png_masks(carried, out)
+    report(f"Applying masks to {len(carried)} photo(s): no dense points from masked areas.")
+    return out
 
 
 def _image_size(path: Path) -> tuple[int, int]:

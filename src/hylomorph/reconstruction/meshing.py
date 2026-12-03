@@ -105,10 +105,50 @@ def build_mesh(
         )
     if len(point_cloud) == 0:
         raise ValueError("Point cloud is empty — build a dense cloud first (or enlarge the region)")
-    import numpy as np
     import open3d as o3d
 
     chunk.mesh_status = ReconstructionStatus.BUILDING
+    target = target_face_count(point_cloud.xyz.shape[0], settings)
+    mesh = poisson_surface(point_cloud, settings, report, camera_centers, cancel_token)
+
+    if len(mesh.triangles) > target:
+        report(f"Decimating {len(mesh.triangles):,} faces to {target:,}…")
+        mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=target)
+        mesh.remove_unreferenced_vertices()
+    if not settings.vertex_colors:
+        mesh.vertex_colors = o3d.utility.Vector3dVector()
+    mesh.compute_vertex_normals()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    o3d.io.write_triangle_mesh(str(output_path), mesh)
+
+    vertex_count = len(mesh.vertices)
+    face_count = len(mesh.triangles)
+
+    chunk.mesh_status = ReconstructionStatus.BUILT
+    chunk.mesh_vertex_count = vertex_count
+    chunk.mesh_face_count = face_count
+    chunk.mesh_path = str(output_path)
+
+    report(f"Done: {vertex_count:,} vertices, {face_count:,} faces.")
+
+    return MeshResult(vertex_count=vertex_count, face_count=face_count, mesh_path=output_path)
+
+
+def poisson_surface(
+    point_cloud: SparsePointCloud,
+    settings: MeshSettings,
+    progress: ProgressCallback | None = None,
+    camera_centers: list[tuple[float, float, float]] | None = None,
+    cancel_token: CancelToken | None = None,
+):
+    """Screened Poisson surface of a cloud, trimmed per the interpolation
+    mode, not decimated. Returns an Open3D TriangleMesh (with vertex
+    colours)."""
+    import numpy as np
+    import open3d as o3d
+
+    report = progress or (lambda _msg: None)
     points = point_cloud.xyz
     region_note = " inside the region" if settings.limited_to_region else ""
 
@@ -123,7 +163,6 @@ def build_mesh(
         pcd, _ = pcd.remove_statistical_outlier(OUTLIER_NEIGHBOURS, OUTLIER_STD_RATIO)
         report(f"Kept {len(pcd.points):,} of {points.shape[0]:,} points.")
 
-    target = target_face_count(points.shape[0], settings)
     depth = poisson_depth(np.asarray(pcd.points), settings)
 
     if pcd.has_normals():
@@ -159,29 +198,7 @@ def build_mesh(
         distance = np.asarray(vertex_cloud.compute_point_cloud_distance(pcd))
         mesh.remove_vertices_by_mask(distance > DISABLED_DISTANCE_FACTOR * max(spacing, 1e-12))
     mesh.remove_unreferenced_vertices()
-
-    if len(mesh.triangles) > target:
-        report(f"Decimating {len(mesh.triangles):,} faces to {target:,}…")
-        mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=target)
-        mesh.remove_unreferenced_vertices()
-    if not settings.vertex_colors:
-        mesh.vertex_colors = o3d.utility.Vector3dVector()
-    mesh.compute_vertex_normals()
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    o3d.io.write_triangle_mesh(str(output_path), mesh)
-
-    vertex_count = len(mesh.vertices)
-    face_count = len(mesh.triangles)
-
-    chunk.mesh_status = ReconstructionStatus.BUILT
-    chunk.mesh_vertex_count = vertex_count
-    chunk.mesh_face_count = face_count
-    chunk.mesh_path = str(output_path)
-
-    report(f"Done: {vertex_count:,} vertices, {face_count:,} faces.")
-
-    return MeshResult(vertex_count=vertex_count, face_count=face_count, mesh_path=output_path)
+    return mesh
 
 
 def poisson_depth(points, settings: MeshSettings) -> int:

@@ -68,3 +68,31 @@ def test_dense_estimate_scales_with_preset() -> None:
     high = mvs.estimate_seconds(mvs.QUALITY_PRESETS["High"], 100, 6000, 4000, 0.04)
     medium = mvs.estimate_seconds(mvs.QUALITY_PRESETS["Medium"], 100, 6000, 4000, 0.04)
     assert high > 3 * medium > 0
+
+
+def test_gps_fit_recovers_scale_and_rejects_bad_gps():
+    import numpy as np
+
+    from hylomorph.core import georef
+
+    rng = np.random.default_rng(4)
+    enu = np.c_[rng.uniform(-80, 80, (60, 2)), rng.uniform(40, 60, 60)]  # a drone flight, metres
+    angle = 0.7
+    rot = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+    model = (enu - [5, 3, 1]) @ rot / 12.5  # unknown frame, 1 unit = 12.5 m
+    noisy = enu + rng.normal(0, 0.8, enu.shape)
+    noisy[:4] += 60  # four photos with broken GPS
+    fit = georef.fit_gps(model, noisy)
+    assert fit is not None
+    assert abs(fit.scale - 12.5) / 12.5 < 0.01
+    assert fit.used <= 56 and fit.rms < 1.5
+
+
+def test_enu_of_points_100m_apart():
+    import numpy as np
+
+    from hylomorph.core import georef
+
+    lat = np.array([37.0, 37.0 + 100 / 111_000])
+    enu = georef.to_enu(lat, np.array([-6.0, -6.0]), np.array([0.0, 0.0]))
+    assert abs(np.linalg.norm(enu[1] - enu[0]) - 100) < 1.0
