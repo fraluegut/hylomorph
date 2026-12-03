@@ -19,6 +19,7 @@ CANDIDATE_GLOBS = (
     "sparse/*/align_*/dense_*",
     "sparse/*/align_*/sparse_edit_*",
     "sparse/*/align_*/dense_*/edit_*.ply",
+    "sparse/*/align_*/dense_*/refine_*",
     "meshes/*/model_*.ply",
     "textures/*/texture_*",
     "photo_sets/*/*",

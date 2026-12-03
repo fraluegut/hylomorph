@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from hylomorph.core.chunk import Chunk
 from hylomorph.core.paths import is_slow_mount
 
@@ -22,7 +24,7 @@ WINDOWS_COPY_BYTES_PER_S = 40e6
 # Build Model: 858k points, octree depth 12: 67 s.
 MESH_S_PER_POINT = 7.8e-5
 # Build Texture, per photo and 100k faces.
-TEXTURE_S_PER_VIEW = 0.2
+TEXTURE_S_PER_VIEW = 0.05
 # Photo copies: per photo-megapixel, all cores.
 COPY_S_PER_MEGAPIXEL = 0.03
 
@@ -102,8 +104,30 @@ def mesh_seconds(points: int) -> float:
     return 3.0 + MESH_S_PER_POINT * points
 
 
-def texture_seconds(views: int, faces: int, texture_size: int) -> float:
-    return 3.0 + TEXTURE_S_PER_VIEW * views * (1 + faces / 1e5) + 5.0 * (texture_size / 4096) ** 2
+#: Texturing, measured (148 photos, 44k faces): photo choice ~0.05 s per
+#: photo and 100k faces, colour adjustment ~0.3 s per photo, ~3 s per
+#: 4096 page written.
+TEXTURE_COLOR_S_PER_VIEW = 0.3
+TEXTURE_PAGE_S = 3.0
+
+
+def texture_pages(views: int, photo_megapixels: float, texture_size: int, requested: int = 0) -> int:
+    """Pages Build Texture will use: `requested`, or for automatic about
+    enough for the photos' full resolution (patches cover ~40% of every
+    photo's pixels, once each)."""
+    if requested > 0:
+        return requested
+    need = views * photo_megapixels * 1e6 * 0.4 / (0.8 * texture_size**2)
+    return int(min(max(np.ceil(need), 1), 8))
+
+
+def texture_seconds(
+    views: int, faces: int, texture_size: int, pages: int = 1, color_correction: bool = True
+) -> float:
+    seconds = 3.0 + TEXTURE_S_PER_VIEW * views * (1 + faces / 1e5)
+    if color_correction:
+        seconds += TEXTURE_COLOR_S_PER_VIEW * views
+    return seconds + TEXTURE_PAGE_S * pages * (texture_size / 4096) ** 2
 
 
 def photo_copy_seconds(chunk: Chunk) -> float:

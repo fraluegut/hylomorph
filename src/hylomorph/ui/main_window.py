@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QThread
+from PySide6.QtCore import QSettings, QSize, Qt, QThread
 from PySide6.QtGui import QAction, QActionGroup, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -38,13 +38,13 @@ from hylomorph.core.chunk import ORIGINAL_PHOTO_SET, ReconstructionStatus, stage
 from hylomorph.core.exceptions import ImageImportError, ProjectError
 from hylomorph.core.project import Project
 from hylomorph.engines import estimates
-from hylomorph.engines.colmap import mvs, sfm
+from hylomorph.engines.colmap import mvs, refine, sfm
 from hylomorph.engines.colmap.mvs import DenseResult
 from hylomorph.engines.colmap.sfm import AlignmentResult, CameraPose, SparsePointCloud
-from hylomorph.reconstruction import meshing, texturing
+from hylomorph.reconstruction import cleaning, meshing, segmentation, texturing
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
-from hylomorph.ui import open_project, recent_projects
+from hylomorph.ui import lighting, open_project, recent_projects
 from hylomorph.ui.dialogs import (
     DenseCloudDialog,
     PhotoCopiesDialog,
@@ -83,6 +83,16 @@ class MainWindow(QMainWindow):
         self._camera_poses: dict[str, list[CameraPose]] = {}  # chunk id -> aligned camera poses
         self._dense_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> dense cloud
         self._opening_path: Path | None = None
+        #: Run once the current stage has fully finished (progress closed).
+        self._after_stage = None
+        self._clean_target: tuple[str, int] | None = None  # (cloud kind, point count)
+        #: Detected surfaces: (cloud object they were computed for, result).
+        self._segmentation: tuple[object, segmentation.Segmentation] | None = None
+        self._segment_target = None
+        self._pending_pick: int | None = None
+        self._refine_label = ""
+        #: The surface picked last (for refining it): (segmentation, label).
+        self.picked_surface: tuple[segmentation.Segmentation, int] | None = None
         self._result_cache: dict[tuple, object] = {}  # (kind, path) -> loaded result
         self._refreshing = False
 
@@ -95,6 +105,7 @@ class MainWindow(QMainWindow):
         self.viewport.points_delete_requested.connect(self._delete_points)
         self.viewport.region_changed.connect(self._on_region_changed)
         self.viewport.ground_changed.connect(self._on_ground_changed)
+        self.viewport.point_picked.connect(self._on_point_picked)
         self.viewport.model_transform_changed.connect(self._on_model_transform_changed)
         self.setCentralWidget(self.viewport)
 
@@ -209,6 +220,9 @@ class MainWindow(QMainWindow):
                                      tip="Reduced copies of the photos; the originals are never changed")
         self.act_free_space = make("Free Disk Space…", self._free_disk_space,
                                    tip="Delete results no history step uses")
+        self.act_clean = make("Clean Floating Points…", self._clean_floating_points,
+                              tip="Find noise and small blobs floating in the air, show them in red, "
+                                  "and delete them (undoable)")
         self.act_delete = make(
             "Delete Selection", self.viewport.delete_selection, "delete", "Del", "Delete selected points"
         )
@@ -221,12 +235,27 @@ class MainWindow(QMainWindow):
         self.act_move_region = make("Move Region", lambda: self.viewport.set_tool_mode("move_region"),
                                     "move_region", "G", "Move Region — drag anywhere to move the box",
                                     checkable=True)
+        self.act_pick_surface = make("Pick Surface", self._activate_pick_surface, "pick_surface", "S",
+                                     "Pick Surface — click a wall, the ground or a tree to highlight it "
+                                     "(detects surfaces the first time)", checkable=True)
         self.act_navigate.setChecked(True)
         tool_group = QActionGroup(self)
         tool_group.setExclusive(True)
         tool_group.addAction(self.act_navigate)
         tool_group.addAction(self.act_select_rect)
         tool_group.addAction(self.act_move_region)
+        tool_group.addAction(self.act_pick_surface)
+        self.act_detect_surfaces = make("Detect Surfaces && Vegetation", self._detect_surfaces, "surfaces",
+                                        tip="Find walls, ground, roofs and trees in the point cloud "
+                                            "and colour the cloud by them")
+        self.act_show_surfaces = make("Colour by Surface", self._toggle_surface_colours, checkable=True,
+                                      tip="Show the detected surfaces instead of the photo colours")
+        self.act_refine_surface = make("Refine Picked Surface…", self._refine_surface, "refine_surface",
+                                       tip="Rebuild the dense cloud of the picked wall/roof at full detail, "
+                                           "from the photos that see it best")
+        self.act_select_vegetation = make("Select Vegetation", self._select_vegetation,
+                                          tip="Highlight the points detected as trees and bushes "
+                                              "(Delete removes them)")
 
         def overlay(text, icon_name, key, kwarg, tip):
             action = make(text, icon_name=icon_name, shortcut=key, tip=tip, checkable=True)
@@ -239,6 +268,11 @@ class MainWindow(QMainWindow):
         self.act_show_region = overlay("Resize Region", "region", "R", "region",
                                        "Show/resize region — drag a corner, or the orange center to move")
         self.act_show_cameras = overlay("Show Cameras", "show_cameras", "C", "cameras", "Show Cameras")
+        self.act_show_colors = make("Colour", icon_name="colors", shortcut="K", checkable=True,
+                                    tip="Colour (K) — off shows points, model and texture in grey, "
+                                        "to judge the shape alone")
+        self.act_show_colors.setChecked(True)
+        self.act_show_colors.toggled.connect(self.viewport.set_show_colors)
         # What the viewport shows (Metashape's view buttons); exclusive.
         self.display_actions = {
             mode: make(label, lambda checked=False, m=mode: self._set_display_mode(m), icon_name,
@@ -311,8 +345,21 @@ class MainWindow(QMainWindow):
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
         view_menu.addActions(list(self.display_actions.values()))
+        view_menu.addAction(self.act_show_colors)
         view_menu.addSeparator()
         view_menu.addActions([self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
+        light_menu = view_menu.addMenu("Lighting")
+        light_group = QActionGroup(self)
+        saved = QSettings("Hylomorph", "Hylomorph Studio").value("view/lighting", lighting.DEFAULT_LEVEL)
+        if saved not in lighting.LEVELS:
+            saved = lighting.DEFAULT_LEVEL
+        for name, value in lighting.LEVELS.items():
+            action = QAction(name, self, checkable=True)
+            action.setChecked(name == saved)
+            action.triggered.connect(lambda _checked=False, n=name, v=value: self._set_lighting(n, v))
+            light_group.addAction(action)
+            light_menu.addAction(action)
+        self.viewport.set_light_strength(lighting.LEVELS[saved])
         view_menu.addSeparator()
         panes = view_menu.addMenu("Panes")
         for dock in self._docks.values():
@@ -330,14 +377,20 @@ class MainWindow(QMainWindow):
         workflow_menu.addAction(self.act_batch)
 
         model_menu = menubar.addMenu("&Model")
-        model_menu.addActions([self.act_navigate, self.act_select_rect, self.act_move_region])
+        model_menu.addActions([self.act_navigate, self.act_select_rect, self.act_move_region, self.act_pick_surface])
         model_menu.addSeparator()
         model_menu.addActions([self.act_show_gimbal, self.act_show_region, self.act_reset_region])
         model_menu.addSeparator()
-        model_menu.addAction(self.act_delete)
+        model_menu.addActions([self.act_clean, self.act_delete])
+        model_menu.addSeparator()
+        model_menu.addActions(
+            [self.act_detect_surfaces, self.act_show_surfaces, self.act_select_vegetation, self.act_refine_surface]
+        )
 
         tools_menu = menubar.addMenu("&Tools")
         tools_menu.addActions([self.act_ground_plane, self.act_ground_lowest, self.act_ground_reset, self.act_roi])
+        tools_menu.addSeparator()
+        tools_menu.addActions([self.act_clean, self.act_detect_surfaces])
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_photo_copies, self.act_free_space])
         tools_menu.addSeparator()
@@ -361,11 +414,19 @@ class MainWindow(QMainWindow):
             [self.act_new, self.act_open, self.act_save],
             [self.act_import_photos, self.act_add_folder],
             [self.act_align, self.act_build_dense, self.act_build_mesh, self.act_build_texture],
-            [self.act_navigate, self.act_select_rect, self.act_move_region, self.act_show_gimbal, self.act_show_region],
+            [
+                self.act_navigate,
+                self.act_select_rect,
+                self.act_move_region,
+                self.act_pick_surface,
+                self.act_show_gimbal,
+                self.act_show_region,
+            ],
+            [self.act_detect_surfaces, self.act_refine_surface],
             [self.act_delete],
             [self.act_zoom_in, self.act_zoom_out, self.act_reset_view],
             [self.view_actions["top"], self.view_actions["front"]],
-            list(self.display_actions.values()),
+            [*self.display_actions.values(), self.act_show_colors],
             [self.act_show_cameras],
         ]
         for i, group in enumerate(groups):
@@ -545,6 +606,11 @@ class MainWindow(QMainWindow):
             if chunk.texture_status == ReconstructionStatus.BUILT:
                 modes.add("textured")
         return modes
+
+    def _set_lighting(self, name: str, value: float) -> None:
+        """Brightness of the solid model's lights (View > Lighting), remembered."""
+        self.viewport.set_light_strength(value)
+        QSettings("Hylomorph", "Hylomorph Studio").setValue("view/lighting", name)
 
     def _set_display_mode(self, mode: str) -> None:
         if mode not in self._available_display_modes():
@@ -863,6 +929,9 @@ class MainWindow(QMainWindow):
         self._stage_worker = None
         self._update_action_states()
         self._update_history_actions()
+        after, self._after_stage = self._after_stage, None
+        if after is not None:
+            after()
 
     @staticmethod
     def _version_name(prefix: str) -> str:
@@ -1447,11 +1516,32 @@ class MainWindow(QMainWindow):
             ),
             self._on_texture_succeeded,
             kwargs={"settings": settings},
-            estimate=("texture", self._texture_model_seconds(chunk, settings.texture_size)),
+            estimate=(
+                "texture",
+                self._texture_model_seconds(
+                    chunk, settings.texture_size, settings.texture_count, settings.color_correction
+                ),
+            ),
         )
 
-    def _texture_model_seconds(self, chunk, texture_size: int) -> float:
-        return estimates.texture_seconds(chunk.camera_count_aligned, chunk.mesh_face_count, texture_size)
+    def _texture_pages(self, chunk, texture_size: int, requested: int = 0) -> int:
+        photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
+        width, height = estimates.typical_size(chunk)
+        if photo_set is not None and photo_set.max_size > 0 and max(width, height) > photo_set.max_size:
+            ratio = photo_set.max_size / max(width, height)
+            width, height = width * ratio, height * ratio
+        return estimates.texture_pages(chunk.camera_count_aligned, width * height / 1e6, texture_size, requested)
+
+    def _texture_model_seconds(
+        self, chunk, texture_size: int, requested_pages: int = 0, color_correction: bool = True
+    ) -> float:
+        return estimates.texture_seconds(
+            chunk.camera_count_aligned,
+            chunk.mesh_face_count,
+            texture_size,
+            self._texture_pages(chunk, texture_size, requested_pages),
+            color_correction,
+        )
 
     def _ask_texture_settings(self, chunk) -> texturing.TextureSettings | None:
         dialog = QDialog(self)
@@ -1462,9 +1552,8 @@ class MainWindow(QMainWindow):
         mapping.setEnabled(False)
         form.addRow("Mapping mode:", mapping)
         blending = QComboBox(dialog)
-        blending.addItem("Mosaic (best photo per face)")
+        blending.addItem("Mosaic (best photo per face, seams levelled)")
         blending.setEnabled(False)
-        blending.setToolTip("Average and other blending modes are not implemented yet")
         form.addRow("Blending mode:", blending)
         size_box = QComboBox(dialog)
         for size in texturing.TEXTURE_SIZES:
@@ -1472,16 +1561,37 @@ class MainWindow(QMainWindow):
         size_box.setCurrentIndex(texturing.TEXTURE_SIZES.index(4096))
         size_box.setToolTip("Bigger keeps more photo detail; 8192 needs ~256 MB of video memory")
         form.addRow("Texture size:", size_box)
+        count_box = QComboBox(dialog)
+        count_box.addItem("Automatic (keep the photos' full resolution)", 0)
+        for count in (1, 2, 4, 8):
+            count_box.addItem(str(count), count)
+        count_box.setToolTip(
+            "How many texture images. More pages keep more photo detail; one page is easiest to "
+            "use elsewhere but shrinks the photos to fit."
+        )
+        form.addRow("Texture count:", count_box)
+        color_box = QCheckBox("Even out colours between photos and level seams", dialog)
+        color_box.setChecked(True)
+        color_box.setToolTip(
+            "Fits a brightness/white-balance gain per photo and smooths what is left at each seam, "
+            "so the texture looks like one photo instead of a patchwork."
+        )
+        form.addRow("Colour correction:", color_box)
         estimate_label = QLabel(dialog)
 
         def update_estimate() -> None:
-            seconds = self._texture_model_seconds(chunk, int(size_box.currentData())) * stage_factor("texture")
+            size, requested = int(size_box.currentData()), int(count_box.currentData())
+            pages = self._texture_pages(chunk, size, requested)
+            seconds = self._texture_model_seconds(chunk, size, requested, color_box.isChecked())
             estimate_label.setText(
-                f"<b>{format_duration(seconds)}</b> for {chunk.camera_count_aligned} photos, "
-                f"{chunk.mesh_face_count:,} faces"
+                f"<b>{format_duration(seconds * stage_factor('texture'))}</b> for "
+                f"{chunk.camera_count_aligned} photos, {chunk.mesh_face_count:,} faces, "
+                f"~{pages} page{'s' if pages > 1 else ''}"
             )
 
         size_box.currentIndexChanged.connect(update_estimate)
+        count_box.currentIndexChanged.connect(update_estimate)
+        color_box.toggled.connect(update_estimate)
         update_estimate()
         form.addRow("Estimated time:", estimate_label)
         buttons = QDialogButtonBox(
@@ -1492,7 +1602,11 @@ class MainWindow(QMainWindow):
         form.addRow(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
-        return texturing.TextureSettings(texture_size=int(size_box.currentData()))
+        return texturing.TextureSettings(
+            texture_size=int(size_box.currentData()),
+            color_correction=color_box.isChecked(),
+            texture_count=int(count_box.currentData()),
+        )
 
     def _on_texture_succeeded(self, result: texturing.TextureResult) -> None:
         if self.project is None:
@@ -1662,6 +1776,422 @@ class MainWindow(QMainWindow):
         self._commit(f"Delete {len(indices):,} points")
         self._refresh_all()
 
+    # -- clean floating points ------------------------------------------------
+
+    def _clean_floating_points(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        if self.viewport.displayed_cloud_kind is None:  # a mesh is shown: clean the cloud under it
+            for mode in ("dense_cloud", "tie_points"):
+                if mode in self._available_display_modes():
+                    self._set_display_mode(mode)
+                    break
+        kind = self.viewport.displayed_cloud_kind
+        cloud = (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id) if kind else None
+        if cloud is None or len(cloud) == 0:
+            QMessageBox.information(self, "Clean Floating Points", "Build a point cloud first (Align Photos).")
+            return
+        preset = self._ask_clean_preset(kind, len(cloud))
+        if preset is None:
+            return
+        self._clean_target = (kind, len(cloud))
+        self._run_stage(
+            "Clean Floating Points",
+            cleaning.find_floating_points,
+            (cloud.xyz, preset),
+            self._on_floating_found,
+            estimate=("clean", cleaning.estimate_seconds(len(cloud))),
+        )
+
+    def _ask_clean_preset(self, kind: str, points: int) -> str | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Clean Floating Points")
+        form = QFormLayout(dialog)
+        name = "dense cloud" if kind == "dense" else "tie points"
+        form.addRow(QLabel(f"Cleans the <b>{name}</b> ({points:,} points). The points found are shown "
+                           "in red before anything is deleted, and deleting can be undone."))
+        level = QComboBox(dialog)
+        for preset in cleaning.CLEAN_PRESETS.values():
+            level.addItem(preset.name, preset.name)
+        level.setCurrentText(cleaning.DEFAULT_CLEAN)
+        form.addRow("Strength:", level)
+        info = QLabel(dialog)
+        info.setWordWrap(True)
+        level.currentIndexChanged.connect(
+            lambda: info.setText(cleaning.CLEAN_PRESETS[level.currentData()].description)
+        )
+        info.setText(cleaning.CLEAN_PRESETS[cleaning.DEFAULT_CLEAN].description)
+        form.addRow("", info)
+        seconds = cleaning.estimate_seconds(points) * stage_factor("clean")
+        form.addRow("Estimated time:", QLabel(f"<b>{format_duration(seconds)}</b>"))
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Find Points")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return str(level.currentData())
+
+    def _on_floating_found(self, result: cleaning.CleanResult) -> None:
+        # Ask only once the progress dialog has closed.
+        self._after_stage = lambda: self._confirm_clean(result)
+
+    def _confirm_clean(self, result: cleaning.CleanResult) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        kind = self.viewport.displayed_cloud_kind
+        cloud = (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id) if chunk and kind else None
+        if cloud is None or self._clean_target != (kind, len(cloud)) or len(result.mask) != len(cloud):
+            return  # the cloud changed meanwhile
+        if result.count == 0:
+            QMessageBox.information(self, "Clean Floating Points", "No floating points found.")
+            return
+        shown = self.viewport.highlight_points(result.mask)
+        hidden = result.count - shown
+        box = QMessageBox(self)
+        box.setWindowTitle("Clean Floating Points")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(f"<b>{result.count:,} floating points</b> ({result.count / len(cloud):.1%}) found, shown in red.")
+        box.setInformativeText(
+            f"{result.stray:,} stray points and {result.in_blobs:,} points in {result.blobs:,} small detached "
+            "blobs." + (f" {hidden:,} of them are outside the region and not drawn." if hidden > 0 else "")
+            + "\n\nDelete them? (Edit → Undo brings them back.)"
+        )
+        delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Keep", QMessageBox.ButtonRole.RejectRole)
+        box.setModal(False)  # the view stays usable to look at the red points
+        box.setWindowModality(Qt.WindowModality.NonModal)
+
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def done(button) -> None:
+            current = (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id)
+            if box.clickedButton() is delete and current is cloud:
+                self._delete_points(np.flatnonzero(result.mask).tolist())
+            else:
+                self.viewport.highlight_points(None)
+
+        box.buttonClicked.connect(done)
+        box.show()
+
+    # -- surfaces -------------------------------------------------------------
+
+    def _displayed_cloud(self):
+        chunk = self.project.active_chunk if self.project else None
+        kind = self.viewport.displayed_cloud_kind
+        if chunk is None or kind is None:
+            return None
+        return (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id)
+
+    def _drop_stale_segmentation(self, chunk) -> None:
+        """Surfaces belong to one exact cloud: after deleting points, undo
+        or a new dense cloud they no longer match, so forget them."""
+        if self._segmentation is None:
+            return
+        cloud = self._segmentation[0]
+        current = (
+            {id(self._dense_clouds.get(chunk.id)), id(self._sparse_clouds.get(chunk.id))} if chunk else set()
+        )
+        if id(cloud) not in current:
+            self._segmentation = None
+            self.picked_surface = None
+            self.act_show_surfaces.setChecked(False)
+            self.viewport._point_overlay = None
+
+    def _ensure_cloud_view(self) -> object | None:
+        if self.viewport.displayed_cloud_kind is None:  # a mesh is shown: use the cloud under it
+            for mode in ("dense_cloud", "tie_points"):
+                if mode in self._available_display_modes():
+                    self._set_display_mode(mode)
+                    break
+        cloud = self._displayed_cloud()
+        if cloud is None or len(cloud) == 0:
+            QMessageBox.information(self, "Surfaces", "Build a point cloud first (Align Photos).")
+            return None
+        return cloud
+
+    def _current_segmentation(self) -> segmentation.Segmentation | None:
+        cloud = self._displayed_cloud()
+        if self._segmentation is not None and cloud is not None and self._segmentation[0] is cloud:
+            return self._segmentation[1]
+        return None
+
+    def _detect_surfaces(self) -> None:
+        cloud = self._ensure_cloud_view()
+        if cloud is None:
+            return
+        self._segment_target = cloud
+        self._run_stage(
+            "Detect Surfaces & Vegetation",
+            segmentation.detect_surfaces,
+            (cloud.xyz, cloud.rgb, self.viewport.up_in_cloud()),
+            self._on_surfaces_detected,
+            estimate=("surfaces", segmentation.estimate_seconds(len(cloud))),
+        )
+
+    def _on_surfaces_detected(self, result: segmentation.Segmentation) -> None:
+        cloud, self._segment_target = self._segment_target, None
+        if cloud is None or len(result.labels) != len(cloud):
+            return
+        self._segmentation = (cloud, result)
+        if self._pending_pick is None:
+            self.act_show_surfaces.setChecked(True)
+            self.viewport.set_point_overlay(result.colors())
+        walls = sum(s.kind == "wall" for s in result.surfaces)
+        self.statusBar().showMessage(
+            f"{len(result.surfaces)} surfaces ({walls} walls), {result.vegetation_points:,} vegetation points. "
+            "Pick Surface (S) and click one to highlight it.",
+            15000,
+        )
+        pick, self._pending_pick = self._pending_pick, None
+        if pick is not None:
+            self._after_stage = lambda: self._on_point_picked(pick)
+
+    def _toggle_surface_colours(self, checked: bool) -> None:
+        result = self._current_segmentation()
+        if checked and result is None:
+            self.act_show_surfaces.setChecked(False)
+            self._detect_surfaces()
+            return
+        self.viewport.set_point_overlay(result.colors() if checked and result is not None else None)
+
+    def _activate_pick_surface(self) -> None:
+        self.viewport.set_tool_mode("pick_surface")
+        self.statusBar().showMessage("Pick Surface: click a wall, the ground or a tree.", 8000)
+
+    _PICK_COLOR = (1.0, 0.85, 0.1, 1.0)
+    _REFINED_COLOR = (0.2, 0.9, 1.0, 1.0)
+
+    def _on_point_picked(self, index: int) -> None:
+        result = self._current_segmentation()
+        if result is None:
+            if self._stage_thread is None and self._ensure_cloud_view() is not None:
+                self._pending_pick = index
+                self._detect_surfaces()
+            return
+        if not 0 <= index < len(result.labels):
+            return
+        label = int(result.labels[index])
+        if label == segmentation.UNLABELLED:
+            self.viewport.highlight_points(None)
+            self.picked_surface = None
+            self.statusBar().showMessage("No flat surface here — try another spot.", 6000)
+            return
+        mask = result.labels == label
+        self.viewport.highlight_points(mask, self._PICK_COLOR)
+        self.picked_surface = (result, label)
+        if label == segmentation.VEGETATION:
+            text = f"Vegetation: {int(mask.sum()):,} points (Delete removes them)"
+        else:
+            surface = result.surfaces[label]
+            up = self.viewport.up_in_cloud()
+            tilt = np.degrees(np.arccos(min(abs(float(surface.normal @ up)) / np.linalg.norm(up), 1.0)))
+            text = (
+                f"{surface.label}: {surface.points:,} points, ~{surface.area:.2f} units² "
+                f"(tilt {tilt:.0f}° from horizontal)"
+            )
+        self.properties_panel.clear()
+        self.statusBar().showMessage(text)
+
+    # -- refine a surface ------------------------------------------------------
+
+    def _refine_surface(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        title = "Refine Picked Surface"
+        dense = self._dense_clouds.get(chunk.id)
+        if dense is None or chunk.dense_cloud_status != ReconstructionStatus.BUILT:
+            QMessageBox.information(self, title, "Build the dense cloud first: the refined area replaces part of it.")
+            return
+        picked = self.picked_surface
+        result = self._current_segmentation()
+        if picked is None or result is None or picked[0] is not result or self._segmentation[0] is not dense:
+            if self.viewport.displayed_cloud_kind != "dense":
+                self._set_display_mode("dense_cloud")
+            self.act_pick_surface.trigger()
+            QMessageBox.information(
+                self, title, "Pick the surface to refine first: Pick Surface (S), then click a wall or roof."
+            )
+            return
+        seg, label = picked
+        if label < 0:
+            QMessageBox.information(self, title, "Pick a wall, roof or the ground — vegetation can't be refined.")
+            return
+        if not chunk.sparse_model_dir or not chunk.alignment_image_dir or not mvs.is_available():
+            QMessageBox.information(self, title, "Needs the alignment and a CUDA-enabled pycolmap.")
+            return
+        surface = seg.surfaces[label]
+        box = refine.box_for_surface(dense.xyz[seg.labels == label], surface.normal, seg.spacing)
+        try:
+            plan = refine.plan_refinement(Path(chunk.sparse_model_dir), box)
+        except Exception as exc:  # noqa: BLE001 — a damaged model: say so
+            QMessageBox.warning(self, title, f"Could not read the alignment: {exc}")
+            return
+        if len(plan.views) < 2:
+            QMessageBox.information(self, title, "Too few photos see this surface well enough to refine it.")
+            return
+        options = self._ask_refine_options(chunk, surface, box, dense, plan)
+        if options is None:
+            return
+        views, flatten, use_originals, detail = options
+        names = [v.name for v in plan.views[:views]]
+        originals = self._original_photos(chunk) if use_originals else None
+        longest = self._refine_longest_side(chunk, bool(originals))
+        max_image_size = -1 if detail >= 1.0 or not longest else int(longest * detail)
+        pixel_scale = (self._original_pixel_scale(chunk) if originals else 1.0) * detail**2
+        work = Path(chunk.dense_dir or self.project.processing_dir) / self._version_name("refine")
+        self._refine_label = surface.label
+        self._run_stage(
+            f"Refine {surface.label}",
+            refine.refine_area,
+            (dense, box, Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), work, names,
+             refine.RefinePlan.neighbours_for(views), seg.spacing),
+            self._on_surface_refined,
+            kwargs={"flatten": flatten, "originals": originals, "max_image_size": max_image_size},
+            estimate=("refine", plan.estimate_seconds(views, pixel_scale)),
+        )
+
+    @staticmethod
+    def _original_photos(chunk) -> dict[str, Path] | None:
+        """Model image name -> original photo, when the alignment used a
+        reduced copy (None when it already used the originals)."""
+        photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
+        if photo_set is None or photo_set.max_size <= 0:
+            return None
+        return {name: chunk.images[image_id].path for image_id, name in photo_set.files.items() if image_id in chunk.images}
+
+    @staticmethod
+    def _original_pixel_scale(chunk) -> float:
+        photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
+        width, height = estimates.typical_size(chunk)
+        if photo_set is None or photo_set.max_size <= 0 or max(width, height) <= photo_set.max_size:
+            return 1.0
+        return (max(width, height) / photo_set.max_size) ** 2
+
+    @staticmethod
+    def _refine_longest_side(chunk, originals: bool) -> int:
+        width, height = estimates.typical_size(chunk)
+        photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
+        if not originals and photo_set is not None and photo_set.max_size > 0:
+            return min(photo_set.max_size, max(width, height))
+        return max(width, height)
+
+    def _ask_refine_options(self, chunk, surface, box, dense, plan) -> tuple[int, float, bool, float] | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Refine {surface.label}")
+        form = QFormLayout(dialog)
+        inside = int(box.contains(dense.xyz).sum())
+        size = 2 * box.half
+        intro = QLabel(
+            f"Rebuilds <b>{surface.label}</b> ({size[0]:.2f} × {size[1]:.2f} units, {inside:,} points now) in "
+            "high detail from the photos that see it best, each cropped to the area. The points in the "
+            "area are replaced; Undo brings the old ones back."
+        )
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
+        source = QComboBox(dialog)
+        scale = self._original_pixel_scale(chunk)
+        if photo_set is not None and photo_set.max_size > 0:
+            width, height = estimates.typical_size(chunk)
+            source.addItem(f"Original photos ({max(width, height)} px) — most detail", True)
+            source.addItem(f"Aligned copy ({photo_set.label}) — faster", False)
+        else:
+            source.addItem("Original photos", False)
+            source.setEnabled(False)
+        form.addRow("Photo source:", source)
+        detail_box = QComboBox(dialog)
+        detail_box.addItem("Half resolution — fewer holes on plain walls (recommended)", 0.5)
+        detail_box.addItem("Full resolution — finest detail, ~2.5x slower, more gaps", 1.0)
+        form.addRow("Detail:", detail_box)
+        views = QSpinBox(dialog)
+        views.setRange(2, len(plan.views))
+        views.setValue(min(refine.DEFAULT_VIEWS, len(plan.views)))
+        form.addRow("Photos:", views)
+        detail = QLabel(dialog)
+        form.addRow("", detail)
+        flatten = QComboBox(dialog)
+        flatten.addItem("Off — keep every bump", 0.0)
+        flatten.addItem("Light — less noise on flat parts", 0.5)
+        flatten.addItem("Strong — flat wall", 0.85)
+        flatten.setToolTip(
+            "Pulls points lying close to the surface's plane part of the way onto it. "
+            "Real relief (windows, cornices) farther from the plane is left alone."
+        )
+        form.addRow("Flatten onto plane:", flatten)
+        estimate_label = QLabel(dialog)
+        form.addRow("Estimated time:", estimate_label)
+
+        def update() -> None:
+            n = views.value()
+            chosen = plan.views[:n]
+            factor = (scale if source.currentData() else 1.0) * float(detail_box.currentData()) ** 2
+            mp = sum(v.crop_megapixels for v in chosen) / max(n, 1) * factor
+            detail.setText(
+                f"best {n} of {plan.candidates} photos that see it; ~{mp:.1f} MP crop each; "
+                f"{refine.RefinePlan.neighbours_for(n)} neighbour photos"
+            )
+            seconds = plan.estimate_seconds(n, factor) * stage_factor("refine")
+            estimate_label.setText(f"<b>{format_duration(seconds)}</b>")
+
+        views.valueChanged.connect(update)
+        source.currentIndexChanged.connect(update)
+        detail_box.currentIndexChanged.connect(update)
+        update()
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Refine")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return views.value(), float(flatten.currentData()), bool(source.currentData()), float(detail_box.currentData())
+
+    def _on_surface_refined(self, result: refine.RefineResult) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        path = result.work_dir.parent / f"{result.work_dir.name}.ply"
+        try:
+            mvs.write_ply_points(result.cloud, path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Refine", f"Could not save the refined cloud: {exc}")
+            return
+        chunk.dense_cloud_path = str(path)
+        chunk.dense_point_count = len(result.cloud)
+        self._result_cache[("dense", str(path))] = result.cloud
+        self.project.mark_dirty()
+        self._commit(f"Refine {self._refine_label}")
+        self._refresh_all()
+        # Show what changed: the new points (the tail of the merged cloud) in cyan.
+        new_points = np.zeros(len(result.cloud), dtype=bool)
+        new_points[len(result.cloud) - result.added :] = True
+        self.viewport.highlight_points(new_points, self._REFINED_COLOR)
+        self.statusBar().showMessage(
+            f"{self._refine_label} refined: {result.removed:,} points replaced by {result.added:,} "
+            f"({result.added / max(result.removed, 1):.1f}x) from {result.views} photos — new points in cyan "
+            "(Esc clears it; Ctrl+Z / Ctrl+Y compare before and after). "
+            "Save the project to keep it.",
+            30000,
+        )
+
+    def _select_vegetation(self) -> None:
+        result = self._current_segmentation()
+        if result is None:
+            QMessageBox.information(self, "Select Vegetation", "Run Detect Surfaces & Vegetation first.")
+            return
+        mask = result.labels == segmentation.VEGETATION
+        shown = self.viewport.highlight_points(mask)
+        self.statusBar().showMessage(
+            f"{int(mask.sum()):,} vegetation points selected ({shown:,} drawn) — Delete removes them.", 10000
+        )
+
     def _refresh_all(self) -> None:
         self._refreshing = True
         try:
@@ -1675,6 +2205,7 @@ class MainWindow(QMainWindow):
         self.workspace_panel.refresh(self.project)
         self.photos_panel.refresh(chunk)
         self.quality_panel.refresh(chunk)
+        self._drop_stale_segmentation(chunk)
         self.viewport.refresh(
             chunk,
             self._sparse_clouds.get(chunk.id) if chunk else None,

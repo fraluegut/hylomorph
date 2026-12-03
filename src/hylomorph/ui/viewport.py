@@ -33,7 +33,7 @@ from PySide6.QtWidgets import QLabel, QRubberBand, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import CameraPose, SparsePointCloud, staged_names
-from hylomorph.ui import thumbnails
+from hylomorph.ui import lighting, thumbnails
 from hylomorph.ui.textured_mesh_item import GLTexturedMeshItem
 
 #: Most points drawn at once; bigger clouds are evenly subsampled for display.
@@ -82,6 +82,8 @@ REGION_COLOR = (0.3, 0.75, 0.68, 1.0)
 HANDLE_COLOR = (0.95, 0.95, 0.95, 1.0)
 MOVE_HANDLE_COLOR = (0.91, 0.71, 0.3, 1.0)
 GROUND_HANDLE_COLOR = (0.98, 0.55, 0.2, 1.0)
+NO_COLOR_POINTS = (0.78, 0.79, 0.81)
+NO_COLOR_MESH = (0.74, 0.74, 0.76)
 FRUSTUM_COLOR = (0.35, 0.6, 0.95, 1.0)
 SELECTION_COLOR = (1.0, 0.15, 0.15, 1.0)
 RING_COLORS = [(0.9, 0.3, 0.3, 0.9), (0.3, 0.85, 0.35, 0.9), (0.35, 0.5, 0.95, 0.9)]  # X, Y, Z
@@ -129,6 +131,8 @@ class Viewport(QWidget):
     region_changed = Signal(object)
     #: The ground grid was dragged to a new height (display-space z).
     ground_changed = Signal(float)
+    #: Pick Surface tool: index (in the displayed cloud) of the clicked point.
+    point_picked = Signal(int)
 
     #: Emitted with (rotation 3x3, translation 3) as lists after a gimbal
     #: drag, so the owner can persist the object's orientation.
@@ -154,6 +158,7 @@ class Viewport(QWidget):
         self.show_cameras = True
         self.show_trackball = True
         self.show_region = True
+        self.show_colors = True
         #: "navigate": left-drag orbits; "select": left-drag box-selects
         #: points (Ctrl+drag box-selects in either mode); "move_region":
         #: left-drag anywhere moves the region box.
@@ -170,7 +175,7 @@ class Viewport(QWidget):
         self._source_mesh_path: str | None = None
         self._source_texture_dir: str | None = None
         self._texture_cache: tuple[str, np.ndarray, np.ndarray, np.ndarray] | None = None
-        self._uploaded_texture_dir: str | None = None
+        self._uploaded_texture_dir: tuple | None = None  # (folder, in colour)
         #: One of DISPLAY_MODES. If what it names isn't built, the most
         #: processed thing that is gets shown instead.
         self.display_mode = "tie_points"
@@ -186,7 +191,8 @@ class Viewport(QWidget):
         # gimbal and region stay in display space.
         self._scatter: gl.GLScatterPlotItem | None = None
         self._mesh_item: gl.GLMeshItem | None = None
-        self._tex_item: GLTexturedMeshItem | None = None
+        #: One textured mesh item per texture page.
+        self._tex_items: list[GLTexturedMeshItem] = []
         self._grid: gl.GLGridItem | None = None
         self._frustum_lines: gl.GLLinePlotItem | None = None
         self._thumb_items: list[tuple[gl.GLImageItem, np.ndarray]] = []  # (item, local->model)
@@ -206,6 +212,9 @@ class Viewport(QWidget):
         # Region drag: a corner index 0-7 resizes, "move" translates.
         self._drag_handle: int | str | None = None
         self._ground_level = 0.0
+        #: Per-point colours replacing the photo colours (surfaces view).
+        self._point_overlay: np.ndarray | None = None
+        self._selection_color = SELECTION_COLOR
         self._ground_handles: gl.GLScatterPlotItem | None = None
         self._ground_frame: gl.GLLinePlotItem | None = None
         self._ground_drag: tuple[float, QPoint] | None = None  # (start level, start mouse)
@@ -315,7 +324,11 @@ class Viewport(QWidget):
 
     def set_tool_mode(self, mode: str) -> None:
         self.tool_mode = mode
-        cursors = {"select": Qt.CursorShape.CrossCursor, "move_region": Qt.CursorShape.SizeAllCursor}
+        cursors = {
+            "select": Qt.CursorShape.CrossCursor,
+            "move_region": Qt.CursorShape.SizeAllCursor,
+            "pick_surface": Qt.CursorShape.PointingHandCursor,
+        }
         self.gl_view.setCursor(cursors.get(mode, Qt.CursorShape.ArrowCursor))
 
     def zoom(self, factor: float) -> None:
@@ -381,7 +394,7 @@ class Viewport(QWidget):
     def _apply_model_transform(self) -> None:
         matrix = self._model_matrix()
         transform = Transform3D(*matrix.flatten().tolist())
-        for item in (self._scatter, self._mesh_item, self._tex_item, self._frustum_lines):
+        for item in (self._scatter, self._mesh_item, self._frustum_lines, *self._tex_items):
             if item is not None:
                 item.setTransform(transform)
         for item, local in self._thumb_items:
@@ -455,9 +468,24 @@ class Viewport(QWidget):
 
     def _show_point_cloud(self, point_cloud: SparsePointCloud) -> None:
         xyz = self._to_model(np.asarray(point_cloud.xyz, dtype=np.float32))
-        rgb = np.asarray(point_cloud.rgb, dtype=np.float32) / 255.0
+        if self.show_colors:
+            rgb = np.asarray(point_cloud.rgb, dtype=np.float32) / 255.0
+        else:
+            rgb = np.broadcast_to(np.array(NO_COLOR_POINTS, dtype=np.float32), (len(xyz), 3))
+            if point_cloud.normals is not None:
+                # Shade by the point normals (dense clouds have them) with a
+                # light from above, two-sided: grey points then show relief.
+                normals = point_cloud.normals.astype(np.float32) @ (self._model_rotation @ self._up_rotation).T.astype(
+                    np.float32
+                )
+                light = np.array([-0.3, 0.35, 0.89], dtype=np.float32)
+                light /= np.linalg.norm(light)
+                shade = 0.45 + 0.6 * np.abs(normals @ light)
+                rgb = np.clip(rgb * shade[:, None], 0, 1)
         rgba = np.concatenate([rgb, np.ones((rgb.shape[0], 1), dtype=np.float32)], axis=1)
 
+        if self._point_overlay is not None and len(self._point_overlay) == len(rgba):
+            rgba = self._point_overlay.copy()
         original_indices = np.arange(xyz.shape[0])
         mask = self._region_mask(xyz)
         if mask is not None:
@@ -485,7 +513,7 @@ class Viewport(QWidget):
         else:
             self._scatter.setData(pos=xyz, color=rgba, size=size)
         self._scatter.show()
-        for item in (self._mesh_item, self._tex_item):
+        for item in (self._mesh_item, *self._tex_items):
             if item is not None:
                 item.hide()
 
@@ -513,7 +541,11 @@ class Viewport(QWidget):
         self._selected_mask = None
 
         vertices = self._to_model(vertices)
-        face_colors = colors[faces].mean(axis=1)
+        face_colors = (
+            colors[faces].mean(axis=1)
+            if self.show_colors
+            else np.broadcast_to(np.array(NO_COLOR_MESH, dtype=np.float32), (len(faces), 3))
+        )
         face_colors = np.concatenate(
             [face_colors, np.ones((face_colors.shape[0], 1), dtype=np.float32)], axis=1
         )
@@ -524,14 +556,29 @@ class Viewport(QWidget):
 
         mesh_data = gl.MeshData(vertexes=vertices, faces=faces, faceColors=face_colors)
         if self._mesh_item is None:
-            self._mesh_item = gl.GLMeshItem(meshdata=mesh_data, smooth=False, shader="shaded", drawEdges=False)
+            self._mesh_item = gl.GLMeshItem(
+                meshdata=mesh_data, smooth=False, shader=lighting.SHADER_NAME, drawEdges=False
+            )
             self.gl_view.addItem(self._mesh_item)
         else:
             self._mesh_item.setMeshData(meshdata=mesh_data)
         self._mesh_item.show()
-        for item in (self._scatter, self._tex_item):
+        for item in (self._scatter, *self._tex_items):
             if item is not None:
                 item.hide()
+
+    def set_show_colors(self, on: bool) -> None:
+        """Photo colours on points, model and texture, or plain grey
+        (to judge the shape alone)."""
+        if on == self.show_colors:
+            return
+        self.show_colors = on
+        if self._last_refresh is not None:
+            self.refresh(*self._last_refresh)
+
+    def set_light_strength(self, value: float) -> None:
+        lighting.set_strength(value)
+        self.gl_view.update()
 
     def set_display_mode(self, mode: str) -> None:
         if mode not in DISPLAY_MODES or mode == self.display_mode:
@@ -548,10 +595,11 @@ class Viewport(QWidget):
         if self._texture_cache is None or self._texture_cache[0] != directory:
             try:
                 data = np.load(Path(directory) / "viewport.npz")
-                self._texture_cache = (directory, data["vertices"], data["faces"], data["uvs"])
+                page = data["face_page"] if "face_page" in data else np.zeros(len(data["faces"]), np.int16)
+                self._texture_cache = (directory, data["vertices"], data["faces"], data["uvs"], page)
             except (OSError, KeyError, ValueError):
                 return False
-        _, vertices, faces, uvs = self._texture_cache
+        _, vertices, faces, uvs, face_page = self._texture_cache
         if vertices.shape[0] != mesh[0].shape[0]:
             return False  # the mesh was rebuilt after texturing
 
@@ -561,23 +609,35 @@ class Viewport(QWidget):
         vertex_mask = self._region_mask(vertices)
         if vertex_mask is not None:
             keep = vertex_mask[faces].all(axis=1)
-            faces, uvs = faces[keep], uvs[keep]
-        corner_uvs = uvs.reshape(-1, 2).copy()
-        corner_uvs[:, 1] = 1.0 - corner_uvs[:, 1]  # OBJ v-up -> image rows
+            faces, uvs, face_page = faces[keep], uvs[keep], face_page[keep]
+        pages = int(self._texture_cache[4].max()) + 1 if len(self._texture_cache[4]) else 1
 
-        if self._tex_item is None:
-            self._tex_item = GLTexturedMeshItem()
-            self.gl_view.addItem(self._tex_item)
-        if self._uploaded_texture_dir != directory:
-            image = QImage(str(Path(directory) / "texture.png")).convertToFormat(QImage.Format.Format_RGBA8888)
-            if image.isNull():
-                return False
-            w, h = image.width(), image.height()
-            pixels = np.frombuffer(image.constBits(), dtype=np.uint8, count=w * h * 4).reshape(h, w, 4)
-            self._tex_item.setTexture(pixels.copy())
-            self._uploaded_texture_dir = directory
-        self._tex_item.setMesh(vertices[faces].reshape(-1, 3), corner_uvs)
-        self._tex_item.show()
+        if self._uploaded_texture_dir != (directory, self.show_colors):
+            for item in self._tex_items:
+                self.gl_view.removeItem(item)
+            self._tex_items = []
+            for page in range(pages):
+                name = "texture.png" if page == 0 else f"texture_{page}.png"
+                image = QImage(str(Path(directory) / name)).convertToFormat(QImage.Format.Format_RGBA8888)
+                if image.isNull():
+                    return False
+                w, h = image.width(), image.height()
+                pixels = np.frombuffer(image.constBits(), dtype=np.uint8, count=w * h * 4).reshape(h, w, 4)
+                if not self.show_colors:  # greyscale texture (Rec. 709 luminance)
+                    grey = pixels[..., :3].astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+                    pixels = np.dstack([np.repeat(grey[..., None], 3, axis=2).astype(np.uint8), pixels[..., 3]])
+                item = GLTexturedMeshItem()
+                item.setTexture(pixels.copy())
+                self.gl_view.addItem(item)
+                self._tex_items.append(item)
+            self._uploaded_texture_dir = (directory, self.show_colors)
+            self._apply_model_transform()
+        for page, item in enumerate(self._tex_items):
+            sel = face_page == page
+            corner_uvs = uvs[sel].reshape(-1, 2).copy()
+            corner_uvs[:, 1] = 1.0 - corner_uvs[:, 1]  # OBJ v-up -> image rows
+            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs)
+            item.show()
         for item in (self._scatter, self._mesh_item):
             if item is not None:
                 item.hide()
@@ -935,7 +995,7 @@ class Viewport(QWidget):
                 if hover:
                     self.gl_view.setCursor(Qt.CursorShape.SizeVerCursor)
                 else:
-                    self.gl_view.unsetCursor()
+                    self.set_tool_mode(self.tool_mode)  # back to the tool's cursor
                 self._update_ground()
             return False
         start_level, start_mouse = self._ground_drag
@@ -995,6 +1055,33 @@ class Viewport(QWidget):
         return (right * dx - up * dy) * units_per_px
 
     # -------------------------------------------------------- box selection
+
+    def _pick_press(self, event) -> bool:
+        """Pick Surface tool: the drawn point nearest the cursor (the front
+        one when several overlap)."""
+        if not (
+            self.tool_mode == "pick_surface"
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._displayed_xyz is not None
+            and len(self._displayed_xyz) > 0
+        ):
+            return False
+        screen = self._project_model_to_screen(self._displayed_xyz)
+        if screen is None:
+            return True
+        sx, sy, visible = screen
+        pos = event.position()
+        dist = np.hypot(sx - pos.x(), sy - pos.y())
+        dist[~visible] = np.inf
+        near = np.flatnonzero(dist < 7.0)
+        if len(near) == 0:
+            return True
+        camera = self.gl_view.cameraPosition()
+        eye = np.array([camera.x(), camera.y(), camera.z()])
+        depth = np.linalg.norm(self._model_to_display(self._displayed_xyz[near].astype(np.float64)) - eye, axis=1)
+        best = near[int(np.argmin(depth))]
+        self.point_picked.emit(int(self._displayed_original_indices[best]))
+        return True
 
     def _box_select_press(self, event) -> bool:
         if not (
@@ -1057,11 +1144,36 @@ class Viewport(QWidget):
         screen_y = (1.0 - (clip[:, 1] / safe_w * 0.5 + 0.5)) * h
         return screen_x, screen_y, visible
 
+    def set_point_overlay(self, rgba: np.ndarray | None) -> None:
+        """Colour the displayed cloud by `rgba` (one row per point of the
+        full cloud), or back to photo colours with None."""
+        self._point_overlay = rgba
+        if self._last_refresh is not None:
+            self.refresh(*self._last_refresh)
+
+    def up_in_cloud(self) -> np.ndarray:
+        """The viewport's up direction (display z) in cloud coordinates."""
+        return self._up_rotation.T @ self._model_rotation.T @ np.array([0.0, 0.0, 1.0])
+
+    def highlight_points(self, mask: np.ndarray | None, color: tuple | None = None) -> int:
+        """Select (red) the points of the displayed cloud where `mask` (one
+        entry per point of the full cloud) is True; None clears. Returns
+        how many of them are on screen (the region may hide some)."""
+        if self._displayed_original_indices is None or self._displayed_base_rgba is None:
+            return 0
+        self._selection_color = color or SELECTION_COLOR
+        if mask is None:
+            self._selected_mask = np.zeros(len(self._displayed_original_indices), dtype=bool)
+        else:
+            self._selected_mask = np.asarray(mask, dtype=bool)[self._displayed_original_indices]
+        self._refresh_selection_colors()
+        return int(self._selected_mask.sum())
+
     def _refresh_selection_colors(self) -> None:
         if self._scatter is None or self._displayed_base_rgba is None or self._selected_mask is None:
             return
         rgba = self._displayed_base_rgba.copy()
-        rgba[self._selected_mask] = np.array(SELECTION_COLOR, dtype=np.float32)
+        rgba[self._selected_mask] = np.array(self._selection_color, dtype=np.float32)
         self._scatter.setData(color=rgba)
 
     def _delete_selected_points(self) -> None:
@@ -1090,11 +1202,15 @@ class Viewport(QWidget):
             if event.key() == Qt.Key.Key_Delete:
                 self._delete_selected_points()
                 return True
+            if event.key() == Qt.Key.Key_Escape:
+                self.highlight_points(None)  # clear the selection / highlight
+                return True
         if self._pan_event(etype, event):
             return True
         if etype == event.Type.MouseButtonPress and (
             self._ground_drag_press(event)
             or self._region_drag_press(event)
+            or self._pick_press(event)
             or self._ring_drag_press(event)
             or self._box_select_press(event)
         ):

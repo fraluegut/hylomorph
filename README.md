@@ -68,6 +68,33 @@ supplying your own photos.
 - **Tools > Free Disk Space** deletes result folders no undo step uses
   (or, if you choose, keeps only the current state).
 
+## Cleaning and refining the point cloud
+
+- **Model > Clean Floating Points…** finds stray points and small blobs
+  floating in the air, shows them in red, and deletes them if you agree.
+- **Model > Detect Surfaces & Vegetation** finds walls, the ground, roofs
+  and slopes (region growing on the point normals) and vegetation (green
+  points not on a surface). *Colour by Surface* shows them; *Pick
+  Surface* (S) highlights the one you click; Delete removes what is
+  highlighted (e.g. *Select Vegetation* then Delete).
+- **Model > Refine Picked Surface…** rebuilds the picked surface at full
+  detail: the photos that see it best are undistorted at full
+  resolution — the originals even if the alignment used a reduced copy —
+  each cropped to the surface, and patch-match runs on just those crops.
+  The points in the area are replaced (typically 5–10× denser); Undo
+  brings the old ones back.
+
+## Texture
+
+Build Texture picks one photo per face (quality vs. a penalty for every
+seam with its neighbours, so patches are large), then evens out the
+photos' exposure and white balance (one gain per photo and channel,
+robust least squares where photos overlap) and levels what is left at
+each seam with a smooth per-vertex correction (Waechter et al. 2014).
+*Texture count: Automatic* uses as many texture pages (up to 8) as it
+takes to keep the photos' full resolution; the OBJ gets one material per
+page. Faces no photo sees take the mesh's vertex colour.
+
 ## Running under WSL (Windows)
 
 Add Photos / Add Folder open the normal Windows Explorer dialog (through
@@ -93,6 +120,8 @@ project itself on the Linux side (e.g. under `~/`), not on `/mnt/c`.
 | Delete selected points | Delete |
 | Toggle cameras / gimbal / region | C / T / R (toolbar or View menu) |
 | Navigation tool | V |
+| Move the ground grid up/down | Drag an orange handle on its frame (Tools > Ground to Lowest Points snaps it under the model) |
+| Pick a surface (wall, ground, roof, trees) | Pick Surface tool (S) and click |
 
 Click the viewport first so it has keyboard focus. The gimbal turns the
 object itself, not the view — use it to stand the model upright on the
