@@ -28,7 +28,7 @@ import numpy as np
 import pyqtgraph.opengl as gl
 from pyqtgraph import Transform3D, Vector
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QImage
 from PySide6.QtWidgets import QLabel, QRubberBand, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
@@ -235,6 +235,8 @@ class Viewport(QWidget):
         self._measure_points: list[np.ndarray] = []  # model space
         self._measure_line: gl.GLLinePlotItem | None = None
         self._measure_marks: gl.GLScatterPlotItem | None = None
+        self._marker_dots: gl.GLScatterPlotItem | None = None
+        self._marker_labels: list = []
         #: Per-point colours replacing the photo colours (surfaces view).
         self._point_overlay: np.ndarray | None = None
         self._painting = False
@@ -434,7 +436,7 @@ class Viewport(QWidget):
         transform = Transform3D(*matrix.flatten().tolist())
         for item in (
             self._scatter, self._mesh_item, self._frustum_lines, self._frustum_selected, self._measure_line,
-            self._measure_marks, *self._tex_items,
+            self._measure_marks, self._marker_dots, *self._marker_labels, *self._tex_items,
         ):
             if item is not None:
                 item.setTransform(transform)
@@ -1237,6 +1239,34 @@ class Viewport(QWidget):
         self._measure_line.setData(pos=pts)
         self._measure_marks.show()
         self._measure_line.setVisible(len(pts) == 2)
+
+    def set_markers(self, markers: list[tuple[np.ndarray, str, tuple]]) -> None:
+        """Ground control markers: (cloud position, label, rgba) each,
+        drawn as dots with their labels over everything."""
+        for item in self._marker_labels:
+            self.gl_view.removeItem(item)
+        self._marker_labels = []
+        if not markers:
+            if self._marker_dots is not None:
+                self._marker_dots.hide()
+            return
+        pts = np.asarray([m[0] for m in markers], dtype=np.float32)
+        colors = np.asarray([m[2] for m in markers], dtype=np.float32)
+        if self._marker_dots is None:
+            self._marker_dots = gl.GLScatterPlotItem(pos=pts, color=colors, size=11, pxMode=True)
+            self._marker_dots.setGLOptions("translucent")
+            self._marker_dots.setDepthValue(10)
+            self.gl_view.addItem(self._marker_dots)
+        self._marker_dots.setData(pos=pts, color=colors)
+        self._marker_dots.show()
+        for (xyz, label, rgba) in markers:
+            font = QFont()
+            font.setBold(True)
+            text = gl.GLTextItem(pos=np.asarray(xyz, dtype=np.float32), text=f"  {label}",
+                                 color=tuple(int(255 * c) for c in rgba), font=font)
+            self.gl_view.addItem(text)
+            self._marker_labels.append(text)
+        self._apply_model_transform()
 
     def _point_under(self, pos, radius: float = 7.0) -> int | None:
         """Full-cloud index of the drawn point nearest `pos` (the front

@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
 )
 
 from hylomorph import ai
-from hylomorph.core import batch, flow_report, georef, photo_sets, provenance
+from hylomorph.core import batch, flow_report, gcp, georef, photo_sets, provenance
 from hylomorph.core import graph as processing_graph
 from hylomorph.core.chunk import ORIGINAL_PHOTO_SET, ReconstructionStatus, staged_names
 from hylomorph.core.exceptions import ImageImportError, ProjectError
@@ -75,6 +75,7 @@ from hylomorph.reconstruction import (
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
 from hylomorph.ui import lighting, maps, open_project, recent_projects, theme
+from hylomorph.ui import markers as markers_ui
 from hylomorph.ui.batch_dialog import BatchDialog
 from hylomorph.ui.dialogs import (
     DenseCloudDialog,
@@ -85,7 +86,7 @@ from hylomorph.ui.dialogs import (
     record_stage_time,
     stage_factor,
 )
-from hylomorph.ui.file_dialogs import pick_folder, pick_photos
+from hylomorph.ui.file_dialogs import pick_file, pick_folder, pick_photos
 from hylomorph.ui.graph_editor import GraphEditor
 from hylomorph.ui.icons import icon
 from hylomorph.ui.panels.console_panel import ConsolePanel
@@ -216,6 +217,18 @@ class MainWindow(QMainWindow):
         self._graph_editor = self.graph_editor
         self.bottom_tabs.addTab(self.photos_panel, "Photos")
         self.bottom_tabs.addTab(self.graph_editor, "Graph")
+        self.markers_panel = markers_ui.MarkersPanel()
+        self.markers_panel.import_requested.connect(self._import_markers)
+        self.markers_panel.add_requested.connect(self._add_marker)
+        self.markers_panel.remove_requested.connect(self._remove_markers)
+        self.markers_panel.place_requested.connect(self._place_marker)
+        self.markers_panel.update_requested.connect(lambda: self._update_gcp(commit=True))
+        self.markers_panel.optimize_requested.connect(self._optimize_cameras)
+        self.markers_panel.export_requested.connect(self._export_marker_errors)
+        self.markers_panel.edited.connect(self._edit_marker)
+        self.bottom_tabs.addTab(self.markers_panel, "Control")
+        self._gcp_results: dict[str, gcp.MarkerResult] = {}
+        self._gcp_cameras_cache: tuple[str, gcp.Cameras] | None = None
         self.bottom_tabs.addTab(self.quality_panel, "Quality")
         self.bottom_tabs.addTab(self.precision_panel, "Precision")
         self.bottom_tabs.addTab(self.console_panel, "Console")
@@ -238,6 +251,11 @@ class MainWindow(QMainWindow):
         self.photos_panel.details_shown.connect(self._fill_photo_stats)
         self.viewport.camera_clicked.connect(self._on_camera_clicked)
         self.workspace_panel.display_mode_requested.connect(self._set_display_mode)
+        self.workspace_panel.chunk_activated.connect(self._activate_chunk)
+        self.workspace_panel.chunk_add_requested.connect(self._add_chunk)
+        self.workspace_panel.chunk_rename_requested.connect(self._rename_chunk)
+        self.workspace_panel.chunk_duplicate_requested.connect(self._duplicate_chunk)
+        self.workspace_panel.chunk_remove_requested.connect(self._remove_chunk)
         panel = self.materials_panel
         panel.detect_requested.connect(self._detect_materials)
         panel.classify_requested.connect(self._reclassify_materials)
@@ -416,16 +434,30 @@ class MainWindow(QMainWindow):
                                    tip="GeoTIFF with world file (.tfw) and projection (.prj)")
         self.act_export_ortho = make("Export Orthomosaic…", lambda: self._export_map("ortho"),
                                      tip="GeoTIFF with world file (.tfw) and projection (.prj)")
+        self.act_report = make("Accuracy Report…", self._export_report,
+                               tip="PDF as Metashape's processing report: survey data, image overlap, camera "
+                                   "calibration, camera and ground control errors, products, processing steps")
+        self.act_export_points = make("Export Points…", self._export_points,
+                                      tip="The dense cloud or tie points in map coordinates: LAS / LAZ (with the "
+                                          "coordinate system), PLY, XYZ")
+        self.act_export_tiles = make("Export Tiled Model…", self._export_tiles,
+                                     tip="The textured model as Cesium 3D Tiles (levels of detail, georeferenced): "
+                                         "for CesiumJS, Cesium ion, QGIS, Unreal / Unity")
         self.unimplemented_workflow = [
-            make(label, tip=not_yet, enabled=False) for label in ("Build Tiled Model…", "Build Panorama…")
+            self.act_export_tiles, make("Build Panorama…", tip=not_yet, enabled=False)
         ]
-        self.unimplemented_chunks = [
-            make(label, tip=not_yet, enabled=False) for label in ("Align Chunks…", "Merge Chunks…")
-        ]
+        self.act_add_chunk = make("Add Chunk", self._add_chunk, tip="A new, empty chunk (made active)")
+        self.act_align_chunks = make("Align Chunks…", self._align_chunks,
+                                     tip="Put chunks in one frame: by shared photos, markers or georeference")
+        self.act_merge_chunks = make("Merge Chunks…", self._merge_chunks,
+                                     tip="A new chunk from aligned chunks: photos, one alignment, dense clouds, "
+                                         "markers")
+        self.unimplemented_chunks = [self.act_add_chunk, self.act_align_chunks, self.act_merge_chunks]
         self.act_batch = make("Batch Process…", self._batch_process, icon_name="batch",
                               tip="Run a list of jobs (align, dense cloud, model, texture, DEM, "
                                   "orthomosaic, export…) unattended")
-        self.act_optimize = make("Optimize Cameras…", tip=not_yet, enabled=False)
+        self.act_optimize = make("Optimize Cameras…", lambda: self._optimize_cameras(),
+                                 tip="Adjust cameras and calibration with the control markers (Control tab)")
         self.act_refine = make("Refine Mesh…", tip=not_yet, enabled=False)
 
         # Edit
@@ -595,7 +627,8 @@ class MainWindow(QMainWindow):
         file_menu.addActions([self.act_import_photos, self.act_add_folder])
         file_menu.addSeparator()
         file_menu.addAction(self.act_export_blender)
-        file_menu.addActions([self.act_export_dem, self.act_export_ortho])
+        file_menu.addActions([self.act_export_points, self.act_export_tiles, self.act_export_dem,
+                              self.act_export_ortho, self.act_report])
         file_menu.addSeparator()
         file_menu.addActions([self.act_export_flow, self.act_replay_flow])
         file_menu.addSeparator()
@@ -2741,6 +2774,17 @@ class MainWindow(QMainWindow):
         self.act_show_map.setEnabled(has_dem or has_ortho)
         self.act_export_dem.setEnabled(has_dem)
         self.act_export_ortho.setEnabled(has_ortho)
+        self.act_report.setEnabled(self._gcp_model(chunk) is not None)
+        self.act_export_points.setEnabled(chunk is not None and (chunk.id in self._dense_clouds
+                                                                 or chunk.id in self._sparse_clouds))
+        self.act_export_tiles.setEnabled(chunk is not None and chunk.texture_status == ReconstructionStatus.BUILT
+                                         and bool(chunk.texture_dir)
+                                         and (Path(chunk.texture_dir or "") / "viewport.npz").is_file())
+        self.act_optimize.setEnabled(self._gcp_model(chunk) is not None and bool(chunk.markers))
+        several = self.project is not None and len(self.project.manifest.chunks) > 1
+        self.act_add_chunk.setEnabled(self.project is not None)
+        self.act_align_chunks.setEnabled(several)
+        self.act_merge_chunks.setEnabled(several)
         self.act_orthomosaics.setEnabled(chunk is not None and bool(self._ortho_entries(chunk)))
         self.act_floor_plan.setEnabled(has_dense)
 
@@ -3293,6 +3337,546 @@ class MainWindow(QMainWindow):
             estimate=("ortho", estimate),
         )
 
+    def _export_points(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        from hylomorph.reconstruction import standard_export
+
+        sources = [name for name, store in (("Dense cloud", self._dense_clouds), ("Tie points", self._sparse_clouds))
+                   if chunk.id in store]
+        if not sources:
+            return
+        frame = self._map_frame(chunk)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Export Points")
+        form = QFormLayout(dialog)
+        source = QComboBox()
+        source.addItems(sources)
+        form.addRow("Points", source)
+        fmt = QComboBox()
+        fmt.addItems(standard_export.POINT_FORMATS)
+        form.addRow("Format", fmt)
+        crs = frame.crs_name + (f" (EPSG:{frame.epsg})" if frame.epsg else "")
+        form.addRow("Coordinates", QLabel(crs if frame.units == "m" else f"{crs}, no real size"))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if not dialog.exec():
+            return
+        folder = pick_folder(self, "Export points to folder")
+        if folder is None:
+            return
+        cloud = (self._dense_clouds if source.currentText() == "Dense cloud" else self._sparse_clouds)[chunk.id]
+        kind = "dense" if source.currentText() == "Dense cloud" else "tie_points"
+        path = folder / f"{chunk.name}_{kind}{standard_export.SUFFIX[fmt.currentText()]}"
+        self._run_stage("Export Points", standard_export.export_points,
+                        (cloud.xyz, cloud.rgb, cloud.normals, frame, path, fmt.currentText()),
+                        lambda written: self.statusBar().showMessage(f"Exported {written}", 20000))
+
+    def _export_tiles(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.texture_dir:
+            return
+        from hylomorph.reconstruction import standard_export
+
+        folder = pick_folder(self, "Export 3D Tiles to folder")
+        if folder is None:
+            return
+        out = folder / f"{chunk.name}_3dtiles"
+        if out.exists() and any(out.iterdir()):
+            answer = QMessageBox.question(self, "Export Tiled Model", f"{out} is not empty. Write into it anyway?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self._run_stage("Export Tiled Model", standard_export.export_tiles,
+                        (Path(chunk.texture_dir), self._map_frame(chunk), None, out), self._on_tiles_exported)
+
+    def _on_tiles_exported(self, result) -> None:
+        where = "georeferenced" if result.georeferenced else "local coordinates (no map system)"
+        logger.info("3D Tiles: %d tiles, %d levels, %d faces, %s, in %s", result.tiles, result.depth + 1,
+                    result.faces, where, result.folder)
+        self.statusBar().showMessage(f"3D Tiles written to {result.folder} ({result.tiles} tiles, {where})", 20000)
+
+    def _export_report(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        model = self._gcp_model(chunk)
+        if model is None:
+            return
+        folder = pick_folder(self, "Save the accuracy report in folder")
+        if folder is None:
+            return
+        from hylomorph.core import accuracy
+        from hylomorph.ui import accuracy_report
+
+        path = folder / f"{chunk.name}_report.pdf"
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            data = accuracy.gather(self.project.name, chunk, model, self._map_frame(chunk))
+            accuracy_report.write_pdf(data, path, f"{chunk.name} — Accuracy Report")
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Accuracy Report", f"Could not write the report: {exc}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        logger.info("Accuracy report written to %s", path)
+        self.statusBar().showMessage(f"Report saved: {path}", 20000)
+
+    # -- chunks ------------------------------------------------------------------
+
+    def _chunk_busy(self, title: str) -> bool:
+        if self._stage_thread is not None:
+            QMessageBox.information(self, title, "Wait for the running stage to finish.")
+            return True
+        return False
+
+    def _add_chunk(self) -> None:
+        if self.project is None or self._chunk_busy("Add Chunk"):
+            return
+        from hylomorph.core.chunk import Chunk
+
+        taken = {c.name for c in self.project.manifest.chunks.values()}
+        n = len(taken) + 1
+        while f"Chunk {n}" in taken:
+            n += 1
+        chunk = Chunk(name=f"Chunk {n}")
+        self.project.manifest.chunks[chunk.id] = chunk
+        self.project.manifest.active_chunk_id = chunk.id
+        self._commit(f"Add {chunk.name}")
+        self._refresh_all()
+
+    def _activate_chunk(self, chunk_id: str) -> None:
+        if self.project is None or chunk_id == self.project.manifest.active_chunk_id:
+            return
+        if self._chunk_busy("Chunks") or chunk_id not in self.project.manifest.chunks:
+            return
+        self.project.manifest.active_chunk_id = chunk_id
+        self.project.dirty = True
+        self._refresh_all()
+        self.statusBar().showMessage(f"Active chunk: {self.project.active_chunk.name}", 5000)
+
+    def _rename_chunk(self, chunk_id: str) -> None:
+        chunk = self.project.manifest.chunks.get(chunk_id) if self.project else None
+        if chunk is None:
+            return
+        name, ok = QInputDialog.getText(self, "Rename Chunk", "Name:", text=chunk.name)
+        if ok and name.strip() and name.strip() != chunk.name:
+            chunk.name = name.strip()
+            self._commit(f"Rename chunk to {chunk.name}")
+            self._refresh_all()
+
+    def _duplicate_chunk(self, chunk_id: str) -> None:
+        chunk = self.project.manifest.chunks.get(chunk_id) if self.project else None
+        if chunk is None or self._chunk_busy("Duplicate Chunk"):
+            return
+        copy = chunk.model_copy(deep=True, update={"id": uuid4().hex[:8], "name": f"{chunk.name} copy"})
+        copy.chunk_alignment = None
+        self.project.manifest.chunks[copy.id] = copy
+        self.project.manifest.active_chunk_id = copy.id
+        self._commit(f"Duplicate {chunk.name}")
+        self._refresh_all()
+
+    def _remove_chunk(self, chunk_id: str) -> None:
+        manifest = self.project.manifest if self.project else None
+        chunk = manifest.chunks.get(chunk_id) if manifest else None
+        if chunk is None or self._chunk_busy("Remove Chunk"):
+            return
+        if len(manifest.chunks) == 1:
+            QMessageBox.information(self, "Remove Chunk", "A project keeps at least one chunk.")
+            return
+        answer = QMessageBox.question(self, "Remove Chunk", f"Remove “{chunk.name}” from the project? "
+                                      "(Undo brings it back; its files stay until Free Disk Space.)")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        manifest.chunks.pop(chunk_id)
+        if manifest.active_chunk_id == chunk_id:
+            manifest.active_chunk_id = next(iter(manifest.chunks))
+        self._commit(f"Remove {chunk.name}")
+        self._refresh_all()
+
+    def _chunk_rows(self, note) -> list[tuple[str, str, str, bool]]:
+        rows = []
+        for chunk in self.project.manifest.chunks.values():
+            text, ok = note(chunk)
+            rows.append((chunk.id, chunk.name, text, ok))
+        return rows
+
+    def _align_chunks(self) -> None:
+        if self.project is None or self._chunk_busy("Align Chunks"):
+            return
+        from hylomorph.core import merge
+        from hylomorph.ui import chunks_dialogs
+
+        def note(chunk) -> tuple[str, bool]:
+            aligned = self._gcp_model(chunk) is not None
+            return (f"{chunk.camera_count_aligned} cameras" if aligned else "not aligned"), aligned
+
+        choice = chunks_dialogs.ask_align_chunks(self, self._chunk_rows(note), self.project.manifest.active_chunk_id)
+        if choice is None or not choice["chunks"]:
+            return
+        chunks = self.project.manifest.chunks
+        reference = chunks[choice["reference"]]
+        lines, done = [], 0
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ref_frame = self._map_frame(reference) if choice["method"] == "Georeference" else None
+            for chunk_id in choice["chunks"]:
+                other = chunks[chunk_id]
+                try:
+                    if choice["method"] == "Cameras":
+                        result = merge.align_by_cameras(reference, other)
+                    elif choice["method"] == "Markers":
+                        result = merge.align_by_markers(reference, other)
+                    else:
+                        poses = sfm.load_alignment(Path(other.sparse_model_dir))[1]
+                        frame = mapping.map_frame(other, poses, self.viewport.display_transform())
+                        result = merge.align_by_georeference(reference, other, ref_frame, frame)
+                except (ValueError, OSError, RuntimeError) as exc:
+                    lines.append(f"✗ {other.name}: {exc}")
+                    continue
+                other.chunk_alignment = result.to_json()
+                done += 1
+                unit = "m" if reference.metres_per_unit else "units"
+                rms = result.rms * (reference.metres_per_unit or 1.0)
+                lines.append(f"✓ {other.name}: scale {result.scale:.4g}, {result.pairs} pairs, RMS {rms:.3g} {unit}")
+        finally:
+            QApplication.restoreOverrideCursor()
+        reference.chunk_alignment = merge.identity(reference.id, reference.sparse_model_dir).to_json()
+        if done:
+            self._commit(f"Align Chunks to {reference.name}")
+        logger.info("Align Chunks (%s) to %s:\n%s", choice["method"], reference.name, "\n".join(lines))
+        QMessageBox.information(self, "Align Chunks", f"Reference: {reference.name}\n\n" + "\n".join(lines))
+        self._update_action_states()
+
+    def _merge_chunks(self) -> None:
+        if self.project is None or self._chunk_busy("Merge Chunks"):
+            return
+        from hylomorph.core import merge
+        from hylomorph.ui import chunks_dialogs
+
+        chunks = self.project.manifest.chunks
+
+        def current(chunk) -> merge.ChunkAlignment | None:
+            data = chunk.chunk_alignment
+            if not data or data.get("model_dir") != str(chunk.sparse_model_dir) or not self._gcp_model(chunk):
+                return None
+            return merge.ChunkAlignment.from_json(data)
+
+        def note(chunk) -> tuple[str, bool]:
+            align = current(chunk)
+            if align is None:
+                return "not aligned (Align Chunks)", False
+            if align.reference == chunk.id:
+                return "reference", True
+            ref = chunks.get(align.reference)
+            return f"aligned to {ref.name if ref else '?'} by {align.method.lower()}", ref is not None
+
+        choice = chunks_dialogs.ask_merge_chunks(self, self._chunk_rows(note), "Merged Chunk")
+        if choice is None:
+            return
+        picked = [chunks[i] for i in choice["chunks"]]
+        aligns = {c.id: current(c) for c in picked}
+        references = {a.reference for a in aligns.values() if a is not None}
+        if len(picked) < 2 or len(references) != 1:
+            QMessageBox.information(self, "Merge Chunks", "Choose two chunks or more aligned to one reference.")
+            return
+        ref_id = references.pop()
+        if ref_id not in aligns:
+            aligns[ref_id] = merge.identity(ref_id, chunks[ref_id].sparse_model_dir)
+            picked.insert(0, chunks[ref_id])
+        picked.sort(key=lambda c: c.id != ref_id)  # the reference first
+        self._run_stage("Merge Chunks", merge.merge,
+                        (picked, aligns, self.project.processing_dir, choice["name"], choice["dense"]),
+                        self._on_chunks_merged)
+
+    def _on_chunks_merged(self, result) -> None:
+        chunk = result.chunk
+        self.project.manifest.chunks[chunk.id] = chunk
+        self.project.manifest.active_chunk_id = chunk.id
+        logger.info("Merged chunk %s: %d photos, %d cameras, %d tie points, %d dense points, %d markers",
+                    chunk.name, result.images, result.cameras, result.tie_points, result.dense_points,
+                    result.markers)
+        self._commit("Merge Chunks")
+        self._refresh_all()
+
+    # -- ground control --------------------------------------------------------
+
+    def _gcp_chunk(self):
+        return self.project.active_chunk if self.project else None
+
+    @staticmethod
+    def _gcp_model(chunk) -> str | None:
+        if chunk is None or not chunk.sparse_model_dir or chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
+            return None
+        return chunk.sparse_model_dir
+
+    def _gcp_cameras(self, chunk) -> gcp.Cameras | None:
+        model = self._gcp_model(chunk)
+        if model is None:
+            return None
+        if self._gcp_cameras_cache is None or self._gcp_cameras_cache[0] != model:
+            self._gcp_cameras_cache = (model, gcp.Cameras(chunk, model))
+        return self._gcp_cameras_cache[1]
+
+    def _markers(self, chunk) -> list[gcp.Marker]:
+        return [gcp.Marker.from_json(m) for m in chunk.markers] if chunk is not None else []
+
+    def _sync_markers(self) -> None:
+        """Table from the chunk; errors from its fit (recomputed when the
+        fit belongs to another alignment or the markers changed)."""
+        chunk = self._gcp_chunk()
+        markers = self._markers(chunk)
+        fit = None
+        if chunk is not None and chunk.gcp_fit and chunk.gcp_fit.get("model_dir") == chunk.sparse_model_dir:
+            fit = gcp.GcpFit.from_json(chunk.gcp_fit)
+            self._gcp_results = {r["id"]: gcp.MarkerResult(**r) for r in fit.results}
+        else:
+            self._gcp_results = {}
+        crs = gcp.crs_label((chunk.marker_crs or {}).get("epsg")) if chunk is not None and chunk.markers else ""
+        note = ""
+        if chunk is not None and chunk.gcp_fit and fit is None and self._gcp_model(chunk):
+            note = "The alignment changed since the last fit: press Update."
+        self.markers_panel.set_data(markers, self._gcp_results, fit, crs, self._gcp_model(chunk) is not None, note)
+        drawn = []
+        for m in markers:
+            r = self._gcp_results.get(m.id)
+            if r is not None and r.triangulated is not None:
+                colour = (0.2, 0.85, 0.45, 1.0) if m.kind == gcp.CONTROL else (0.3, 0.6, 1.0, 1.0)
+                drawn.append((np.asarray(r.triangulated), m.label, colour if m.enabled else (0.6, 0.6, 0.6, 1.0)))
+        self.viewport.set_markers(drawn)
+
+    def _store_markers(self, chunk, markers: list[gcp.Marker]) -> None:
+        chunk.markers = [m.to_json() for m in markers]
+
+    def _update_gcp(self, commit: bool = True, label: str = "Update ground control") -> None:
+        chunk = self._gcp_chunk()
+        cams = self._gcp_cameras(chunk)
+        if chunk is None or cams is None:
+            return
+        markers = self._markers(chunk)
+        located = {m.id: cams.locate(m) for m in markers}
+        crs = chunk.marker_crs or {}
+        fit, _results = gcp.fit(markers, located, crs.get("epsg"), crs.get("name") or gcp.crs_label(None),
+                                chunk.sparse_model_dir)
+        chunk.gcp_fit = fit.to_json() if fit is not None else None
+        if fit is not None:
+            chunk.metres_per_unit = fit.scale
+            chunk.scale_source = f"GCP ({fit.control_count} control markers, {fit.control_rmse[3]:.3f} m RMSE)"
+            logger.info("Ground control: %d control markers, RMSE %.3f m%s", fit.control_count, fit.control_rmse[3],
+                        f"; checkpoints RMSE {fit.check_rmse[3]:.3f} m" if fit.check_rmse else "")
+        if commit:
+            self._commit(label)
+        self._sync_markers()
+        self._update_action_states()
+
+    def _import_markers(self) -> None:
+        chunk = self._gcp_chunk()
+        if chunk is None:
+            return
+        path = pick_file(self, "Import Markers", "Coordinates", ("*.csv", "*.txt"))
+        if path is None:
+            return
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as exc:
+            QMessageBox.warning(self, "Import Markers", f"Could not read {path}: {exc}")
+            return
+        rows = gcp.parse_csv(text)
+        if not rows:
+            QMessageBox.warning(self, "Import Markers", "No rows of label, X, Y, Z found in the file.")
+            return
+        first = rows[0]
+        choice = markers_ui.ask_import(self, len(rows), f"{first[0]}: {first[1]:g}, {first[2]:g}, {first[3]:g}")
+        if choice is None:
+            return
+        epsg = choice["epsg"]
+        converted = []
+        for label, a, b, c, accuracy in rows:
+            if choice["crs"] == "geographic":
+                x, y, z, epsg = gcp.geographic_to_utm(a, b, c)
+            else:
+                x, y, z = a, b, c
+            converted.append((label, [x, y, z], accuracy))
+        old = chunk.marker_crs or {}
+        if chunk.markers and old.get("epsg") != epsg:
+            answer = QMessageBox.question(
+                self, "Import Markers",
+                f"The chunk's markers are in {gcp.crs_label(old.get('epsg'))}; these are in {gcp.crs_label(epsg)}. "
+                "Replace all markers' coordinates system (existing coordinates are kept as they are)?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        markers = self._markers(chunk)
+        by_label = {m.label: m for m in markers}
+        added = updated = 0
+        for label, xyz, accuracy in converted:
+            if label in by_label:
+                by_label[label].position = xyz
+                by_label[label].accuracy = accuracy
+                updated += 1
+            else:
+                markers.append(gcp.Marker(uuid4().hex[:10], label, choice["kind"], xyz, accuracy, True, {}))
+                added += 1
+        self._store_markers(chunk, markers)
+        chunk.marker_crs = {"epsg": epsg, "name": gcp.crs_label(epsg)}
+        self._commit(f"Import {added + updated} markers")
+        self.bottom_tabs.setCurrentWidget(self.markers_panel)
+        self._sync_markers()
+        guided = " Place them on the photos (guided: where the GPS puts them)." if self._marker_frame(chunk) else ""
+        self.statusBar().showMessage(f"Markers: {added} added, {updated} updated.{guided}", 15000)
+
+    def _add_marker(self) -> None:
+        chunk = self._gcp_chunk()
+        if chunk is None:
+            return
+        markers = self._markers(chunk)
+        taken = {m.label for m in markers}
+        n = len(markers) + 1
+        while f"point {n}" in taken:
+            n += 1
+        markers.append(gcp.Marker(uuid4().hex[:10], f"point {n}", gcp.CONTROL, None, None, True, {}))
+        self._store_markers(chunk, markers)
+        self._commit("Add marker")
+        self._sync_markers()
+        self.markers_panel.select(markers[-1].id)
+
+    def _remove_markers(self, ids: list[str]) -> None:
+        chunk = self._gcp_chunk()
+        if chunk is None or not ids:
+            return
+        self._store_markers(chunk, [m for m in self._markers(chunk) if m.id not in ids])
+        if self._gcp_model(chunk):
+            self._update_gcp(commit=False)
+        self._commit(f"Remove {len(ids)} marker(s)")
+        self._sync_markers()
+
+    def _edit_marker(self, marker_id: str, name: str, value) -> None:
+        chunk = self._gcp_chunk()
+        if chunk is None:
+            return
+        markers = self._markers(chunk)
+        marker = next((m for m in markers if m.id == marker_id), None)
+        if marker is None:
+            return
+        if value == "invalid":
+            self._sync_markers()
+            return
+        if name in ("x", "y", "z"):
+            axis = "xyz".index(name)
+            if value is None:  # a cleared coordinate: no surveyed position
+                marker.position = None
+            else:
+                position = list(marker.position or [0.0, 0.0, 0.0])
+                position[axis] = value
+                marker.position = position
+        else:
+            setattr(marker, name, value)
+        self._store_markers(chunk, markers)
+        if self._gcp_model(chunk) and name != "label":
+            self._update_gcp(commit=False)
+        self._commit(f"Edit marker {marker.label}")
+        self._sync_markers()
+
+    def _marker_frame(self, chunk) -> mapping.MapFrame | None:
+        """A georeferenced frame in the markers' system, to put surveyed
+        coordinates in the cloud before any placement (guided placement)."""
+        if chunk is None or not self._gcp_model(chunk):
+            return None
+        frame = self._map_frame(chunk)
+        epsg = (chunk.marker_crs or {}).get("epsg")
+        if frame.epsg is None or epsg is None or frame.epsg != epsg:
+            gcp_frame = mapping.gcp_frame(chunk)
+            return gcp_frame
+        return frame
+
+    def _predict_marker(self, chunk, marker: gcp.Marker) -> dict[str, tuple[float, float]]:
+        cams = self._gcp_cameras(chunk)
+        if cams is None:
+            return {}
+        point, _err = cams.locate(marker)
+        if point is None and marker.position is not None:
+            frame = self._marker_frame(chunk)
+            if frame is not None:
+                point = frame.to_cloud(np.asarray([marker.position], dtype=np.float64))[0]
+        return cams.suggest(point) if point is not None else {}
+
+    def _place_marker(self, marker_id: str) -> None:
+        chunk = self._gcp_chunk()
+        if chunk is None or self._gcp_cameras(chunk) is None:
+            return
+        marker = next((m for m in self._markers(chunk) if m.id == marker_id), None)
+        if marker is None:
+            return
+        changed = []
+
+        def on_change(image_id: str, xy: list[float] | None) -> gcp.Marker:
+            markers = self._markers(chunk)
+            current = next(m for m in markers if m.id == marker_id)
+            if xy is None:
+                current.projections.pop(image_id, None)
+            else:
+                current.projections[image_id] = [float(xy[0]), float(xy[1])]
+            self._store_markers(chunk, markers)
+            changed.append(image_id)
+            self._update_gcp(commit=False)
+            return current
+
+        dialog = markers_ui.PlacementDialog(self, marker, markers_ui.photo_list(chunk),
+                                            lambda m: self._predict_marker(chunk, m), on_change)
+        dialog.exec()
+        if changed:
+            self._commit(f"Place marker {marker.label}")
+            self._sync_markers()
+
+    def _optimize_cameras(self) -> None:
+        chunk = self._gcp_chunk()
+        if chunk is None or self._gcp_model(chunk) is None:
+            return
+        self._update_gcp(commit=False)
+        if not chunk.gcp_fit:
+            QMessageBox.information(self, "Optimize Cameras",
+                                    f"Place at least {gcp.MIN_CONTROL} control markers with coordinates on two "
+                                    "photos or more each, then try again.")
+            return
+        fit = gcp.GcpFit.from_json(chunk.gcp_fit)
+        out = Path(chunk.alignment_dir or self.project.processing_dir) / f"sparse_{self._version_name('edit_gcp')}"
+        self._gcp_before = (fit.control_rmse, fit.check_rmse)
+        self._run_stage("Optimize Cameras", gcp.optimize_cameras, (chunk, chunk.sparse_model_dir, out, fit),
+                        self._on_cameras_optimized)
+
+    def _on_cameras_optimized(self, result) -> None:
+        out, info = result
+        chunk = self._gcp_chunk()
+        if chunk is None:
+            return
+        chunk.sparse_model_dir = str(out)
+        self._load_saved_results()
+        self._update_gcp(commit=False)
+        fit = gcp.GcpFit.from_json(chunk.gcp_fit) if chunk.gcp_fit else None
+        before = getattr(self, "_gcp_before", (None, None))
+        if fit is not None:
+            text = f"Control RMSE {before[0][3]:.3f} → {fit.control_rmse[3]:.3f} m"
+            if fit.check_rmse and before[1]:
+                text += f", checkpoints {before[1][3]:.3f} → {fit.check_rmse[3]:.3f} m"
+            logger.info("Optimize Cameras: %s; markers seen %.2f → %.2f px", text,
+                        info["marker_error_before_px"], info["marker_error_after_px"])
+            self.statusBar().showMessage(f"Cameras optimized. {text}", 20000)
+        self._commit("Optimize Cameras")
+        self._refresh_all()
+        self.bottom_tabs.setCurrentWidget(self.markers_panel)
+
+    def _export_marker_errors(self) -> None:
+        chunk = self._gcp_chunk()
+        if chunk is None or not chunk.markers:
+            return
+        folder = pick_folder(self, "Export marker errors to folder")
+        if folder is None:
+            return
+        markers = self._markers(chunk)
+        results = [self._gcp_results.get(m.id) or gcp.MarkerResult(m.id, m.label, m.kind, None, None, None, None,
+                                                                   len(m.projections)) for m in markers]
+        path = gcp.export_errors_csv(results, folder / f"{chunk.name}_markers.csv")
+        self.statusBar().showMessage(f"Exported {path}", 15000)
+
     def _show_floor_plan(self) -> None:
         """The plan window, on the dense cloud in the map frame (prepared
         once per cloud: voxel grid and normals)."""
@@ -3477,7 +4061,7 @@ class MainWindow(QMainWindow):
             return
         chunk = self.project.active_chunk if self.project else None
         dem_dir = self._map_dir(chunk, "dem") if entry.get("view", "Top") == "Top" else None
-        viewer = maps.MapViewer(self, dem_dir, path)
+        viewer = maps.MapViewer(self, dem_dir, path, pick_folder, chunk.name if chunk else "map")
         viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         viewer.show()
 
@@ -3529,7 +4113,7 @@ class MainWindow(QMainWindow):
         if dem_dir is None and ortho_dir is None:
             QMessageBox.information(self, "Map", "Build a DEM (Workflow > Build DEM) first.")
             return
-        viewer = maps.MapViewer(self, dem_dir, ortho_dir)
+        viewer = maps.MapViewer(self, dem_dir, ortho_dir, pick_folder, chunk.name)
         viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         viewer.show()
 
@@ -4635,6 +5219,7 @@ class MainWindow(QMainWindow):
         finally:
             self._refreshing = False
         self._sync_graph()  # another chunk, undo, a finished stage: graph and states follow
+        self._sync_markers()
         if self._orthos_dialog is not None:
             self._orthos_dialog.set_entries(self._ortho_entries(self.project.active_chunk if self.project else None))
 

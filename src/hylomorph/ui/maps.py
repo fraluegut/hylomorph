@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSlider,
     QVBoxLayout,
@@ -378,6 +379,8 @@ class _MapView(QGraphicsView):
     def __init__(self, scene: QGraphicsScene, on_move) -> None:
         super().__init__(scene)
         self.on_move = on_move
+        self.drawing = None  # measure_tools.Drawing, set by the viewer
+        self._press = None
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -390,15 +393,51 @@ class _MapView(QGraphicsView):
 
     def mouseMoveEvent(self, event) -> None:
         super().mouseMoveEvent(event)
-        self.on_move(self.mapToScene(event.position().toPoint()))
+        point = self.mapToScene(event.position().toPoint())
+        self.on_move(point)
+        if self.drawing is not None:
+            self.drawing.move(point)
+
+    def mousePressEvent(self, event) -> None:
+        self._press = event.position().toPoint()
+        if event.button() == Qt.MouseButton.RightButton and self.drawing is not None and self.drawing.mode:
+            self.drawing.undo()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        if (event.button() == Qt.MouseButton.LeftButton and self.drawing is not None and self._press is not None
+                and (event.position().toPoint() - self._press).manhattanLength() < 4):
+            self.drawing.click(self.mapToScene(event.position().toPoint()))
+        self._press = None
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self.drawing is not None and self.drawing.mode:
+            self.drawing.finish()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if self.drawing is not None and self.drawing.mode:
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.drawing.finish()
+                return
+            if event.key() == Qt.Key.Key_Escape:
+                self.drawing.cancel()
+                return
+        super().keyPressEvent(event)
 
 
 class MapViewer(QDialog):
     """Orthomosaic and DEM in a 2D, top-down view, in map coordinates."""
 
-    def __init__(self, parent: QWidget, dem_dir: Path | None, ortho_dir: Path | None) -> None:
+    def __init__(self, parent: QWidget, dem_dir: Path | None, ortho_dir: Path | None,
+                 pick_folder=None, export_name: str = "map") -> None:
         super().__init__(parent)
         self.setWindowTitle("Map — DEM and Orthomosaic")
+        self.pick_folder = pick_folder
+        self.export_name = export_name
         self.resize(1100, 800)
         self.dem: np.ndarray | None = None
         self.dem_info: mapping.DemInfo | None = None
@@ -460,8 +499,35 @@ class MapViewer(QDialog):
         close.clicked.connect(self.close)
         controls.addWidget(close)
 
+        from hylomorph.ui import measure_tools
+
+        units = self.frame.units if self.frame is not None else "units"
+        self.drawing = measure_tools.Drawing(scene, self._measured, self.readout.setText, units)
+        self.view.drawing = self.drawing
+        tools = QHBoxLayout()
+        tools.addWidget(QLabel("Measure:"))
+        has_dem = self.dem is not None and not self.side
+        for text, tip, slot, needs_dem in (
+            ("Distance / Profile", "Draw a line: its length and the ground's profile under it",
+             lambda: self.drawing.start("line"), False),
+            ("Area / Volume", ("Draw a polygon: its area, and with the DEM its surface and the volume above and "
+             "below a base"), lambda: self.drawing.start("polygon"), False),
+            ("Contour Lines…", "Contour lines from the DEM, shown here and exported as DXF or GeoJSON",
+             self._contours, True),
+            ("Clear", "Remove the drawn lines, polygons and contours", self.drawing.clear, False),
+        ):
+            button = QPushButton(text)
+            button.setToolTip(tip if has_dem or not needs_dem else "Build a DEM (top view) first")
+            button.setEnabled(has_dem or not needs_dem)
+            button.clicked.connect(slot)
+            button.clicked.connect(lambda: self.view.setFocus())
+            tools.addWidget(button)
+        tools.addStretch(1)
+        self._tool_windows: list[QDialog] = []
+
         layout = QVBoxLayout(self)
         layout.addLayout(controls)
+        layout.addLayout(tools)
         layout.addWidget(self.view, 1)
         crs = self.frame.crs_name + (f" (EPSG:{self.frame.epsg})" if self.frame and self.frame.epsg else "") \
             if self.frame else ""
@@ -505,8 +571,55 @@ class MapViewer(QDialog):
         super().showEvent(event)
         self.fit()
 
+    # -- measurements ------------------------------------------------------------
+
+    def _save_text(self, name: str, text: str) -> None:
+        self._export(name, lambda path: path.write_text(text))
+
+    def _export(self, name: str, write) -> None:
+        folder = self.pick_folder(self, "Export to folder") if self.pick_folder else None
+        if folder is None:
+            return
+        path = Path(folder) / f"{self.export_name}_{name}"
+        try:
+            write(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Export", f"Could not write {path}: {exc}")
+            return
+        self.readout.setText(f"Saved {path}")
+
+    def _measured(self, mode: str, points: np.ndarray) -> None:
+        from hylomorph.reconstruction import measure
+        from hylomorph.ui import measure_tools
+
+        units = self.frame.units if self.frame is not None else "units"
+        has_dem = self.dem is not None and self.dem_info is not None and not self.side
+        if mode == "line":
+            if not has_dem:
+                self.readout.setText(f"Length {measure_tools.length_text(measure.polyline_length(points), units)}")
+                return
+            window = measure_tools.ProfileDialog(self, measure.profile(self.dem, self.dem_info, points), units,
+                                                 self._save_text)
+        else:
+            if not has_dem:
+                self.readout.setText(f"Area {measure_tools.area_text(measure.polygon_area(points), units)}")
+                return
+            window = measure_tools.VolumeDialog(self, self.dem, self.dem_info, points, units, self._save_text)
+        self._tool_windows.append(window)
+        window.show()
+
+    def _contours(self) -> None:
+        from hylomorph.ui import measure_tools
+
+        units = self.frame.units if self.frame is not None else "units"
+        window = measure_tools.ContoursDialog(self, self.dem, self.dem_info, units,
+                                              self.frame.epsg if self.frame else None, self.drawing.show_contours,
+                                              self._export)
+        self._tool_windows.append(window)
+        window.show()
+
     def _readout(self, point: QPointF) -> None:
-        if self.frame is None:
+        if self.frame is None or (self.drawing is not None and self.drawing.mode and self.drawing.points):
             return
         x, y = point.x(), -point.y()
         unit = self.frame.units

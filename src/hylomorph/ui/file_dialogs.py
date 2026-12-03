@@ -104,14 +104,14 @@ def _windows_initial_dir() -> str:
     return ""
 
 
-def _windows_pick_photos(title: str) -> list[Path] | None:
-    patterns = ";".join(IMAGE_PATTERNS)
+def _windows_pick_files(title: str, label: str, patterns: tuple[str, ...], multiple: bool) -> list[Path] | None:
+    joined = ";".join(patterns)
     initial = _windows_initial_dir()
     script = (
         "$d = New-Object System.Windows.Forms.OpenFileDialog\n"
         f"$d.Title = {_ps_quote(title)}\n"
-        "$d.Multiselect = $true\n"
-        f"$d.Filter = {_ps_quote(f'Images ({patterns})|{patterns}|All files (*.*)|*.*')}\n"
+        f"$d.Multiselect = ${'true' if multiple else 'false'}\n"
+        f"$d.Filter = {_ps_quote(f'{label} ({joined})|{joined}|All files (*.*)|*.*')}\n"
         + (f"$d.InitialDirectory = {_ps_quote(initial)}\n" if initial else "")
         + "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileNames }\n"
     )
@@ -119,6 +119,10 @@ def _windows_pick_photos(title: str) -> list[Path] | None:
     if lines is None:
         return None
     return [windows_to_wsl(line) for line in lines]
+
+
+def _windows_pick_photos(title: str) -> list[Path] | None:
+    return _windows_pick_files(title, "Images", tuple(IMAGE_PATTERNS), True)
 
 
 def _windows_pick_folder(title: str) -> list[Path] | None:
@@ -171,14 +175,15 @@ def _windows_sidebar_urls() -> list[QUrl]:
 # ----------------------------------------------------------------- Qt
 
 
-def _qt_dialog(parent: QWidget | None, title: str, folder: bool) -> list[Path] | None:
+def _qt_dialog(parent: QWidget | None, title: str, folder: bool, label: str = "Images",
+               patterns: tuple[str, ...] | None = None, multiple: bool = True) -> list[Path] | None:
     dialog = QFileDialog(parent, title, _last_dir())
     if folder:
         dialog.setFileMode(QFileDialog.FileMode.Directory)
         dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
     else:
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
-        dialog.setNameFilters([f"Images ({' '.join(IMAGE_PATTERNS)})", "All files (*)"])
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFiles if multiple else QFileDialog.FileMode.ExistingFile)
+        dialog.setNameFilters([f"{label} ({' '.join(patterns or IMAGE_PATTERNS)})", "All files (*)"])
     if is_wsl():
         # The Qt-drawn dialog (not the platform one) is the only kind that
         # takes custom sidebar entries; put the Windows folders there.
@@ -200,6 +205,17 @@ def pick_photos(parent: QWidget | None, title: str = "Add Photos") -> list[Path]
     if paths:
         _remember_dir(paths[0].parent)
     return paths or []
+
+
+def pick_file(parent: QWidget | None, title: str, label: str, patterns: tuple[str, ...]) -> Path | None:
+    """Ask for one file of the given kind ("*.csv", …); None if cancelled."""
+    paths = _windows_pick_files(title, label, patterns, False) if _powershell() else None
+    if paths is None:
+        paths = _qt_dialog(parent, title, folder=False, label=label, patterns=patterns, multiple=False)
+    if not paths:
+        return None
+    _remember_dir(paths[0].parent)
+    return paths[0]
 
 
 def pick_folder(parent: QWidget | None, title: str = "Add Folder") -> Path | None:

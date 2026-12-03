@@ -153,9 +153,10 @@ def prepare(xyz: np.ndarray, frame, camera_centres: np.ndarray | None = None, pr
     plane = frame.to_plane(xyz)
     say(f"Preparing {len(plane):,} points…")
     rng = np.random.default_rng(0)
-    sample = plane[rng.choice(len(plane), min(len(plane), 20000), replace=False)]
-    tree = o3d.geometry.KDTreeFlann(_cloud(sample))
-    d = [math.sqrt(tree.search_knn_vector_3d(p, 2)[2][1]) for p in sample[:4000]]
+    # Neighbour distances in the whole cloud (a subsample would be sparser).
+    tree = o3d.geometry.KDTreeFlann(_cloud(plane))
+    sample = plane[rng.choice(len(plane), min(len(plane), 4000), replace=False)]
+    d = [math.sqrt(tree.search_knn_vector_3d(p, 2)[2][1]) for p in sample]
     spacing = float(np.median(d)) * 1.5 if d else 0.01
     voxel = spacing
     points = _voxelize(plane, voxel)

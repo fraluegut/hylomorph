@@ -162,6 +162,17 @@ class Chunk(BaseModel):
     #: drops it here, undoably): {"id", "name", "view", "path", "created",
     #: "format", "resolution", "units", "bytes"}. ortho_path is the last.
     orthomosaics: list[dict] = Field(default_factory=list)
+    #: Ground control and check points (core.gcp.Marker JSON): surveyed
+    #: coordinates and placements in the photos.
+    markers: list[dict] = Field(default_factory=list)
+    #: Coordinate system of the markers: {"epsg": int | None, "name": str}.
+    marker_crs: dict | None = None
+    #: Similarity fitted on the control markers (core.gcp.GcpFit JSON), for
+    #: the alignment in its "model_dir"; it replaces the photos' GPS.
+    gcp_fit: dict | None = None
+    #: Align Chunks: the similarity into the reference chunk's frame
+    #: (core.merge.ChunkAlignment JSON), for the alignment in "model_dir".
+    chunk_alignment: dict | None = None
     #: Processing record: one entry per stage or edit that led to the
     #: current state (see core.provenance), kept with the chunk so undo
     #: rewinds it too.

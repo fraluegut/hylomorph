@@ -326,6 +326,31 @@ the GeoTIFF in a GIS to see it at full resolution.
 - Current view (oblique), JPEG: 35 s, 2.2 MB (estimate 2.7 MB).
 - Top view, PNG, 5 cm: 69 s, 15.6 MB (estimate 16.7 MB).
 
+## Measurements: profiles, areas, volumes, contour lines
+
+In the map view (*Show Map…*, or opening an orthomosaic), the *Measure*
+row draws on the map: click adds a point, double-click or Enter
+finishes, right-click takes the last point back, Esc cancels; drag still
+pans.
+
+- *Distance / Profile*: a polyline's length, and with a DEM the profile
+  under it (chart with a hover readout, length over the ground, climb and
+  descent, slope), exported as CSV.
+- *Area / Volume*: a polygon's area and perimeter; with a DEM its area
+  over the ground and the volume above (cut) and below (fill) a base: a
+  plane fitted to the heights along the outline (a stockpile on sloping
+  ground), their mean, the lowest of them or a typed level. It warns when
+  part of the polygon has no heights. Exported as CSV.
+- *Contour Lines…*: every interval (a round value is proposed), every
+  n-th line major, after smoothing the DEM a few cells; drawn on the map
+  and exported as DXF (3D polylines at their heights, layers
+  CONTOUR_MAJOR / CONTOUR_MINOR) or GeoJSON (with the EPSG). Marching
+  squares on the DEM (averaged to at most 2 M cells), lines simplified.
+
+Checked against shapes with known answers (a 78.5 m³ cone on a tilted
+ground: within 1 %); on the test site's DEM (4221 × 2761 cells) a volume
+takes 0.7 s and contours 0.4 s.
+
 ## Floor plan
 
 *Tools > Floor Plan…* cuts the dense cloud with a horizontal plane and
@@ -354,6 +379,9 @@ result before exporting.
 
 The cloud must be fine enough to show walls: points a few centimetres
 apart (a *Medium* or *High* dense cloud). The window warns when it is not.
+It is meant for buildings scanned around and inside; a drone survey from
+above sees few wall faces, and on sloping ground one cut height does not
+suit the whole site: set the region box to one building.
 
 ## Batch Process
 
@@ -505,6 +533,107 @@ flow id. The results differed by:
 | Tie points | 0.4 % |
 | Dense points | 0.2 % |
 | Model faces | 0.2 % |
+
+## Ground control points and checkpoints
+
+The *Control* tab (bottom dock) ties the model to surveyed points, as
+Metashape's Reference pane: a drone's GPS puts it within metres, ground
+control within centimetres.
+
+- *Import…* reads a CSV (or text) of label, X, Y, Z[, accuracy]: comma,
+  semicolon, tab or spaces; headers and `#` comments skipped; decimal
+  commas with `;`. Coordinates are projected (an EPSG code: UTM, ETRS89…),
+  WGS 84 latitude/longitude/height (converted to UTM) or local metres.
+- *Place on Photos…* opens the photos that see the marker. Placement is
+  guided: when the photos have GPS, the surveyed coordinates already show
+  where the marker should be (a dashed ring; ~3 px off on the test site),
+  and after two placements the model itself predicts it on the rest.
+  Click places, right-click removes, wheel zooms.
+- Each marker is a *control* marker (fixes the model) or a *checkpoint*
+  (only measured: the honest accuracy). Double-click the type to switch;
+  untick to leave a marker out.
+- *Update* triangulates every marker from its placements, fits the model
+  to the control markers (scale, rotation, position) and fills the table:
+  error in X, Y, Z and total (m) and in photo pixels, with the control and
+  checkpoint RMSE under it. The fit then gives the model its real size
+  and the map system: DEMs and orthomosaics come out in the markers'
+  coordinates (EPSG) instead of the GPS.
+- *Optimize Cameras* adjusts the camera poses and calibration (focal,
+  principal point, distortion) with the control markers held at their
+  surveyed positions, weighted as Metashape's defaults (placement 0.5 px
+  against tie points 1 px). It removes the bending ("doming") a GPS-only
+  alignment can keep. It writes a new alignment version (undo goes back);
+  rebuild the dense cloud on it for the best accuracy.
+- *Export Errors…* writes the table as CSV. Markers are drawn in the 3D
+  view (green control, blue checkpoints).
+
+Tested on the 154-photo drone site with eight simulated markers (tie
+points with 1 cm survey noise and 0.4 px placement noise): control RMSE
+2.4 cm, checkpoints 3.2 cm. With sixteen markers and the camera distortion deliberately
+spoiled (k1 + 0.05, cameras re-adjusted to it) the checkpoints went from
+2.5 cm to 0.9 cm after *Optimize Cameras*, the same as the unspoiled
+model; it takes ~5 s.
+
+## Several chunks: align and merge
+
+A project holds several chunks (two flights, two days, inside and
+outside). In the Workspace tree the active chunk is in bold; double-click
+a chunk to make it active, right-click to add, rename, duplicate or
+remove one (all undoable). *Workflow > Add Chunk* adds an empty one.
+
+- *Align Chunks…* puts chunks in a reference chunk's frame (scale,
+  rotation, shift) from photos both aligned (the same files), markers
+  with the same label placed in both, or their georeference when both
+  are in one map system. Pairs far off are left out of the fit; the RMS
+  of the rest is shown.
+- *Merge Chunks…* makes a new chunk: every photo once, one alignment (the
+  cameras and tie points of all in the reference frame, a photo aligned
+  in several chunks kept from the first), the dense clouds together and
+  the markers joined by label. DEM, orthomosaic, model and texture are
+  then built on it as on any chunk.
+
+Tested by splitting the 154-photo site into two overlapping chunks
+(photos 1–100 and 61–154) aligned separately: aligned by cameras, the 34
+photos both aligned fit with 2.7 mm RMS (by georeference the scale
+differs 0.5 %, the GPS's own error); the merged chunk has 121 cameras and
+42,701 tie points at 0.32 px.
+
+## Export: LAS / LAZ, PLY, XYZ, 3D Tiles
+
+- *File > Export Points…*: the dense cloud or the tie points in map
+  coordinates (ground control or GPS map system, else the upright local
+  frame) as LAS 1.2 (millimetre steps, RGB, the EPSG as GeoKeys and a
+  `.prj`), LAZ (compressed: 660 k points in 0.5 s, 4.9 MB), PLY (double
+  precision, normals) or XYZ text.
+- *File > Export Tiled Model…*: the textured model as Cesium 3D Tiles 1.1:
+  a quadtree of glTF tiles, leaves with the full mesh and the texture
+  (one JPEG shared by all tiles), parents simplified with the colours
+  baked; `tileset.json` placed on the globe (ECEF) when the model is in
+  UTM, local otherwise. Opens in CesiumJS, Cesium ion, QGIS 3.34+ and the
+  Unreal / Unity Cesium plug-ins.
+- Contour lines as DXF / GeoJSON, from the map view (see Measurements);
+  DEM and orthomosaic as GeoTIFF as before.
+
+## Accuracy report (PDF)
+
+*File > Accuracy Report…* writes `<chunk>_report.pdf`, as Metashape's
+processing report, with Qt alone (no extra packages):
+
+- Survey data: photos and aligned cameras, flying altitude (camera height
+  over what each photo sees), ground resolution, coverage area, tie
+  points, projections, track length, reprojection error, the map system;
+  an image-overlap map (each photo's footprint cast on the ground it
+  sees, counted per cell, 1 … 9+) with the camera stations.
+- Camera calibration per camera model: the parameters in original photo
+  pixels and a lens-distortion plot.
+- Camera locations against the photos' GPS (X, Y, Z, XY, total RMSE) and
+  a map of the errors (arrows XY, colour Z), when the model is in UTM.
+- Ground control and checkpoints (from the *Control* tab): per-marker
+  errors in cm, RMSE per kind and a map.
+- Products (dense cloud, model, DEM, orthomosaic, with previews) and the
+  processing steps with their settings.
+
+On the 154-photo test site it takes about a second (5 A4 pages).
 
 ## Real size (scale)
 

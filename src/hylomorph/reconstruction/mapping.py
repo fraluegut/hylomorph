@@ -112,10 +112,14 @@ class MapFrame:
 
 
 def map_frame(chunk, poses, display: tuple[np.ndarray, np.ndarray]) -> MapFrame:
-    """UTM when the photos have GPS that fits the alignment, else the
-    view's upright frame (`display` = (R, t) from the viewport)."""
+    """The ground control fit when there is one for this alignment, else
+    UTM when the photos have GPS that fits the alignment, else the view's
+    upright frame (`display` = (R, t) from the viewport)."""
     from hylomorph.core import georef
 
+    gcp = gcp_frame(chunk)
+    if gcp is not None:
+        return gcp
     fit = georef.gps_fit_for_chunk(chunk, poses) if poses else None
     frame = georef.gps_frame_for_chunk(chunk) if fit is not None else None
     if fit is not None and frame is not None:
@@ -142,6 +146,18 @@ def map_frame(chunk, poses, display: tuple[np.ndarray, np.ndarray]) -> MapFrame:
     scale = chunk.metres_per_unit or 1.0
     return MapFrame(scale * np.asarray(rotation, dtype=np.float64), scale * np.asarray(translation, dtype=np.float64),
                     "m" if chunk.metres_per_unit else "units")
+
+
+def gcp_frame(chunk) -> MapFrame | None:
+    """The markers' coordinate system, when control markers were fitted on
+    the chunk's current alignment."""
+    data = getattr(chunk, "gcp_fit", None)
+    if not data or str(data.get("model_dir")) != str(chunk.sparse_model_dir):
+        return None
+    rotation = np.asarray(data["rotation"], dtype=np.float64)
+    rms = (data.get("control_rmse") or [0, 0, 0, 0])[3]
+    return MapFrame(data["scale"] * rotation, np.asarray(data["translation"], dtype=np.float64), "m",
+                    data.get("epsg"), data.get("crs_name") or "Local coordinates (m)", float(rms))
 
 
 def view_axes(elevation: float, azimuth: float) -> np.ndarray:

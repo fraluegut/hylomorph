@@ -18,6 +18,7 @@ dependencies = [
     "pillow>=10",
     "scipy>=1.11",
     "tifffile>=2024.1",
+    "laspy[lazrs]>=2.5",
 ]
 
 [project.optional-dependencies]
