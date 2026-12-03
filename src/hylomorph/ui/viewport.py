@@ -32,8 +32,11 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage
 from PySide6.QtWidgets import QLabel, QRubberBand, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
-from hylomorph.engines.colmap.sfm import CameraPose, SparsePointCloud
+from hylomorph.engines.colmap.sfm import CameraPose, SparsePointCloud, staged_names
 from hylomorph.ui.textured_mesh_item import GLTexturedMeshItem
+
+#: Most points drawn at once; bigger clouds are evenly subsampled for display.
+MAX_DISPLAYED_POINTS = 3_000_000
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
@@ -224,7 +227,8 @@ class Viewport(QWidget):
         self._model_rotation = np.asarray(chunk.model_rotation, dtype=np.float64)
         self._model_translation = np.asarray(chunk.model_translation, dtype=np.float64)
         self._camera_poses = camera_poses or []
-        self._image_paths = {img.path.name: img.path for img in chunk.images.values()}
+        names = staged_names(chunk)
+        self._image_paths = {names[img.id]: img.path for img in chunk.images.values()}
         if chunk.region_center is not None and chunk.region_size is not None:
             self._region_center = np.asarray(chunk.region_center, dtype=np.float64)
             self._region_half = np.asarray(chunk.region_size, dtype=np.float64) / 2.0
@@ -238,7 +242,7 @@ class Viewport(QWidget):
 
         mesh_path = chunk.mesh_path if chunk.mesh_status == ReconstructionStatus.BUILT else None
         cloud = point_cloud if chunk.sparse_cloud_status == ReconstructionStatus.BUILT else None
-        if cloud is not None and not cloud.xyz:
+        if cloud is not None and len(cloud) == 0:
             cloud = None
         self._source_mesh_path = mesh_path
         self._source_texture_dir = (
@@ -392,7 +396,7 @@ class Viewport(QWidget):
             mesh = self._load_mesh(self._source_mesh_path)
         if mesh is not None:
             return self._to_model(mesh[0])
-        if self._source_cloud is not None and self._source_cloud.xyz:
+        if self._source_cloud is not None and len(self._source_cloud) > 0:
             return self._to_model(np.asarray(self._source_cloud.xyz, dtype=np.float32))
         return None
 
@@ -420,6 +424,12 @@ class Viewport(QWidget):
         mask = self._region_mask(xyz)
         if mask is not None:
             xyz, rgba, original_indices = xyz[mask], rgba[mask], original_indices[mask]
+        if xyz.shape[0] > MAX_DISPLAYED_POINTS:
+            # Drawing every point of a multi-million dense cloud makes the
+            # viewport crawl; an even subsample looks the same on screen.
+            # Selection still maps back to the full cloud by index.
+            step = int(np.ceil(xyz.shape[0] / MAX_DISPLAYED_POINTS))
+            xyz, rgba, original_indices = xyz[::step], rgba[::step], original_indices[::step]
 
         self._displayed_xyz = xyz
         self._displayed_base_rgba = rgba

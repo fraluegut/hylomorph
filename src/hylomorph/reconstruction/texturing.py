@@ -163,15 +163,14 @@ def _load_views(workspace_dir: Path, report: ProgressCallback) -> list[_View]:
 
     dense_dir = workspace_dir / "dense"
     if not (dense_dir / "sparse").exists():
-        sparse_root = workspace_dir / "sparse"
-        recon_dirs = (
-            sorted(p for p in sparse_root.iterdir() if p.is_dir()) if sparse_root.exists() else []
-        )
-        if not recon_dirs:
+        from hylomorph.engines.colmap.sfm import best_model_dir
+
+        model_dir = best_model_dir(workspace_dir)
+        if model_dir is None:
             raise ValueError("No sparse reconstruction found — run Align Photos first")
         report("Undistorting photos for texturing…")
         pycolmap.undistort_images(
-            output_path=dense_dir, input_path=recon_dirs[0], image_path=workspace_dir / "images"
+            output_path=dense_dir, input_path=model_dir, image_path=workspace_dir / "images"
         )
 
     rec = pycolmap.Reconstruction(dense_dir / "sparse")

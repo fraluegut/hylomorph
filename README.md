@@ -13,8 +13,13 @@ Early MVP. Working end to end on real photos:
 
 - Project management (`.hyl` format), photo import with EXIF, a dockable
   PySide6 UI.
-- **Align Photos** — COLMAP feature extraction, matching and incremental
-  SfM (sparse cloud). Needs the `colmap` extra.
+- **Align Photos** — COLMAP feature extraction, matching and SfM (sparse
+  cloud). Photos from the same camera and lens share one calibration.
+  Pair preselection is Auto (GPS neighbours for drone sets, every pair up
+  to 250 photos, otherwise sequential), Exhaustive, Sequential or
+  Reference (GPS). The method is Incremental (most robust) or Global
+  (GLOMAP, faster on big sets). Each run starts from a clean database.
+  Needs the `colmap` extra.
 - **Build Point Cloud** — COLMAP patch-match stereo + fusion on the GPU.
   Needs a CUDA-enabled PyCOLMAP build (the `colmap-cuda` extra) and an
   NVIDIA GPU — the plain `pycolmap` wheel has no dense-stereo support at
@@ -40,6 +45,17 @@ On first launch the app opens with a bundled demo project (110 photos of a
 handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
 you can run the whole pipeline — align, point cloud, model — without
 supplying your own photos.
+
+## Running under WSL (Windows)
+
+Add Photos / Add Folder open the normal Windows Explorer dialog (through
+`powershell.exe`), so you can pick photos from `C:\Users\…` directly. If
+PowerShell can't be reached, the Qt dialog opens instead, with your
+Windows drives, Pictures, Desktop and Downloads in its sidebar. Photos
+on a Windows drive are copied once into the project workspace when you
+align, because COLMAP reads each photo several times and `/mnt/c` is
+much slower to read than the Linux disk. For best speed, save the
+project itself on the Linux side (e.g. under `~/`), not on `/mnt/c`.
 
 ## Viewport controls
 

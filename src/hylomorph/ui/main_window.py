@@ -38,6 +38,7 @@ from hylomorph.engines.colmap.sfm import AlignmentResult, CameraPose, SparsePoin
 from hylomorph.reconstruction import meshing, texturing
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
+from hylomorph.ui.file_dialogs import pick_folder, pick_photos
 from hylomorph.ui.icons import icon
 from hylomorph.ui.panels.console_panel import ConsolePanel
 from hylomorph.ui.panels.photos_panel import PhotosPanel
@@ -385,35 +386,55 @@ class MainWindow(QMainWindow):
     def _import_photos(self) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
-        paths_str, _ = QFileDialog.getOpenFileNames(
-            self,
-            "Add Photos",
-            "",
-            "Images (*.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp)",
-        )
-        if not paths_str:
-            return
-        self._import_photo_paths([Path(p) for p in paths_str])
+        paths = pick_photos(self, "Add Photos")
+        if paths:
+            self._import_photo_paths(paths)
 
     def _import_folder(self) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
-        folder = QFileDialog.getExistingDirectory(self, "Add Folder")
-        if not folder:
+        folder = pick_folder(self, "Add Folder")
+        if folder is None:
             return
-        paths = sorted(p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in self.IMAGE_SUFFIXES)
+        paths = self._images_in(folder, recursive=False)
+        if not paths:
+            # Cameras and drones often nest photos (DCIM/100MEDIA, 101MEDIA…).
+            nested = self._images_in(folder, recursive=True)
+            if nested and QMessageBox.question(
+                self,
+                "Add Folder",
+                f"No photos directly in {folder.name}, but {len(nested)} in its subfolders. Add those?",
+            ) == QMessageBox.StandardButton.Yes:
+                paths = nested
         if not paths:
             self.statusBar().showMessage(f"No images found in {folder}", 5000)
             return
         self._import_photo_paths(paths)
+
+    def _images_in(self, folder: Path, recursive: bool) -> list[Path]:
+        candidates = folder.rglob("*") if recursive else folder.iterdir()
+        try:
+            return sorted(p for p in candidates if p.suffix.lower() in self.IMAGE_SUFFIXES and p.is_file())
+        except OSError as exc:
+            logger.warning("Could not list %s: %s", folder, exc)
+            return []
 
     IMAGE_SUFFIXES: ClassVar[set[str]] = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
     def _import_photo_paths(self, paths: list[Path]) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
+        chunk = self.project.active_chunk
+        already = {img.path.resolve() for img in chunk.images.values()}
+        new_paths = [p for p in paths if p.resolve() not in already]
+        skipped = len(paths) - len(new_paths)
+        if skipped:
+            logger.info("Skipped %d photo(s) already in the chunk", skipped)
+        if not new_paths:
+            self.statusBar().showMessage("Those photos are already in the chunk", 5000)
+            return
         try:
-            added = self.project.active_chunk.add_photos(paths)
+            added = chunk.add_photos(new_paths)
         except ImageImportError as exc:
             QMessageBox.warning(self, "Import failed", str(exc))
             return
@@ -581,6 +602,23 @@ class MainWindow(QMainWindow):
         features_box.setToolTip("Maximum key points extracted per photo (COLMAP default: 8192).")
         form.addRow("Key point limit:", features_box)
 
+        pairing_box = QComboBox(dialog)
+        pairing_box.addItems(list(sfm.PAIR_PRESELECTION))
+        pairing_box.setToolTip(
+            "Which photo pairs are matched. Auto: GPS neighbours when the photos have GPS "
+            f"(drones), every pair up to {sfm.AUTO_EXHAUSTIVE_LIMIT} photos, otherwise "
+            "neighbours in file-name order. Exhaustive is the most thorough and the slowest."
+        )
+        form.addRow("Pair preselection:", pairing_box)
+
+        mapper_box = QComboBox(dialog)
+        mapper_box.addItems(list(sfm.MAPPERS))
+        mapper_box.setToolTip(
+            "Incremental: adds photos one by one; the most robust. "
+            "Global (GLOMAP): solves all cameras at once; much faster on big sets."
+        )
+        form.addRow("Method:", mapper_box)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
         )
@@ -591,7 +629,10 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
         return sfm.AlignmentSettings(
-            accuracy=accuracy_box.currentText(), max_num_features=features_box.value()
+            accuracy=accuracy_box.currentText(),
+            max_num_features=features_box.value(),
+            pair_preselection=pairing_box.currentText(),
+            mapper=mapper_box.currentText(),
         )
 
     def _on_align_succeeded(self, result: AlignmentResult) -> None:
@@ -601,6 +642,12 @@ class MainWindow(QMainWindow):
         chunk = self.project.active_chunk
         self._sparse_clouds[chunk.id] = result.point_cloud
         self._camera_poses[chunk.id] = result.camera_poses
+        # Dense cloud, model and texture were in the old alignment's frame.
+        self._dense_clouds.pop(chunk.id, None)
+        chunk.dense_cloud_status = ReconstructionStatus.NOT_BUILT
+        chunk.dense_point_count = 0
+        chunk.mesh_status = ReconstructionStatus.NOT_BUILT
+        chunk.mesh_path = None
         # A new alignment has a new arbitrary coordinate frame — the old
         # region and object orientation no longer mean anything in it.
         chunk.region_center = None
@@ -784,10 +831,7 @@ class MainWindow(QMainWindow):
         if limit_to_region:
             mask = self.viewport.points_in_region(point_cloud.xyz)
             if mask is not None:
-                keep = np.nonzero(mask)[0]
-                point_cloud = SparsePointCloud(
-                    xyz=[point_cloud.xyz[i] for i in keep], rgb=[point_cloud.rgb[i] for i in keep]
-                )
+                point_cloud = point_cloud.subset(mask)
                 settings.limited_to_region = True
         centers = [pose.center for pose in self._camera_poses.get(chunk.id, [])]
         output_path = self.project.processing_dir / "meshes" / chunk.id / "poisson.ply"
@@ -809,9 +853,9 @@ class MainWindow(QMainWindow):
 
         source_box = QComboBox(dialog)
         if dense is not None:
-            source_box.addItem(f"Dense cloud ({len(dense.xyz):,} points)", "Dense cloud")
+            source_box.addItem(f"Dense cloud ({len(dense):,} points)", "Dense cloud")
         if sparse is not None:
-            source_box.addItem(f"Sparse cloud / tie points ({len(sparse.xyz):,} points)", "Sparse cloud")
+            source_box.addItem(f"Sparse cloud / tie points ({len(sparse):,} points)", "Sparse cloud")
         form.addRow("Source data:", source_box)
 
         surface_box = QComboBox(dialog)
@@ -829,7 +873,7 @@ class MainWindow(QMainWindow):
 
         def refresh_face_labels() -> None:
             cloud = dense if source_box.currentData() == "Dense cloud" else sparse
-            n = len(cloud.xyz) if cloud is not None else 0
+            n = len(cloud) if cloud is not None else 0
             current = face_box.currentData() or "Medium"
             face_box.clear()
             for name in meshing.FACE_COUNT_PRESETS:
@@ -860,7 +904,7 @@ class MainWindow(QMainWindow):
         form.addRow(colors_box)
 
         region_box = QCheckBox("Build only inside the region box", dialog)
-        has_region = self.viewport.points_in_region([(0.0, 0.0, 0.0)]) is not None
+        has_region = self.viewport.points_in_region(np.zeros((1, 3))) is not None
         region_box.setChecked(has_region)
         region_box.setEnabled(has_region)
         form.addRow(region_box)
@@ -1052,22 +1096,27 @@ class MainWindow(QMainWindow):
         cloud = self._dense_clouds.get(chunk.id) if chunk.id in self._dense_clouds else self._sparse_clouds.get(chunk.id)
         if cloud is None:
             return
-        keep = np.ones(len(cloud.xyz), dtype=bool)
+        keep = np.ones(len(cloud), dtype=bool)
         keep[indices] = False
-        cloud.xyz = [p for p, k in zip(cloud.xyz, keep, strict=True) if k]
-        cloud.rgb = [c for c, k in zip(cloud.rgb, keep, strict=True) if k]
+        cloud = cloud.subset(keep)
 
         if chunk.id in self._dense_clouds:
-            chunk.dense_point_count = len(cloud.xyz)
+            self._dense_clouds[chunk.id] = cloud
+            chunk.dense_point_count = len(cloud)
         else:
-            chunk.sparse_point_count = len(cloud.xyz)
+            self._sparse_clouds[chunk.id] = cloud
+            chunk.sparse_point_count = len(cloud)
         self.project.mark_dirty()
         logger.info("Deleted %d point(s)", len(indices))
         self._refresh_all()
 
     def _refresh_all(self) -> None:
         chunk = self.project.active_chunk if self.project else None
-        point_cloud = (self._dense_clouds.get(chunk.id) or self._sparse_clouds.get(chunk.id)) if chunk else None
+        point_cloud = None
+        if chunk is not None:
+            point_cloud = self._dense_clouds.get(chunk.id)
+            if point_cloud is None or len(point_cloud) == 0:
+                point_cloud = self._sparse_clouds.get(chunk.id)
         self.workspace_panel.refresh(self.project)
         self.photos_panel.refresh(chunk)
         self.quality_panel.refresh(chunk)

@@ -14,9 +14,20 @@ from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.engines.colmap.sfm import ProgressCallback, SparsePointCloud
 
 #: Metashape-style face-count presets: target faces = input points / ratio,
-#: and the Poisson octree depth used to get at least that much detail.
-FACE_COUNT_PRESETS: dict[str, tuple[int, int]] = {"High": (5, 10), "Medium": (15, 9), "Low": (45, 8)}
-CUSTOM_DEPTH = 10
+#: and how many octree levels below the cloud's own resolution Poisson
+#: works at (0 = one octree cell per point spacing).
+FACE_COUNT_PRESETS: dict[str, tuple[int, int]] = {"High": (5, 0), "Medium": (15, 1), "Low": (45, 2)}
+#: Poisson octree depth limits. A fixed depth was the reason big scenes
+#: came out blobby: depth 9 is a 512³ grid over the whole bounding box,
+#: whether that box is a cup or a field. Depth is now derived from the
+#: point spacing; 12 needs several GB of RAM on dense clouds.
+MIN_DEPTH, MAX_DEPTH = 7, 12
+#: Outlier removal before meshing: points whose mean distance to their
+#: neighbours is this many standard deviations above average are dropped.
+#: Stray fused points otherwise turn into blobs on the Poisson surface.
+OUTLIER_NEIGHBOURS = 20
+OUTLIER_STD_RATIO = 2.0
+SPACING_SAMPLE = 200_000
 
 #: Interpolation (Metashape's names) -> how the Poisson surface is trimmed.
 #: Poisson always closes the surface, inventing geometry where there are
@@ -90,31 +101,48 @@ def build_mesh(
         raise EngineNotAvailableError(
             "Meshing needs Open3D. Install it with: pip install hylomorph[mesh]"
         )
-    if not point_cloud.xyz:
+    if len(point_cloud) == 0:
         raise ValueError("Point cloud is empty — build a dense cloud first (or enlarge the region)")
     import numpy as np
     import open3d as o3d
 
     chunk.mesh_status = ReconstructionStatus.BUILDING
-    points = np.asarray(point_cloud.xyz, dtype=np.float64)
-    target = target_face_count(points.shape[0], settings)
-    depth = FACE_COUNT_PRESETS.get(settings.face_count, (0, CUSTOM_DEPTH))[1]
+    points = point_cloud.xyz
     region_note = " inside the region" if settings.limited_to_region else ""
 
-    report(f"Estimating normals for {points.shape[0]:,} points{region_note}…")
     pcd = o3d.geometry.PointCloud()
     pcd.points = o3d.utility.Vector3dVector(points)
-    pcd.colors = o3d.utility.Vector3dVector(np.asarray(point_cloud.rgb, dtype=np.float64) / 255.0)
-    pcd.estimate_normals(search_param=o3d.geometry.KDTreeSearchParamKNN(NORMAL_NEIGHBOURS))
-    if camera_centers:
+    pcd.colors = o3d.utility.Vector3dVector(point_cloud.rgb.astype(np.float64) / 255.0)
+    if point_cloud.normals is not None:
+        pcd.normals = o3d.utility.Vector3dVector(point_cloud.normals)
+
+    if len(pcd.points) > OUTLIER_NEIGHBOURS * 2:
+        report(f"Removing stray points from {len(pcd.points):,}{region_note}…")
+        pcd, _ = pcd.remove_statistical_outlier(OUTLIER_NEIGHBOURS, OUTLIER_STD_RATIO)
+        report(f"Kept {len(pcd.points):,} of {points.shape[0]:,} points.")
+
+    target = target_face_count(points.shape[0], settings)
+    depth = poisson_depth(np.asarray(pcd.points), settings)
+
+    if pcd.has_normals():
+        # Dense fusion already gives each point a normal facing the camera
+        # it was seen from — better than any re-estimate or re-orientation.
+        report("Using the normals from dense fusion…")
+    elif camera_centers:
+        report(f"Estimating normals for {len(pcd.points):,} points…")
+        pcd.estimate_normals(search_param=o3d.geometry.KDTreeSearchParamKNN(NORMAL_NEIGHBOURS))
         report("Orienting normals toward the cameras…")
         _orient_towards_cameras(pcd, np.asarray(camera_centers, dtype=np.float64))
     else:
+        report(f"Estimating normals for {len(pcd.points):,} points…")
+        pcd.estimate_normals(search_param=o3d.geometry.KDTreeSearchParamKNN(NORMAL_NEIGHBOURS))
         report("Orienting normals (tangent-plane propagation)…")
         pcd.orient_normals_consistent_tangent_plane(NORMAL_NEIGHBOURS)
 
     report(f"Running screened Poisson surface reconstruction (octree depth {depth})…")
-    mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=depth)
+    mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
+        pcd, depth=depth, linear_fit=True
+    )
 
     densities_arr = np.asarray(densities)
     if settings.interpolation == "Enabled":
@@ -150,6 +178,27 @@ def build_mesh(
     report(f"Done: {vertex_count:,} vertices, {face_count:,} faces.")
 
     return MeshResult(vertex_count=vertex_count, face_count=face_count, mesh_path=output_path)
+
+
+def poisson_depth(points, settings: MeshSettings) -> int:
+    """Octree depth whose cells match the cloud's point spacing (minus the
+    preset's offset): log2(bounding-box size / median spacing)."""
+    import numpy as np
+    import open3d as o3d
+
+    if points.shape[0] < 10:
+        return MIN_DEPTH
+    rng = np.random.default_rng(0)
+    sample = points if points.shape[0] <= SPACING_SAMPLE else points[rng.choice(points.shape[0], SPACING_SAMPLE, replace=False)]
+    cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(sample))
+    spacing = float(np.median(np.asarray(cloud.compute_nearest_neighbor_distance())))
+    # A random sample is sparser than the full cloud by sqrt(ratio) on a surface.
+    spacing /= np.sqrt(points.shape[0] / sample.shape[0])
+    extent = float((points.max(axis=0) - points.min(axis=0)).max())
+    if spacing <= 0 or extent <= 0:
+        return MIN_DEPTH
+    offset = 0 if settings.face_count == "Custom" else FACE_COUNT_PRESETS.get(settings.face_count, (0, 1))[1]
+    return int(np.clip(round(np.log2(extent / spacing)) - offset, MIN_DEPTH, MAX_DEPTH))
 
 
 def _orient_towards_cameras(pcd, centers) -> None:
