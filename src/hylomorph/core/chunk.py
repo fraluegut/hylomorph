@@ -106,6 +106,11 @@ class Chunk(BaseModel):
     #: the current mesh, when it came from Clean Model.
     mesh_detail_path: str | None = None
 
+    #: 3D Gaussian Splatting: the trained splats (.ply) in use.
+    splats_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
+    splats_path: str | None = None
+    splats_count: int = 0
+
     texture_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
     texture_size: int = 0
     #: Folder with model.obj / model.mtl / texture.png / viewport.npz.

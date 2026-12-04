@@ -44,9 +44,21 @@ vision = [
     "imageio-ffmpeg>=0.5",
     "opencv-python-headless>=4.8",
 ]
+splats = [
+    "gsplat>=1.5",
+    "torch>=2.7",
+]
+
+[tool.uv]
+# Both install the `pycolmap` module: never together (the CPU build would
+# overwrite the CUDA one).
+conflicts = [[{ extra = "colmap" }, { extra = "colmap-cuda" }]]
 
 [tool.uv.sources]
-torch = [{ index = "pytorch-cu128", extra = "ai" }]
+torch = [
+    { index = "pytorch-cu128", extra = "ai" },
+    { index = "pytorch-cu128", extra = "splats" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"

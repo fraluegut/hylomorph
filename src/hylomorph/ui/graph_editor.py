@@ -99,7 +99,7 @@ STATE_COLOURS = {
 TYPE_COLOURS = {
     "photos": QColor("#a3acb9"), "sparse": QColor("#9b7be0"), "dense": QColor("#3d9be9"),
     "mesh": QColor("#ec8f3a"), "textured": QColor("#e0607e"), "dem": QColor("#45b07a"),
-    "ortho": QColor("#4fc1c1"), "precision": QColor("#c7c74a"),
+    "ortho": QColor("#4fc1c1"), "precision": QColor("#c7c74a"), "splats": QColor("#d46be0"),
 }
 #: Node categories: header colour and the Add Node submenu.
 CATEGORIES: dict[str, tuple[QColor, tuple[str, ...]]] = {
@@ -108,13 +108,15 @@ CATEGORIES: dict[str, tuple[QColor, tuple[str, ...]]] = {
     "Dense": (QColor("#25609a"), ("Build Dense Cloud", "Analyse Precision")),
     "Mesh": (QColor("#a2541b"), ("Build Model", "Clean Model", "Refine Mesh")),
     "Texture": (QColor("#963d54"), ("Build Texture",)),
+    "Splats": (QColor("#7e3a8c"), ("Build Gaussian Splats",)),
     "Maps": (QColor("#2c7550"), ("Build DEM", "Build Orthomosaic")),
     "Export": (QColor("#474c55"), ("Export DEM", "Export Orthomosaic", "Export Cameras")),
 }
 CUSTOM_COLOUR = QColor("#6f6326")
 #: What the eye on a node shows in the 3D view (display mode).
 DISPLAY = {"Align Photos": "tie_points", "Set Scale": "tie_points", "Build Dense Cloud": "dense_cloud",
-           "Build Model": "solid", "Clean Model": "solid", "Refine Mesh": "solid", "Build Texture": "textured"}
+           "Build Model": "solid", "Clean Model": "solid", "Refine Mesh": "solid", "Build Texture": "textured",
+           "Build Gaussian Splats": "splats"}
 STATE_WORDS = {
     G.DONE: "Done with these settings: nothing to compute.",
     G.OUTDATED: "Outdated: its settings or something upstream changed since it ran.",

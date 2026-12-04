@@ -1,0 +1,109 @@
+"""Gaussian splats: PLY round trip, .splat export, rendering from a known
+camera, a short training run, and the viewport's fly mode."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from hylomorph.reconstruction import splats
+
+AVAILABLE, WHY = splats.is_available()
+SAMPLES = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+
+
+def _few(n=3, degree=1) -> splats.Splats:
+    rng = np.random.default_rng(0)
+    k = (degree + 1) ** 2 - 1
+    return splats.Splats(
+        means=rng.normal(size=(n, 3)).astype(np.float32),
+        scales=np.log(np.full((n, 3), 0.2, np.float32)),
+        quats=np.tile(np.array([1, 0, 0, 0], np.float32), (n, 1)),
+        opacities=np.full(n, 4.0, np.float32),
+        sh0=rng.normal(size=(n, 1, 3)).astype(np.float32),
+        shN=rng.normal(size=(n, k, 3)).astype(np.float32),
+    )
+
+
+def test_ply_round_trip_and_splat_export(tmp_path):
+    original = _few(5, degree=3)
+    path = splats.write_ply(original, tmp_path / "s.ply")
+    back = splats.read_ply(path)
+    for name in ("means", "scales", "quats", "opacities", "sh0", "shN"):
+        assert np.allclose(getattr(back, name), getattr(original, name)), name
+    assert back.sh_degree == 3 and len(back) == 5
+    web = splats.export(path, tmp_path / "s.splat")
+    assert web.stat().st_size == 5 * 32
+    assert splats.export(path, tmp_path / "copy.ply").read_bytes() == path.read_bytes()
+    (tmp_path / "bad.ply").write_bytes(b"ply\nformat ascii 1.0\nend_header\n")
+    with pytest.raises(ValueError):
+        splats.read_ply(tmp_path / "bad.ply")
+
+
+@pytest.mark.skipif(not AVAILABLE, reason=WHY)
+def test_renders_a_gaussian_where_the_camera_sees_it(tmp_path):
+    one = splats.Splats(
+        means=np.array([[0.5, -0.25, 4.0]], np.float32),  # right of centre, above it (y down)
+        scales=np.log(np.full((1, 3), 0.15, np.float32)),
+        quats=np.array([[1, 0, 0, 0]], np.float32),
+        opacities=np.array([8.0], np.float32),
+        sh0=((np.array([[[1.0, 0.0, 0.0]]]) - 0.5) / splats.SH_C0).astype(np.float32),
+        shN=np.zeros((1, 0, 3), np.float32),
+    )
+    renderer = splats.SplatRenderer(splats.write_ply(one, tmp_path / "one.ply"))
+    image = renderer.render(np.eye(4), 200, 200, 160, 120, 320, 240, background=(0, 0, 0))
+    u, v = 160 + 200 * 0.5 / 4, 120 + 200 * -0.25 / 4
+    assert image[int(v), int(u), 0] > 200 and image[int(v), int(u), 2] < 40
+    assert image[5, 5].max() < 10  # background far from it
+
+
+@pytest.mark.skipif(not AVAILABLE or len(SAMPLES) < 100, reason=WHY or "needs the sample photos")
+def test_short_training_on_aligned_photos(tmp_path):
+    from hylomorph.core.chunk import Chunk
+    from hylomorph.engines.colmap import sfm
+
+    chunk = Chunk(name="c")
+    chunk.add_photos(SAMPLES[::3])
+    result = sfm.align_photos(chunk, tmp_path / "a", tmp_path / "s",
+                              settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096))
+    assert result.model_dir is not None
+    chunk.sparse_model_dir, chunk.alignment_image_dir = str(result.model_dir), str(result.image_dir)
+    messages: list[str] = []
+    out = splats.train_chunk(chunk, tmp_path / "splats",
+                             splats.SplatSettings(iterations=600, max_gaussians=60_000, max_image_size=400),
+                             progress=messages.append)
+    assert out.ply_path.exists() and out.gaussian_count > 100
+    assert out.psnr > 12
+    assert any("600/600 iterations" in m for m in messages)
+    assert len(splats.read_ply(out.ply_path)) == out.gaussian_count
+
+
+def test_fly_mode_moves_and_turns(qtbot):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from hylomorph.ui.viewport import Viewport
+
+    view = Viewport()
+    qtbot.addWidget(view)
+    view._spread = 10.0
+    view.set_fly_mode(True)
+    start = view.gl_view.opts["center"]
+    start = np.array([start.x(), start.y(), start.z()])
+    _eye, forward, _right = view._camera_vectors()
+    view._fly_event(QEvent.Type.KeyPress, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_W, Qt.KeyboardModifier.NoModifier))
+    view._fly_last = 0.0
+    view._fly_step()
+    moved = view.gl_view.opts["center"]
+    moved = np.array([moved.x(), moved.y(), moved.z()]) - start
+    assert np.dot(moved, forward) > 0 and np.linalg.norm(np.cross(moved, forward)) < 1e-6
+    eye_before, _f, _r = view._camera_vectors()
+    view._fly_turn(30, 0)
+    eye_after, forward_after, _r = view._camera_vectors()
+    assert np.allclose(eye_before, eye_after, atol=1e-6)  # looks around, does not orbit
+    assert not np.allclose(forward, forward_after)
+    view._fly_event(QEvent.Type.KeyPress, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape,
+                                                    Qt.KeyboardModifier.NoModifier))
+    assert not view.fly_mode

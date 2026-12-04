@@ -41,6 +41,7 @@ PORTS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "Clean Model": (("dense",), "mesh"),
     "Refine Mesh": (("mesh",), "mesh"),
     "Build Texture": (("mesh",), "textured"),
+    "Build Gaussian Splats": (("sparse",), "splats"),
     "Build DEM": (("dense", "mesh"), "dem"),
     "Build Orthomosaic": (("dem", "mesh", "dense", "sparse"), "ortho"),
     "Analyse Precision": (("dense",), "precision"),
@@ -49,7 +50,8 @@ PORTS: dict[str, tuple[tuple[str, ...], str | None]] = {
 }
 
 TYPE_NAMES = {"photos": "photos", "sparse": "tie points", "dense": "dense cloud", "mesh": "model",
-              "textured": "textured model", "dem": "DEM", "ortho": "orthomosaic", "precision": "precision map"}
+              "textured": "textured model", "dem": "DEM", "ortho": "orthomosaic", "precision": "precision map",
+              "splats": "Gaussian splats"}
 
 #: The setting the link decides: kind -> (setting, {input type: value}).
 SOURCE: dict[str, tuple[str, dict[str, str]]] = {
@@ -75,6 +77,7 @@ KEY_METRICS: dict[str, tuple[str, ...]] = {
     "Build DEM": ("info.resolution", "info.coverage"),
     "Build Orthomosaic": ("info.resolution", "info.photos_used"),
     "Analyse Precision": ("median_precision",),
+    "Build Gaussian Splats": ("gaussian_count", "psnr"),
     "Photo Copy": ("max_size",),
     "Set Scale": ("metres_per_unit",),
 }

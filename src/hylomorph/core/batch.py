@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from hylomorph.engines.colmap import mvs, sfm
-from hylomorph.reconstruction import mapping, meshing, refine_mesh, retopology, texturing
+from hylomorph.reconstruction import mapping, meshing, refine_mesh, retopology, splats, texturing
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,10 @@ JOB_TYPES: dict[str, JobType] = {
                 help="Move the model to where the photos agree best (photo-consistency)"),
         JobType("Build Texture", texturing.TextureSettings, {"texture_size": texturing.TEXTURE_SIZES},
                 help="Mosaic texture atlas from the photos"),
+        JobType("Build Gaussian Splats", splats.SplatSettings,
+                {"quality": tuple(splats.QUALITY_ITERATIONS), "sh_degree": (0, 1, 2, 3)},
+                help="3D Gaussian Splatting on the GPU: photographic views to fly through (iterations 0 = "
+                     "from the quality)"),
         JobType(
             "Build DEM",
             mapping.DemSettings,

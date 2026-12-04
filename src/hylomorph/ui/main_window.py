@@ -461,6 +461,12 @@ class MainWindow(QMainWindow):
         self.act_build_dense = make("Build Dense Cloud…", self._build_dense_cloud, "point_cloud")
         self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
         self.act_build_texture = make("Build Texture…", self._build_texture, "build_texture")
+        self.act_build_splats = make(
+            "Build Gaussian Splats…", self._build_splats,
+            tip="3D Gaussian Splatting on the GPU: a photographic view of the scene to look at and fly through "
+                "(not a surface: measure on the dense cloud or the model)")
+        self.act_export_splats = make("Export Gaussian Splats…", self._export_splats,
+                                      tip="The splats as .ply (SuperSplat, Postshot, Blender…) or .splat (web viewers)")
         self.act_clean_model = make("Clean Model…", self._clean_model, "clean_model",
                                     tip="A light model: flat walls, ground and roofs become a few flat "
                                         "triangles with sharp edges; relief keeps its detail")
@@ -620,6 +626,11 @@ class MainWindow(QMainWindow):
                                         "to judge the shape alone")
         self.act_show_colors.setChecked(True)
         self.act_show_colors.toggled.connect(self.viewport.set_show_colors)
+        self.act_fly = make("Fly Mode", shortcut="F", checkable=True,
+                            tip="Fly through the scene: W/S forward and back, A/D sideways, Q/E down and up, "
+                                "Shift faster, wheel sets the speed, left-drag looks around; Esc leaves")
+        self.act_fly.toggled.connect(self.viewport.set_fly_mode)
+        self.viewport.fly_mode_changed.connect(self.act_fly.setChecked)
         self.act_wireframe = make("Wireframe", shortcut="W", checkable=True,
                                   tip="Wireframe (W) — draw the model's triangles")
         self.act_wireframe.toggled.connect(self.viewport.set_wireframe)
@@ -652,6 +663,7 @@ class MainWindow(QMainWindow):
                 ("dense_cloud", "Dense Cloud", "view_dense_cloud", None, "Show the dense point cloud"),
                 ("solid", "Model Solid", "view_solid", None, "Show the 3D model, shaded"),
                 ("textured", "Model Textured", "textured", "X", "Show the 3D model with its texture"),
+                ("splats", "Gaussian Splats", None, None, "Show the Gaussian splats (fly through with F)"),
             )
         }
         display_group = QActionGroup(self)
@@ -720,7 +732,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addActions([self.act_import_photos, self.act_add_folder, self.act_import_video])
         file_menu.addSeparator()
-        file_menu.addActions([self.act_export_blender, self.act_export_cameras])
+        file_menu.addActions([self.act_export_blender, self.act_export_cameras, self.act_export_splats])
         file_menu.addActions([self.act_export_points, self.act_export_tiles, self.act_export_dem,
                               self.act_export_ortho, self.act_report])
         file_menu.addSeparator()
@@ -740,7 +752,7 @@ class MainWindow(QMainWindow):
 
         view_menu = menubar.addMenu("&View")
         view_menu.addActions([self.act_zoom_in, self.act_zoom_out, self.act_reset_view, self.act_center_view,
-                              self.act_orthographic])
+                              self.act_orthographic, self.act_fly])
         predefined = view_menu.addMenu("Predefined Views")
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
@@ -782,7 +794,8 @@ class MainWindow(QMainWindow):
         workflow_menu.addSeparator()
         # Processing order: tie points -> dense cloud -> model -> texture.
         workflow_menu.addActions([self.act_align, self.act_extend_alignment, self.act_build_dense,
-                                  self.act_build_mesh, self.act_clean_model, self.act_build_texture])
+                                  self.act_build_mesh, self.act_clean_model, self.act_build_texture,
+                                  self.act_build_splats])
         workflow_menu.addAction(self.unimplemented_workflow[0])  # Tiled Model
         workflow_menu.addActions([self.act_build_dem, self.act_build_ortho, self.act_orthomosaics])
         workflow_menu.addAction(self.unimplemented_workflow[1])  # Panorama
@@ -1072,6 +1085,9 @@ class MainWindow(QMainWindow):
             modes.add("solid")
             if chunk.texture_status == ReconstructionStatus.BUILT:
                 modes.add("textured")
+        if (chunk.splats_status == ReconstructionStatus.BUILT and chunk.splats_path
+                and Path(chunk.splats_path).exists() and modes & {"tie_points", "dense_cloud"}):
+            modes.add("splats")
         return modes
 
     def _set_lighting(self, name: str, value: float) -> None:
@@ -1369,7 +1385,7 @@ class MainWindow(QMainWindow):
                 chunk.processing_steps[-1]["log"] = str(self._stage_log)
             self._step_awaits_commit = True
 
-    _PROGRESS_RE = re.compile(r"(\d+)/(\d+) (?:photos|blocks)")
+    _PROGRESS_RE = re.compile(r"(\d+)/(\d+) (?:photos|blocks|iterations)")
 
     def _update_progress_dialog(self, message: str) -> None:
         """Step bar: a real fraction when the message carries counts
@@ -2136,6 +2152,96 @@ class MainWindow(QMainWindow):
             step=("Refine Mesh", settings, None),
             kwargs={"settings": settings},
         )
+
+    def _build_splats(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        from hylomorph.reconstruction import splats as splats_module
+
+        chunk = self.project.active_chunk
+        if chunk.sparse_cloud_status != ReconstructionStatus.BUILT or not chunk.sparse_model_dir:
+            self._notice("Build Gaussian Splats", "Align the photos first.")
+            return
+        ok, why = splats_module.is_available()
+        if not ok:
+            self._notice("Build Gaussian Splats", f"Gaussian splatting {why}.")
+            return
+        settings = self._preset("Build Gaussian Splats")
+        if settings is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Build Gaussian Splats")
+            form = QFormLayout(dialog)
+            seed = "the dense cloud" if chunk.dense_cloud_path else "the tie points (a dense cloud first gives more detail)"
+            intro = QLabel(f"Fit millions of small coloured, see-through ellipsoids to the {chunk.camera_count_aligned} "
+                           f"aligned photos, starting from {seed}. A photographic view to look at and fly through; "
+                           "not a surface for measuring.")
+            intro.setWordWrap(True)
+            form.addRow(intro)
+            quality = QComboBox(dialog)
+            for name, steps in splats_module.QUALITY_ITERATIONS.items():
+                quality.addItem(f"{name} ({steps:,} steps)", name)
+            quality.setCurrentIndex(1)
+            form.addRow("Quality:", quality)
+            cap = QSpinBox(dialog)
+            cap.setRange(50_000, 10_000_000)
+            cap.setSingleStep(250_000)
+            cap.setValue(1_500_000)
+            cap.setGroupSeparatorShown(True)
+            cap.setToolTip("Growth stops here (about 250 bytes each, on the GPU while training)")
+            form.addRow("Most Gaussians:", cap)
+            size = QSpinBox(dialog)
+            size.setRange(400, 8000)
+            size.setValue(1600)
+            size.setSuffix(" px")
+            size.setToolTip("Photos are scaled to this longest side for training (bigger: sharper, slower, more memory)")
+            form.addRow("Photo size:", size)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            form.addRow(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            settings = splats_module.SplatSettings(quality=quality.currentData(), max_gaussians=cap.value(),
+                                                   max_image_size=size.value())
+        output_dir = self.project.processing_dir / "splats" / chunk.id / self._version_name("splats")
+        self._run_stage(
+            f"Building Gaussian splats of {chunk.name}",
+            splats_module.train_chunk,
+            (chunk, output_dir),
+            self._on_splats_built,
+            step=("Build Gaussian Splats", settings, None),
+            kwargs={"settings": settings},
+        )
+
+    def _on_splats_built(self, result) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        chunk.splats_path = str(result.ply_path)
+        chunk.splats_count = result.gaussian_count
+        chunk.splats_status = ReconstructionStatus.BUILT
+        self._commit(f"Build Gaussian Splats ({result.gaussian_count:,})")
+        self._refresh_all()
+        self._set_display_mode("splats")
+        if self.viewport.splat_note:
+            self.console_panel.append_stage(f"Splats shown as points: {self.viewport.splat_note}")
+
+    def _export_splats(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.splats_path:
+            return
+        from hylomorph.reconstruction import splats as splats_module
+
+        path, _ = QFileDialog.getSaveFileName(self, "Export Gaussian Splats", f"{chunk.name}_splats.ply",
+                                              "Gaussian splats (*.ply);;Web viewers (*.splat)")
+        if not path:
+            return
+        try:
+            written = splats_module.export(Path(chunk.splats_path), Path(path))
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Export Gaussian Splats", str(exc))
+            return
+        self.statusBar().showMessage(f"Exported {written}", 10000)
 
     def _on_mesh_succeeded(self, result: MeshResult) -> None:
         if self.project is None:
@@ -2958,6 +3064,15 @@ class MainWindow(QMainWindow):
             if not vision:
                 action.setToolTip("Needs the vision extra: uv sync --extra vision")
         self.act_photometric.setEnabled(chunk is not None)
+        from hylomorph.reconstruction import splats as splats_module
+
+        splats_ok, splats_why = splats_module.is_available()
+        aligned = chunk is not None and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+        self.act_build_splats.setEnabled(splats_ok and aligned)
+        if not splats_ok:
+            self.act_build_splats.setToolTip(f"Gaussian splatting {splats_why}")
+        self.act_export_splats.setEnabled(chunk is not None and chunk.splats_status == ReconstructionStatus.BUILT
+                                          and bool(chunk.splats_path))
         self.act_refine.setEnabled(meshing.is_available() and chunk is not None and bool(chunk.mesh_path)
                                    and chunk.sparse_cloud_status == ReconstructionStatus.BUILT)
         if not meshing.is_available():
@@ -3131,6 +3246,7 @@ class MainWindow(QMainWindow):
             "Clean Model": self._clean_model,
             "Refine Mesh": self._refine_mesh,
             "Build Texture": self._build_texture,
+            "Build Gaussian Splats": self._build_splats,
             "Build DEM": self._build_dem,
             "Build Orthomosaic": self._build_orthomosaic,
             "Analyse Precision": self._analyse_precision,

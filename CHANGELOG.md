@@ -44,6 +44,10 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 - Task Manager: every stage run with its state, time, exec mode and
   progress; Stop; jobs sent to a farm listed.
 - Script Editor: Python inside the application.
+- Gaussian splats: Build Gaussian Splats (gsplat, on the GPU) as a stage,
+  graph node, batch job and `splats` command-line step; shown in the 3D
+  view rendered from the view's camera; Fly Mode (WASD); export to .ply
+  and .splat.
 - Photometric stereo: normal map, albedo and height map from photos under
   known lights (light file or chrome sphere).
 

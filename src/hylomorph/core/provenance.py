@@ -47,6 +47,7 @@ ENGINES: dict[str, tuple[str, str | None]] = {
     "Clean Model": ("Hylomorph adaptive retopology", None),
     "Refine Mesh": ("Hylomorph photo-consistency refinement", None),
     "Build Texture": ("Hylomorph mosaic texturing", None),
+    "Build Gaussian Splats": ("gsplat 3D Gaussian Splatting", "gsplat"),
     "Build DEM": ("Hylomorph DEM", None),
     "Build Orthomosaic": ("Hylomorph orthomosaic", None),
     "Analyse Precision": ("Hylomorph precision map", None),

@@ -40,8 +40,14 @@ from hylomorph.ui.textured_mesh_item import GLTexturedMeshItem
 MAX_DISPLAYED_POINTS = 3_000_000
 
 #: What the viewport shows, like Metashape's toolbar view buttons:
-#: tie points (sparse cloud), dense cloud, model (solid) or model (textured).
-DISPLAY_MODES = ("tie_points", "dense_cloud", "solid", "textured")
+#: tie points (sparse cloud), dense cloud, model (solid) or model (textured),
+#: and the Gaussian splats.
+DISPLAY_MODES = ("tie_points", "dense_cloud", "solid", "textured", "splats")
+#: Fly mode keys: key -> (forward, right, up) direction.
+FLY_KEYS: dict[int, tuple[int, int, int]] = {
+    Qt.Key.Key_W: (1, 0, 0), Qt.Key.Key_S: (-1, 0, 0), Qt.Key.Key_D: (0, 1, 0), Qt.Key.Key_A: (0, -1, 0),
+    Qt.Key.Key_E: (0, 0, 1), Qt.Key.Key_Q: (0, 0, -1),
+}
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
@@ -157,6 +163,8 @@ class Viewport(QWidget):
     #: A camera was clicked (navigate mode): its image name, and whether
     #: Shift was held (add to / remove from the selection).
     camera_clicked = Signal(str, bool)
+    #: Fly mode turned on or off from inside the view (Esc leaves it).
+    fly_mode_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -275,6 +283,25 @@ class Viewport(QWidget):
         self._ring_center = np.zeros(3)
         self._ring_last_mouse = QPointF()
 
+        # Gaussian splats (drawn by gsplat; centres as points without it).
+        self._splat_item = None
+        self._splat_renderer = None
+        self._splat_path: str | None = None
+        self._splats_active = False
+        #: Why the splats are shown as points only (no GPU renderer), or "".
+        self.splat_note = ""
+        self._background = "#14171B"
+        # Fly mode: WASD/QE move, left-drag looks around.
+        self.fly_mode = False
+        self._fly_keys: set[int] = set()
+        self._fly_fast = False
+        self._fly_speed_factor = 1.0
+        self._fly_look: QPointF | None = None
+        self._fly_last = 0.0
+        self._fly_timer = QTimer(self)
+        self._fly_timer.setInterval(16)
+        self._fly_timer.timeout.connect(self._fly_step)
+
         thumbnails.loader.ready.connect(self._on_thumbnails_ready)
 
         self._stack = QStackedLayout(self)
@@ -317,14 +344,18 @@ class Viewport(QWidget):
             return
 
         mesh_path = chunk.mesh_path if chunk.mesh_status == ReconstructionStatus.BUILT else None
+        splats_path = (chunk.splats_path if chunk.splats_status == ReconstructionStatus.BUILT and chunk.splats_path
+                       and Path(chunk.splats_path).exists() else None)
         sparse = sparse_cloud if chunk.sparse_cloud_status == ReconstructionStatus.BUILT else None
         dense = dense_cloud if chunk.dense_cloud_status == ReconstructionStatus.BUILT else None
         sparse = sparse if sparse is not None and len(sparse) > 0 else None
         dense = dense if dense is not None and len(dense) > 0 else None
 
         mode = self.display_mode
+        show_splats = mode == "splats" and splats_path is not None and (sparse is not None or dense is not None)
         show_mesh = mode in ("solid", "textured") and mesh_path is not None
-        cloud = dense if mode == "dense_cloud" else sparse if mode == "tie_points" else None
+        cloud = (dense if mode == "dense_cloud" else sparse if mode == "tie_points"
+                 else (sparse or dense) if show_splats else None)
         if not show_mesh and cloud is None:  # requested view not built: best available
             show_mesh = mesh_path is not None
             cloud = None if show_mesh else (dense or sparse)
@@ -342,7 +373,12 @@ class Viewport(QWidget):
         )
         # Switching views must not re-frame the camera; a new alignment must.
         if self._render_geometry(key=(chunk.id, chunk.up_axis, id(sparse_cloud))):
+            if show_splats:
+                self._show_splats(splats_path)
+            else:
+                self._hide_splats()
             return
+        self._hide_splats()
 
         self._stack.setCurrentWidget(self.caption)
         if chunk.sparse_cloud_status == ReconstructionStatus.FAILED:
@@ -454,6 +490,7 @@ class Viewport(QWidget):
         transform = Transform3D(*matrix.flatten().tolist())
         for item in (
             self._scatter, self._mesh_item, self._frustum_lines, self._frustum_selected, self._measure_line,
+            self._splat_item,
             self._measure_marks, self._marker_dots, *self._marker_labels, *self._tex_items, *self._plan_items,
         ):
             if item is not None:
@@ -520,7 +557,181 @@ class Viewport(QWidget):
                 self._show_mesh(*mesh)
         elif self._source_cloud is not None:
             self._show_point_cloud(self._source_cloud)
+        if self._splats_active:
+            self._hide_geometry_for_splats()
         self._apply_model_transform()
+
+    # --------------------------------------------------------------- splats
+
+    def _cloud_to_model(self) -> np.ndarray:
+        matrix = np.eye(4)
+        matrix[:3, :3] = self._up_rotation
+        matrix[:3, 3] = -self._origin
+        return matrix
+
+    def _hide_geometry_for_splats(self) -> None:
+        for item in (self._scatter, self._mesh_item, *self._tex_items, self._grid):
+            if item is not None:
+                item.hide()
+
+    def _show_splats(self, path: str) -> None:
+        """Draw the splats (gsplat on the GPU); without it, their centres
+        as points."""
+        from hylomorph.reconstruction import splats
+
+        if self._splat_path != path:
+            self._splat_path = path
+            self._splat_renderer, self.splat_note = None, ""
+            if self._splat_item is not None:
+                self.gl_view.removeItem(self._splat_item)
+                self._splat_item = None
+            try:
+                self._splat_renderer = splats.SplatRenderer(Path(path))
+            except (RuntimeError, ImportError, OSError, ValueError) as exc:
+                self.splat_note = str(exc)
+        if self._splat_renderer is None:
+            # No GPU renderer: the centres, in their base colour.
+            try:
+                data = splats.read_ply(Path(path))
+            except (OSError, ValueError):
+                return
+            self._splats_active = False
+            self._show_point_cloud(SparsePointCloud(xyz=data.means, rgb=data.colours()))
+            self._apply_model_transform()
+            return
+        from hylomorph.ui.splat_item import SplatItem
+
+        background = np.array([int(self._background[k:k + 2], 16) for k in (1, 3, 5)]) / 255.0
+        if self._splat_item is None:
+            self._splat_item = SplatItem(self._splat_renderer, self._cloud_to_model(), tuple(background))
+            self.gl_view.addItem(self._splat_item)
+        else:
+            self._splat_item.cloud_to_item = self._cloud_to_model()
+            self._splat_item.set_background(tuple(background))
+        self._splats_active = True
+        self._splat_item.show()
+        self._hide_geometry_for_splats()
+        self._apply_model_transform()
+        self.gl_view.update()
+
+    def _hide_splats(self) -> None:
+        if not self._splats_active and self._splat_item is None:
+            return
+        self._splats_active = False
+        if self._splat_item is not None:
+            self._splat_item.hide()
+        if self._grid is not None:
+            self._grid.show()
+
+    @property
+    def splat_render_ms(self) -> float:
+        return self._splat_item.last_ms if self._splat_item is not None else 0.0
+
+    # ----------------------------------------------------------- fly mode
+
+    def set_fly_mode(self, on: bool) -> None:
+        """First-person navigation: W/S forward and back, A/D sideways,
+        Q/E down and up, Shift faster, wheel sets the speed, left-drag
+        looks around; Esc leaves it."""
+        self.fly_mode = bool(on)
+        self._fly_keys.clear()
+        self._fly_look = None
+        if on:
+            self.gl_view.setFocus()
+            self._fly_last = 0.0
+            self._fly_timer.start()
+        else:
+            self._fly_timer.stop()
+
+    def _camera_vectors(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(eye, forward, right) of the view camera, display space."""
+        opts = self.gl_view.opts
+        el, az = np.radians(opts["elevation"]), np.radians(opts["azimuth"])
+        direction = np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
+        centre = np.array([opts["center"].x(), opts["center"].y(), opts["center"].z()])
+        eye = centre + opts["distance"] * direction
+        forward = -direction
+        right = np.cross(forward, [0.0, 0.0, 1.0])
+        norm = np.linalg.norm(right)
+        right = right / norm if norm > 1e-9 else np.array([1.0, 0.0, 0.0])
+        return eye, forward, right
+
+    def _fly_step(self) -> None:
+        import time
+
+        now = time.monotonic()
+        dt = min(0.05, now - self._fly_last) if self._fly_last else 0.016
+        self._fly_last = now
+        if not self._fly_keys:
+            return
+        move = np.zeros(3)
+        _eye, forward, right = self._camera_vectors()
+        for key in self._fly_keys:
+            f, r, u = FLY_KEYS[key]
+            move += f * forward + r * right + u * np.array([0.0, 0.0, 1.0])
+        norm = np.linalg.norm(move)
+        if norm < 1e-9:
+            return
+        speed = self._spread * 0.6 * self._fly_speed_factor * (4.0 if self._fly_fast else 1.0)
+        step = move / norm * speed * dt
+        c = self.gl_view.opts["center"]
+        self.gl_view.setCameraPosition(pos=Vector(c.x() + step[0], c.y() + step[1], c.z() + step[2]))
+        self._schedule_gimbal_update()
+
+    def _fly_turn(self, dx: float, dy: float) -> None:
+        """Look around from where the camera is (it does not orbit)."""
+        eye, _f, _r = self._camera_vectors()
+        opts = self.gl_view.opts
+        az = opts["azimuth"] - dx * 0.2
+        el = float(np.clip(opts["elevation"] + dy * 0.2, -89.0, 89.0))
+        e, a = np.radians(el), np.radians(az)
+        direction = np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)])
+        centre = eye - opts["distance"] * direction
+        self.gl_view.setCameraPosition(pos=Vector(*centre), elevation=el, azimuth=az)
+        self._schedule_gimbal_update()
+
+    def _fly_event(self, etype, event) -> bool:
+        if etype == event.Type.ShortcutOverride:
+            if event.key() in FLY_KEYS or event.key() in (Qt.Key.Key_Shift, Qt.Key.Key_Escape):
+                event.accept()
+                return True
+            return False
+        if etype == event.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self.set_fly_mode(False)
+                self.fly_mode_changed.emit(False)
+                return True
+            self._fly_fast = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            if event.key() in FLY_KEYS:
+                if not event.isAutoRepeat():
+                    self._fly_keys.add(event.key())
+                return True
+            return False
+        if etype == event.Type.KeyRelease:
+            self._fly_fast = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            if event.key() in FLY_KEYS:
+                if not event.isAutoRepeat():
+                    self._fly_keys.discard(event.key())
+                return True
+            return False
+        if etype == event.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._fly_look = event.position()
+            return True
+        if etype == event.Type.MouseMove and self._fly_look is not None:
+            pos = event.position()
+            self._fly_turn(pos.x() - self._fly_look.x(), pos.y() - self._fly_look.y())
+            self._fly_look = pos
+            return True
+        if etype == event.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            self._fly_look = None
+            return True
+        if etype == event.Type.Wheel:
+            factor = 1.25 if event.angleDelta().y() > 0 else 0.8
+            self._fly_speed_factor = float(np.clip(self._fly_speed_factor * factor, 0.02, 50.0))
+            return True
+        if etype == event.Type.FocusOut:
+            self._fly_keys.clear()
+        return False
 
     def _region_mask(self, points: np.ndarray) -> np.ndarray | None:
         if self._region_center is None or self._region_half is None or points.size == 0:
@@ -854,6 +1065,10 @@ class Viewport(QWidget):
         self.setStyleSheet(f"background-color: {background};")
         self.caption.setStyleSheet(f"color: #9CA3AF; font-size: 13px; background: {background};")
         self.gl_view.setBackgroundColor(background)
+        self._background = background
+        if self._splat_item is not None:
+            self._splat_item.set_background(
+                tuple(np.array([int(background[k:k + 2], 16) for k in (1, 3, 5)]) / 255.0))
 
     def _thumbnail(self, image_name: str) -> np.ndarray | None:
         if image_name in self._thumb_cache:
@@ -1547,6 +1762,8 @@ class Viewport(QWidget):
         if etype == event.Type.Drop:
             self.dropEvent(event)
             return event.isAccepted()
+        if getattr(self, "fly_mode", False) and self._fly_event(etype, event):
+            return True
         if etype == event.Type.KeyPress:
             if self._handle_numpad_view(event):
                 self._schedule_gimbal_update()

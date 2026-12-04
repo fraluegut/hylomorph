@@ -388,6 +388,33 @@ the GeoTIFF in a GIS to see it at full resolution.
 - Current view (oblique), JPEG: 35 s, 2.2 MB (estimate 2.7 MB).
 - Top view, PNG, 5 cm: 69 s, 15.6 MB (estimate 16.7 MB).
 
+## Gaussian splats
+
+*Workflow > Build Gaussian Splats…* fits millions of small coloured,
+see-through ellipsoids (3D Gaussian Splatting) to the aligned photos on
+the GPU, with [gsplat](https://github.com/nerfstudio-project/gsplat). It
+starts from the dense cloud when there is one (else the tie points) and
+grows where the photos need more detail, up to the number you set.
+Quality: Draft (7,000 steps, a few minutes), Standard (15,000) or High
+(30,000). It is a node of the graph, a batch job and the `splats` step of
+the command line.
+
+The result shows in the 3D view (*View > Gaussian Splats*), drawn by the
+GPU from the view's own camera every time it moves, with cameras, region
+and markers on top. **Fly Mode** (*View*, F) moves through it: W/S
+forward and back, A/D sideways, Q/E down and up, Shift faster, the wheel
+sets the speed, left-drag looks around, Esc leaves.
+
+Splats give photographic views (thin parts, foliage, reflections) but no
+surface: measure on the dense cloud or the model. *File > Export Gaussian
+Splats…* writes the standard `.ply` (SuperSplat, Postshot, Blender
+add-ons) or `.splat` (web viewers).
+
+Needs an NVIDIA GPU, `uv sync --extra splats` and the CUDA toolkit
+(`nvcc`) the first time, when gsplat builds its GPU code (a few minutes,
+then cached). On WSL: `sudo apt install cuda-toolkit-12-8` from NVIDIA's
+`wsl-ubuntu` repository.
+
 ## Photometric stereo
 
 *Workflow > Photometric Stereo…* gives the fine shape of a surface (a
