@@ -501,14 +501,22 @@ load the list as JSON.
 
 ## Processing graph
 
-The **Graph** tab of the bottom dock (next to Photos; *Workflow >
-Processing Graph*, Ctrl+G, opens it) shows the active chunk's processing as
-linked nodes, as in Meshroom.
+The **Graph Editor** tab of the bottom dock (*Workflow > Processing
+Graph*, Ctrl+G) shows the active chunk's processing as linked nodes, as in
+Meshroom and Blender.
 
-**Nodes and links.** Each stage is a node, with an input port on the left
-and an output port on the right. To link two nodes, drag from a node's
-output port to another node. Only matching data can be linked: photos,
-tie points, dense cloud, model, DEM, orthomosaic. The link also decides
+**Nodes and links.** Each stage is a node: a header coloured by category
+(input, alignment, dense, mesh, texture, maps, export, custom), a strip
+with its state (and its progress while it runs), its output socket on the
+right and its input socket on the left, and its settings as fields you
+change on the node itself (a list opens a menu, a tick box toggles, a
+number opens a spin box). The arrow in the header (or H, or a double
+click) folds a node to its header; the eye shows its result in the 3D
+view. To link, drag from an output socket to an input socket; dragging a
+linked input away unhooks it. Tab or Shift+A (or a right click on the
+canvas) opens *Add Node*, with a search field; F fits the graph; the
+middle button pans. Only matching data can be linked: photos, tie points,
+dense cloud, model, DEM, orthomosaic. The link also decides
 where a node takes its data from:
 
 - *Build Model*: from the dense cloud or the tie points.
@@ -901,6 +909,25 @@ uv sync --extra vision        # video import, exposure brackets, panoramas, cali
 
 `colmap` and `colmap-cuda` both provide the `pycolmap` import but are
 different PyPI distributions — install one or the other, not both.
+
+**Node panel.** Beside the graph, the selected node's tabs: *Attributes*
+(engine and every setting), *Log* (of its run now, or its last run, kept
+up to date), *Statistics* (its results), *Status* (state, node id, engine
+version, time, outputs) and *Documentation*.
+
+## Task Manager and Script Editor
+
+**Task Manager** (bottom dock) lists every stage run: queued, running,
+done, failed, stopped or skipped, with its node, chunk, time, where it ran
+(LOCAL, or FARM for jobs sent to a render farm) and a progress bar. Stop
+cancels the running stage and the rest of its batch; a double click shows
+the node in the Graph Editor; *Open Log* opens its log file.
+
+**Script Editor** (bottom dock) runs Python inside the application, with
+`window`, `project`, `chunk`, `graph`, `editor`, `compute("Build Model",
+…)`, `np` and `hylomorph` at hand. Ctrl+Enter runs the script or the
+selected lines; *Examples* has a few to start from; the script is kept
+between sessions. It is ordinary Python running with your rights.
 
 ## Command line (no window)
 

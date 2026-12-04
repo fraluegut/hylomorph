@@ -37,6 +37,13 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   command line.
 - Graph templates of your own (Save as Template…).
 - Submit a batch to a render farm: Deadline, SLURM or a shell script.
+- Graph Editor redrawn as in Meshroom and Blender: category headers, typed
+  sockets with labels, settings edited on the nodes, folding, eye to show
+  a result, Add Node search (Tab / Shift+A), grid, panning; node panel
+  with Attributes, Log, Statistics, Status and Documentation.
+- Task Manager: every stage run with its state, time, exec mode and
+  progress; Stop; jobs sent to a farm listed.
+- Script Editor: Python inside the application.
 - Photometric stereo: normal map, albedo and height map from photos under
   known lights (light file or chrome sphere).
 

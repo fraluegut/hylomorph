@@ -91,6 +91,7 @@ class Node:
     x: float = 0.0
     y: float = 0.0
     input: str | None = None  # upstream node id
+    collapsed: bool = False  # drawn as its header only (editor)
 
     def __post_init__(self) -> None:
         if self.kind not in PORTS:
@@ -177,14 +178,17 @@ class Graph:
                 out.append(f"{node.kind} needs an input ({accepted})")
         return out
 
-    def layout(self) -> None:
-        """Columns by depth, nodes in a column one under another."""
+    def layout(self, heights: dict[str, float] | None = None, column: float = 300.0, gap: float = 40.0) -> None:
+        """Columns by depth, nodes in a column one under another (`heights`:
+        node id -> drawn height, for the gaps; 130 when not given)."""
         columns: dict[int, list[Node]] = {}
         for node in self.order():
             columns.setdefault(len(self.upstream(node.id)), []).append(node)
         for depth, nodes in columns.items():
-            for row, node in enumerate(nodes):
-                node.x, node.y = depth * 250.0, row * 170.0
+            y = 0.0
+            for node in nodes:
+                node.x, node.y = depth * column, y
+                y += (heights or {}).get(node.id, 130.0) + gap
 
     # -- identity --------------------------------------------------------
 

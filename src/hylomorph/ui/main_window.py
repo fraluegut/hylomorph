@@ -100,6 +100,16 @@ from hylomorph.ui.panels.properties_panel import PropertiesPanel
 from hylomorph.ui.panels.quality_panel import QualityPanel
 from hylomorph.ui.panels.workspace_panel import WorkspacePanel
 from hylomorph.ui.progress import StageProgressDialog
+from hylomorph.ui.script_editor import ScriptEditor
+from hylomorph.ui.task_manager import (
+    ERROR,
+    RUNNING,
+    SKIPPED,
+    STOPPED,
+    SUCCESS,
+    TaskList,
+    TaskManagerPanel,
+)
 from hylomorph.ui.viewport import UP_AXIS_OPTIONS, Viewport, rotation_for_up_axis
 from hylomorph.ui.workers import StageWorker
 
@@ -190,6 +200,11 @@ class MainWindow(QMainWindow):
         self.photos_panel = PhotosPanel()
         self.quality_panel = QualityPanel()
         self.console_panel = ConsolePanel()
+        self.tasks = TaskList(self)
+        self._stage_task = None
+        self._stage_log: Path | None = None
+        self._stage_cancelled = False
+        self._stage_error = ""
         self.materials_panel = MaterialsPanel()
         self.precision_panel = PrecisionPanel()
         #: (precision.npz path, map) of the active chunk's dense cloud.
@@ -238,11 +253,21 @@ class MainWindow(QMainWindow):
         properties_dock.raise_()
 
         self.bottom_tabs = QTabWidget()
-        self.graph_editor = GraphEditor(None, processing_graph.Graph(), self._graph_state, self._run_graph_jobs)
+        self.graph_editor = GraphEditor(None, processing_graph.Graph(), self._graph_state, self._run_graph_jobs,
+                                        get_log=self._node_log)
         self.graph_editor.changed.connect(self._graph_changed)
+        self.graph_editor.show_requested.connect(self._set_display_mode)
+        self.graph_editor.display_source = lambda: self.viewport.display_mode
+        self.graph_editor.progress_source = self._running_progress
         self._graph_editor = self.graph_editor
+        self.task_manager = TaskManagerPanel(self.tasks)
+        self.task_manager.stop_requested.connect(self._cancel_stage)
+        self.task_manager.task_activated.connect(self._show_task_node)
+        self.script_editor = ScriptEditor(self._script_names)
         self.bottom_tabs.addTab(self.photos_panel, "Photos")
-        self.bottom_tabs.addTab(self.graph_editor, "Graph")
+        self.bottom_tabs.addTab(self.graph_editor, "Graph Editor")
+        self.bottom_tabs.addTab(self.task_manager, "Task Manager")
+        self.bottom_tabs.addTab(self.script_editor, "Script Editor")
         self.markers_panel = markers_ui.MarkersPanel()
         self.markers_panel.import_requested.connect(self._import_markers)
         self.markers_panel.add_requested.connect(self._add_marker)
@@ -1061,6 +1086,7 @@ class MainWindow(QMainWindow):
             return
         self.display_actions[mode].setChecked(True)
         self.viewport.set_display_mode(mode)
+        self.graph_editor.scene.update()
 
     def _show_best_view(self) -> None:
         """Switch to the most processed result (after opening a project)."""
@@ -1274,8 +1300,9 @@ class MainWindow(QMainWindow):
         stamp = time.strftime("%Y%m%d_%H%M%S")
         slug = re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_").lower()[:48]
         logs = log_dir or (self.project.processing_dir / "logs" if self.project else None)
-        if logs is not None:
-            self.console_panel.start_file(logs / f"{stamp}_{slug}.log")
+        self._stage_log = logs / f"{stamp}_{slug}.log" if logs is not None else None
+        if self._stage_log is not None:
+            self.console_panel.start_file(self._stage_log)
         self.console_panel.append_stage(f"— {label} —")
         self.statusBar().showMessage(f"Processing: {label} — see Console for progress…")
         self._set_workflow_actions_enabled(False)
@@ -1294,6 +1321,15 @@ class MainWindow(QMainWindow):
         shown = estimate[1] * stage_factor(estimate[0]) if estimate else None
         if shown:
             self.console_panel.append_stage(f"Estimated time: {format_duration(shown)}")
+        self._stage_cancelled, self._stage_error = False, ""
+        chunk_name = self.project.active_chunk.name if self.project and self.project.active_chunk else ""
+        running = self.tasks.running() if self._batch is not None else None
+        if running is not None:
+            self._stage_task = None  # the batch's task: the batch closes it
+            self.tasks.update(running, log=self._stage_log, estimate=shown, fraction=None)
+        else:
+            self._stage_task = self.tasks.add(step[0] if step else label, chunk_name, state=RUNNING)
+            self.tasks.update(self._stage_task, log=self._stage_log, estimate=shown)
 
         self._stage_started = time.monotonic()
         self._stage_ok = False
@@ -1329,6 +1365,8 @@ class MainWindow(QMainWindow):
             chunk.processing_steps.append(provenance.make_step(
                 record["stage"], record["settings"], result, record["started"],
                 time.time() - record["started"], provenance.SEED, record["context"]))
+            if self._stage_log is not None:
+                chunk.processing_steps[-1]["log"] = str(self._stage_log)
             self._step_awaits_commit = True
 
     _PROGRESS_RE = re.compile(r"(\d+)/(\d+) (?:photos|blocks)")
@@ -1339,6 +1377,9 @@ class MainWindow(QMainWindow):
         if self._progress is None:
             return
         match = self._PROGRESS_RE.search(message)
+        task = self.tasks.running()
+        if task is not None and match and int(match.group(2)):
+            task.fraction = min(1.0, int(match.group(1)) / int(match.group(2)))
         if match:
             self._progress.set_step(message, int(match.group(1)), int(match.group(2)))
         else:
@@ -1362,11 +1403,13 @@ class MainWindow(QMainWindow):
                 self.project.restore(state)
         self._refresh_all()
         self.statusBar().showMessage(f"{self._stage_label}: cancelled", 8000)
+        self._stage_cancelled = True
         if self._batch is not None:
             self._batch["cancelled"] = True
 
     def _on_stage_failed(self, message: str) -> None:
         label = self._stage_label
+        self._stage_error = message
         logger.error("%s failed: %s", label, message)
         chunk = self.project.active_chunk if self.project else None
         if chunk is not None:
@@ -1394,6 +1437,10 @@ class MainWindow(QMainWindow):
             self._progress.deleteLater()
             self._progress = None
         self.statusBar().showMessage("Ready")
+        task, self._stage_task = self._stage_task, None
+        if task is not None:
+            state = SUCCESS if self._stage_ok else STOPPED if self._stage_cancelled else ERROR
+            self.tasks.finish(task, state, self._stage_error)
 
         if self._stage_thread is not None:
             self._stage_thread.quit()
@@ -3039,9 +3086,12 @@ class MainWindow(QMainWindow):
         steps = batch.plan(jobs, chunk_ids, self.project.manifest.active_chunk_id)
         if not steps:
             return
+        chunks = self.project.manifest.chunks
+        task_list = [self.tasks.add(job.kind, chunks[cid].name if cid in chunks else "", batch=title)
+                     for cid, job in steps]
         self._batch = {"title": title, "steps": steps, "index": -1, "results": [], "failed": set(), "running": False,
                        "job": None, "started": time.monotonic(),
-                       "home": self.project.manifest.active_chunk_id}
+                       "home": self.project.manifest.active_chunk_id, "tasks": task_list}
         self.bottom_tabs.setCurrentWidget(self.console_panel)
         self.console_panel.append_stage(f"— {title}: {len(steps)} step(s) —")
         QTimer.singleShot(0, self._batch_next)
@@ -3069,6 +3119,7 @@ class MainWindow(QMainWindow):
                 manifest.active_chunk_id = chunk_id
                 self._refresh_all()
         run.update(job=job, error=None, chunk=chunk_id, running=True)
+        self.tasks.start(run["tasks"][run["index"]])
         if self._graph_editor is not None:
             self._graph_editor.set_running(job.kind)
         self.console_panel.append_stage(f"Batch step {run['index'] + 1}/{len(run['steps'])}: {job.kind}"
@@ -3187,6 +3238,10 @@ class MainWindow(QMainWindow):
 
     def _batch_record(self, chunk_id, job: batch.BatchJob, status: str, note: str) -> None:
         chunk = self.project.manifest.chunks.get(chunk_id) if chunk_id else None
+        tasks = self._batch.get("tasks") or []
+        if 0 <= self._batch["index"] < len(tasks):
+            state = {"done": SUCCESS, "failed": ERROR, "cancelled": STOPPED, "skipped": SKIPPED}.get(status, ERROR)
+            self.tasks.finish(tasks[self._batch["index"]], state, note)
         self._batch["results"].append((chunk.name if chunk else "", job.kind, status, note))
 
     def _batch_finish(self) -> None:
@@ -3195,6 +3250,9 @@ class MainWindow(QMainWindow):
             return
         if self._graph_editor is not None:
             self._graph_editor.set_running(None)
+        for task in run.get("tasks") or []:
+            if task.state not in (SUCCESS, ERROR, SKIPPED, STOPPED):
+                self.tasks.finish(task, STOPPED, "the batch was stopped")
         home = run.get("home")
         if home in self.project.manifest.chunks and self.project.manifest.active_chunk_id != home:
             self.project.manifest.active_chunk_id = home
@@ -3223,8 +3281,37 @@ class MainWindow(QMainWindow):
 
     # -- processing graph ---------------------------------------------------
 
+    def _running_progress(self) -> float | None:
+        task = self.tasks.running()
+        return task.progress() if task is not None else None
+
+    def _node_log(self, node, state: dict) -> Path | None:
+        """The log of a graph node: its run now, or its last run."""
+        running = self.tasks.running()
+        if running is not None and running.node == node.kind and running.log is not None:
+            return running.log
+        step = state.get("step") or {}
+        if step.get("log"):
+            return Path(step["log"])
+        for task in reversed(self.tasks.tasks):
+            if task.node == node.kind and task.log is not None:
+                return task.log
+        return None
+
+    def _show_task_node(self, kind: str) -> None:
+        self._show_graph()
+        self.graph_editor.select_kind(kind)
+
+    def _script_names(self) -> dict:
+        import hylomorph
+
+        return {"window": self, "project": self.project,
+                "chunk": self.project.active_chunk if self.project else None,
+                "graph": self.graph_editor.graph, "editor": self.graph_editor,
+                "compute": self.graph_editor.compute_kinds, "np": np, "hylomorph": hylomorph}
+
     def _show_graph(self) -> None:
-        """Workflow > Processing Graph: the Graph tab of the bottom dock."""
+        """Workflow > Processing Graph: the Graph Editor tab of the bottom dock."""
         self._sync_graph()
         self._docks["bottom"].show()
         self._docks["bottom"].raise_()
@@ -3241,7 +3328,7 @@ class MainWindow(QMainWindow):
                 else processing_graph.from_template("3D model (textured)"))
 
     def _sync_graph(self) -> None:
-        """The Graph tab shows the active chunk's graph (another chunk, or
+        """The Graph Editor tab shows the active chunk's graph (another chunk, or
         undo changed it)."""
         chunk = self.project.active_chunk if self.project else None
         if chunk is None:
@@ -4191,6 +4278,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Render Farm", str(exc))
             return
         state = "Submitted." if job.submitted else "Files written (not submitted)."
+        for item in jobs:
+            self.tasks.add(item.kind, "all chunks" if item.all_chunks else self.project.active_chunk.name,
+                           mode="FARM", batch=settings.name,
+                           note=(f"submitted to {settings.farm}" if job.submitted else f"written to {job.folder}"))
         QMessageBox.information(self, "Render Farm", f"{state}\n\n{job.output}\n\nFolder: {job.folder}\n"
                                 f"Command: {' '.join(job.command)}")
 
