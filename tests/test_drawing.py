@@ -56,7 +56,8 @@ def test_drawing_of_a_box_on_a_wall(tmp_path):
     assert np.nanmax(depth) - np.nanmin(depth) == pytest.approx(0.05, abs=0.002)  # box face to wall face
     assert normal[40, 60, 2] > 0.99  # the box faces the viewer
 
-    result = drawing.make_drawing(ortho, tmp_path / "out", mesh_path=mesh)
+    plain = drawing.DrawingSettings(surface_lines=False)  # the geometry alone (no network)
+    result = drawing.make_drawing(ortho, tmp_path / "out", plain, mesh_path=mesh)
     assert result.width == 120 and result.height == 80 and result.counts["depth_from"] == "model"
     for name in ("lines.png", "drawing.png", "drawing_photo.png", "shadow.png", "drawing.json", "drawing.pgw"):
         assert (tmp_path / "out" / name).is_file()
@@ -81,10 +82,10 @@ def test_drawing_viewer_and_menu(qtbot, tmp_path, monkeypatch):
     from hylomorph.ui.main_window import MainWindow
 
     ortho, mesh = _box_scene(tmp_path)
-    drawing.make_drawing(ortho, tmp_path / "out", mesh_path=mesh)
+    drawing.make_drawing(ortho, tmp_path / "out", drawing.DrawingSettings(surface_lines=False), mesh_path=mesh)
     viewer = maps.DrawingViewer(None, tmp_path / "out", "Front")
     qtbot.addWidget(viewer)
-    assert viewer.choice.count() == 3
+    assert viewer.choice.count() == 4  # drawing, over the photo, lines, lines of the model
     viewer.choice.setCurrentIndex(2)  # the lines, put on paper
     assert viewer.item.pixmap().width() == 120
 
@@ -94,3 +95,31 @@ def test_drawing_viewer_and_menu(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(window, "_notice", lambda title, text: notices.append(text))
     window.act_technical_drawing.trigger()
     assert notices and "orthomosaic" in notices[0]
+
+
+def test_surface_lines_confirm_the_model_s_creases(tmp_path, monkeypatch):
+    """With lines from the image, a crease or a short step of the depth
+    stays only where the image has a line too; long steps always stay.
+    The image's lines are a layer of their own."""
+    pytest.importorskip("open3d")
+    from PIL import Image
+
+    mask = np.zeros((100, 100), bool)
+    mask[10, 10:40] = True  # supported
+    mask[50, 10:40] = True  # not
+    mask[80, 5:95] = True  # long
+    support = np.zeros_like(mask)
+    support[11, 5:45] = True
+    kept = drawing.confirm(mask, support, short_only=True)
+    assert kept[10].any() and not kept[50].any() and kept[80].any()
+    assert not drawing.confirm(mask, support, short_only=False)[80].any()
+
+    ortho, mesh = _box_scene(tmp_path)
+    ink = np.zeros((80, 120), np.float32)
+    ink[25, 40:80] = 1.0  # the box's top edge, as the network would draw it
+    monkeypatch.setattr(drawing, "surface_ink", lambda image, detail: ink)
+    monkeypatch.setattr("hylomorph.ai.is_available", lambda: True)
+    result = drawing.make_drawing(ortho, tmp_path / "out", mesh_path=mesh)
+    assert result.files["lines_surface"] == "lines_surface.png"
+    geometry = np.asarray(Image.open(tmp_path / "out" / "lines_geometry.png"))[..., 3] > 0
+    assert geometry[23:28, 50:70].any(axis=0).mean() > 0.8  # the box's outline, confirmed

@@ -25,8 +25,12 @@ From the depth alone:
   stands higher than the ray); faces turned from the light get a wash
   that darkens with the angle.
 
-Lines of the surface's own texture (joints, carvings, signs) need the
-image, not the depth: see `surface_lines` (a later stage).
+Lines of the surface itself (joints, slats, carvings, signs, a handle)
+have no depth to speak of: they come from the image, drawn by a network
+trained to draw what a person would (hylomorph.ai.lineart), as a finer
+layer. With it, creases and short steps of the depth are kept only where
+the image has a line too: what is left of the model's noise (shiny or
+dark parts) has none.
 """
 
 from __future__ import annotations
@@ -67,7 +71,23 @@ MIN_LINE_SPAN_PX = 16
 SHADOW_BIAS_PX = 1.5
 #: Tones of the wash (1 = paper): cast shadow, and the darkest turned face.
 CAST_TONE = 0.68
-TURNED_TONE = 0.72
+TURNED_TONE = 0.84
+#: Smoothing of the normals for the wash, in pixels: the model's small
+#: bumps are noise; the cast shadows carry the relief.
+SHADE_SMOOTH_PX = 4.0
+#: Cast shadows smaller than this many pixels, or than 1/20000 of the
+#: image (and gaps in them), are the model's noise, not the relief's.
+MIN_SHADOW_PX = 300
+#: Surface lines: the network's ink below this is hatching, not a line;
+#: drawn at this strength (geometry lines are full black).
+SURFACE_FLOOR = 0.22
+SURFACE_INK = 0.85
+#: A crease, or a step shorter than CONFIRM_SPAN_PX, is kept when this
+#: share of it lies on (within 3 px of) a surface line.
+CONFIRM_SHARE = 0.3
+CONFIRM_SPAN_PX = 80
+#: Surface line detail: (network style, the image's longer side for it).
+DETAIL_LEVELS = {"Simple": ("coarse", 1024), "Medium": ("coarse", 1536), "Detailed": ("fine", 1536)}
 PAPER = (255, 255, 255)
 INK = (24, 24, 24)
 
@@ -83,6 +103,9 @@ class DrawingSettings:
     outline_px: int = 3
     step_px: int = 2
     crease_px: int = 1
+    #: Lines of the surface from the image (needs the AI extra).
+    surface_lines: bool = True
+    detail: str = "Medium"  # DETAIL_LEVELS
 
 
 @dataclass
@@ -381,12 +404,25 @@ def cast_shadow(depth: np.ndarray, resolution: float, light: str = "upper left")
     return shadow[:, ::-1] if light == "upper right" else shadow
 
 
+def clean_shadow(cast: np.ndarray, min_px: int = MIN_SHADOW_PX) -> np.ndarray:
+    """Without specks of shadow or of light smaller than min_px."""
+    import cv2
+
+    out = cast.copy()
+    for value in (True, False):
+        _count, labels, stats, _ = cv2.connectedComponentsWithStats((out == value).astype(np.uint8), connectivity=4)
+        small = stats[:, cv2.CC_STAT_AREA] < min_px
+        small[0] = False
+        out[small[labels] & (out == value)] = not value
+    return out
+
+
 def shade(depth: np.ndarray, resolution: float, light: str = "upper left", cast: np.ndarray | None = None,
           normal: np.ndarray | None = None) -> np.ndarray:
     """Wash (h, w) in 0–1 (1 = paper): faces turned from the light darken
     with the angle, cast shadows darker."""
-    smooth, valid = _smooth(depth, SMOOTH_PX * 1.5)
-    n = normals(smooth, resolution) if normal is None else smooth_normals(normal, valid, SMOOTH_PX * 1.5)
+    smooth, valid = _smooth(depth, SHADE_SMOOTH_PX)
+    n = normals(smooth, resolution) if normal is None else smooth_normals(normal, valid, SHADE_SMOOTH_PX)
     to_light = np.array([-1.0 if light == "upper left" else 1.0, 1.0, 1.0]) / np.sqrt(3.0)
     facing = n @ to_light
     front = 1 / np.sqrt(3.0)  # a surface facing the viewer
@@ -395,6 +431,45 @@ def shade(depth: np.ndarray, resolution: float, light: str = "upper left", cast:
     if cast is not None:
         tone = np.where(cast, np.minimum(tone, CAST_TONE), tone)
     return np.where(valid, tone, 1.0).astype(np.float32)
+
+
+def surface_ink(image: np.ndarray, detail: str = "Medium") -> np.ndarray:
+    """(h, w) ink 0–1 of the surface lines drawn from the image; nothing
+    outside the image's alpha."""
+    import cv2
+
+    from hylomorph.ai import lineart
+
+    style, long_side = DETAIL_LEVELS.get(detail, DETAIL_LEVELS["Medium"])
+    rgb = image[..., :3].copy()
+    inside = None
+    if image.ndim == 3 and image.shape[2] == 4:
+        inside = image[..., 3] > 0
+        rgb[~inside] = 255  # paper around the subject, not black
+    ink = lineart.line_drawing(rgb, style, long_side)
+    ink = np.clip((ink - SURFACE_FLOOR) / (1 - SURFACE_FLOOR), 0, 1)
+    if inside is not None:
+        # The image's own edge is the outline's business (from the model).
+        ink[~(cv2.erode(inside.astype(np.uint8), np.ones((21, 21), np.uint8)) > 0)] = 0
+    return ink.astype(np.float32)
+
+
+def confirm(mask: np.ndarray, support: np.ndarray, short_only: bool) -> np.ndarray:
+    """Components of `mask` with at least CONFIRM_SHARE of their pixels on
+    `support` (if short_only, longer ones are kept anyway)."""
+    import cv2
+
+    near = cv2.dilate(support.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    if count <= 1:
+        return mask
+    on = np.bincount(labels[mask], weights=near[mask], minlength=count)
+    share = on / np.maximum(stats[:, cv2.CC_STAT_AREA], 1)
+    keep = share >= CONFIRM_SHARE
+    if short_only:
+        keep |= np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= CONFIRM_SPAN_PX
+    keep[0] = False
+    return keep[labels]
 
 
 def _thicken(mask: np.ndarray, px: int) -> np.ndarray:
@@ -436,42 +511,70 @@ def make_drawing(
     h, w = depth.shape
     check(cancel_token)
 
-    ink = np.zeros((h, w), bool)
-    counts = {}
+    counts: dict = {}
+    surface = None
+    if settings.surface_lines:
+        from hylomorph import ai
+
+        if ai.is_available():
+            say(f"Lines of the surface from the image ({settings.detail.lower()} detail)…")
+            surface = surface_ink(image, settings.detail)
+            counts["surface"] = int((surface > 0.5).sum())
+        else:
+            counts["surface"] = "unavailable: " + ai.missing_reason()
+    check(cancel_token)
+    geometry = np.zeros((h, w), bool)
     if settings.lines:
         say("Lines: outline, steps and creases from the depth…")
         lines = depth_lines(depth, resolution, normal)
         if not settings.creases:
             lines["creases"][:] = False
+        if surface is not None:
+            lines["creases"] = confirm(lines["creases"], surface > 0.3, short_only=False)
+            lines["steps"] = confirm(lines["steps"], surface > 0.3, short_only=True)
+            lines["outline"] = confirm(lines["outline"], surface > 0.3, short_only=True)
         widths = {"outline": settings.outline_px, "steps": settings.step_px, "creases": settings.crease_px}
         for name, mask in lines.items():
             counts[name] = int(mask.sum())
-            ink |= _thicken(mask, widths[name])
+            geometry |= _thicken(mask, widths[name])
     check(cancel_token)
+    ink = geometry.astype(np.float32)
+    if surface is not None:
+        ink = np.maximum(ink, surface * SURFACE_INK)
     tone = np.ones((h, w), np.float32)
     if settings.shadows:
         say("Shadows: the 45° light…")
-        cast = cast_shadow(depth, resolution, settings.light)
+        cast = clean_shadow(cast_shadow(depth, resolution, settings.light),
+                            min(MIN_SHADOW_PX, int(h * w * 5e-5)))
         counts["shadow"] = int(cast.sum())
         tone = shade(depth, resolution, settings.light, cast, normal)
     check(cancel_token)
 
     say("Writing the drawing…")
     files = {}
-    rgba = np.zeros((h, w, 4), np.uint8)
-    rgba[..., :3] = INK
-    rgba[..., 3] = np.where(ink, 255, 0)
-    Image.fromarray(rgba).save(out_dir / "lines.png")
-    files["lines"] = "lines.png"
+
+    def save_ink(name: str, alpha: np.ndarray) -> None:
+        rgba = np.zeros((h, w, 4), np.uint8)
+        rgba[..., :3] = INK
+        rgba[..., 3] = np.clip(alpha * 255, 0, 255).astype(np.uint8)
+        Image.fromarray(rgba).save(out_dir / f"{name}.png")
+        files[name] = f"{name}.png"
+
+    save_ink("lines", ink)
+    save_ink("lines_geometry", geometry.astype(np.float32))
+    if surface is not None:
+        save_ink("lines_surface", surface * SURFACE_INK)
+    a = ink[..., None]
+    ink_rgb = np.array(INK, np.float32)
     if settings.shadows:
         Image.fromarray((tone * 255).astype(np.uint8)).save(out_dir / "shadow.png")
         files["shadow"] = "shadow.png"
     paper = np.array(PAPER, np.float32) * tone[..., None]
-    paper = np.where(ink[..., None], np.array(INK, np.float32), paper)
+    paper = paper * (1 - a) + ink_rgb * a
     Image.fromarray(paper.astype(np.uint8)).save(out_dir / "drawing.png")
     files["drawing"] = "drawing.png"
     photo = image[..., :3].astype(np.float32) * (0.35 + 0.65 * tone[..., None])
-    photo = np.where(ink[..., None], np.array(INK, np.float32), photo)
+    photo = photo * (1 - a) + ink_rgb * a
     if image.ndim == 3 and image.shape[2] == 4:
         photo = np.where(image[..., 3:4] > 0, photo, 255)
     Image.fromarray(photo.astype(np.uint8)).save(out_dir / "drawing_photo.png")
@@ -479,7 +582,7 @@ def make_drawing(
     for name in ("pgw", "tfw"):  # the same placement as the orthomosaic's
         world = Path(ortho_dir) / (Path(meta["file"]).stem + "." + name)
         if world.is_file():
-            for stem in ("lines", "drawing", "drawing_photo"):
+            for stem in (*files, "drawing", "drawing_photo"):
                 (out_dir / f"{stem}.pgw").write_text(world.read_text())
     counts["depth_from"] = source
     result = DrawingResult(out_dir, w, h, resolution, units, files, counts, time.monotonic() - started)

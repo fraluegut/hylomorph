@@ -741,7 +741,8 @@ def ask_drawing_settings(parent: QWidget, title: str):
     """Settings of a technical drawing, or None if cancelled."""
     from PySide6.QtWidgets import QSpinBox
 
-    from hylomorph.reconstruction.drawing import DrawingSettings
+    from hylomorph import ai
+    from hylomorph.reconstruction.drawing import DETAIL_LEVELS, DrawingSettings
 
     d = DrawingSettings()
     dialog = QDialog(parent)
@@ -752,6 +753,18 @@ def ask_drawing_settings(parent: QWidget, title: str):
     lines.setChecked(d.lines)
     creases = QCheckBox("Creases (where the surface turns: arrises, mouldings)")
     creases.setChecked(d.creases)
+    surface = QCheckBox("Lines of the surface from the photo: joints, slats, signs, handles (AI)")
+    surface.setChecked(d.surface_lines and ai.is_available())
+    surface.setEnabled(ai.is_available())
+    surface.setToolTip("A network trained to draw the lines a person would (Informative Drawings); "
+                       "creases of the model are kept where it sees a line too" if ai.is_available()
+                       else ai.missing_reason())
+    detail = QComboBox()
+    detail.addItems(list(DETAIL_LEVELS))
+    detail.setCurrentText(d.detail)
+    detail.setToolTip("Simple: the main joints and edges. Detailed: also lettering and the grain of things")
+    detail.setEnabled(surface.isChecked())
+    surface.toggled.connect(detail.setEnabled)
     shadows = QCheckBox("Shadows of the 45° light (as wide as the depth that casts them)")
     shadows.setChecked(d.shadows)
     light = QComboBox()
@@ -764,8 +777,10 @@ def ask_drawing_settings(parent: QWidget, title: str):
         box.setValue(value)
         box.setSuffix(" px")
         widths.append(box)
-    for widget in (lines, creases, shadows):
+    for widget in (lines, creases, surface):
         form.addRow(widget)
+    form.addRow("Surface detail:", detail)
+    form.addRow(shadows)
     form.addRow("Light from:", light)
     form.addRow("Outline width:", widths[0])
     form.addRow("Step width:", widths[1])
@@ -778,14 +793,16 @@ def ask_drawing_settings(parent: QWidget, title: str):
         return None
     return DrawingSettings(lines=lines.isChecked(), creases=creases.isChecked(), shadows=shadows.isChecked(),
                            light=light.currentText(), outline_px=widths[0].value(), step_px=widths[1].value(),
-                           crease_px=widths[2].value())
+                           crease_px=widths[2].value(), surface_lines=surface.isChecked(),
+                           detail=detail.currentText())
 
 
 class DrawingViewer(QDialog):
     """A technical drawing: on paper, over the photo, or the lines alone;
     wheel to zoom, drag to pan."""
 
-    VIEWS = (("Drawing", "drawing.png"), ("Over the photo", "drawing_photo.png"), ("Lines", "lines.png"))
+    VIEWS = (("Drawing", "drawing.png"), ("Over the photo", "drawing_photo.png"), ("Lines", "lines.png"),
+             ("Lines of the model", "lines_geometry.png"), ("Lines of the surface", "lines_surface.png"))
 
     def __init__(self, parent: QWidget, folder: Path, title: str, on_reveal=None) -> None:
         super().__init__(parent)
@@ -826,7 +843,7 @@ class DrawingViewer(QDialog):
     def _show(self) -> None:
         file = self.choice.currentData()
         pixmap = QPixmap(str(self.folder / file)) if file else QPixmap()
-        if file == "lines.png" and not pixmap.isNull():  # ink on white, not on transparent
+        if file.startswith("lines") and not pixmap.isNull():  # ink on white, not on transparent
             paper = QPixmap(pixmap.size())
             paper.fill(Qt.GlobalColor.white)
             painter = QPainter(paper)
