@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/hylomorph/resources/branding/logo-dark.svg">
+    <img src="src/hylomorph/resources/branding/logo.svg" alt="Hylomorph" width="520">
+  </picture>
+</p>
+
 # Hylomorph Studio
 
 **Beyond Geometry.** Open-source photogrammetry, 3D reconstruction, semantic
@@ -995,6 +1002,11 @@ uv run hylomorph  # launches the GUI
 dependency set. `uv run` executes inside that environment without needing
 to manually activate it (equivalent to `source .venv/bin/activate && hylomorph`).
 
+On Linux, `sh packaging/linux/install.sh` adds Hylomorph Studio to the
+applications menu with its icon (the launcher runs `hylomorph`, so it
+needs to be on the PATH, for example with `uv tool install .`). On
+Windows the icon is `src/hylomorph/resources/branding/hylomorph.ico`.
+
 To enable the reconstruction stages (each menu entry is disabled with a
 tooltip explaining what it needs until its extra is installed):
 
@@ -1060,6 +1072,11 @@ submitted with `deadlinecommand`), SLURM (`submit.sbatch`, submitted with
 Hylomorph installed and the project at the same path.
 
 ## Development
+
+The logo is vector (`src/hylomorph/resources/branding`: `logo.svg`,
+`logo-dark.svg`, the symbol `mark.svg`, and the icon as PNGs and `.ico`),
+traced from `docs/branding/logo-source.png` by
+`uv run --with potracer python tools/vectorize_logo.py`.
 
 ```bash
 uv sync --extra dev

@@ -182,6 +182,9 @@ class MainWindow(QMainWindow):
         self._refreshing = False
 
         self.setWindowTitle(f"Hylomorph Studio {__version__} — Beyond Geometry")
+        from hylomorph.ui.branding import app_icon
+
+        self.setWindowIcon(app_icon())
         self.resize(1440, 900)
         self.setAcceptDrops(True)
 
@@ -5609,20 +5612,38 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl(REPOSITORY_URL))
 
     def _show_about(self) -> None:
-        box = QMessageBox(self)
-        box.setWindowTitle("About Hylomorph")
-        box.setTextFormat(Qt.TextFormat.RichText)
-        box.setText(
-            f"<b>Hylomorph Studio</b> {__version__}{' (beta)' if 'b' in __version__ else ''}"
-            "<br>Beyond Geometry<br><br>"
-            "Open-source photogrammetry, semantic reconstruction and material "
-            f"intelligence.<br><br>By {AUTHOR}<br>"
-            f'<a href="{REPOSITORY_URL}">{REPOSITORY_URL}</a>'
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+        from hylomorph.ui import theme
+        from hylomorph.ui.branding import logo_pixmap
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("About Hylomorph")
+        logo = QLabel()
+        logo.setPixmap(logo_pixmap(360, dark=theme.current == "Dark", ratio=self.devicePixelRatioF()))
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        accent = theme.COLORS["accent"]
+        text = QLabel(
+            f"<p><b>Hylomorph Studio</b> {__version__}{' (beta)' if 'b' in __version__ else ''}"
+            f" &nbsp;·&nbsp; <i>Beyond Geometry</i></p>"
+            "<p>Open-source photogrammetry, semantic reconstruction and material intelligence.</p>"
+            f"<p>By {AUTHOR}<br>"
+            f'<a style="color: {accent};" href="{REPOSITORY_URL}">{REPOSITORY_URL}</a></p>'
         )
-        label = box.findChild(QLabel, "qt_msgbox_label")
-        if label is not None:
-            label.setOpenExternalLinks(True)
-        box.exec()
+        text.setTextFormat(Qt.TextFormat.RichText)
+        text.setOpenExternalLinks(True)
+        text.setWordWrap(True)
+        text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        buttons.accepted.connect(dialog.accept)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(28, 24, 28, 16)
+        layout.setSpacing(16)
+        layout.addWidget(logo)
+        layout.addWidget(text)
+        layout.addWidget(buttons)
+        dialog.setFixedWidth(440)
+        dialog.exec()
 
     def _on_region_changed(self, region: tuple[list[float], list[float]] | None) -> None:
         """Persist a region (center, size) edited inside the viewport (drag

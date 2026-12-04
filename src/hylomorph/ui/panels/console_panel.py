@@ -112,7 +112,7 @@ class ConsolePanel(QWidget):
                 self._file = None
         if kind == "native" and not self.native_box.isChecked():
             return
-        color = {"stage": "#4DB6AC", "native": "#9CA3AF"}.get(kind, "#E5E7EB")
+        color = {"stage": "#FF7A1A", "native": "#9CA3AF"}.get(kind, "#E5E7EB")
         if " ERROR" in line or "Traceback" in line or (kind == "log" and line.startswith("  ")):
             color = "#E06464"
         elif " WARNING" in line:

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hylomorph Studio
+GenericName=Photogrammetry
+Comment=Photogrammetry, semantic reconstruction and material intelligence
+Exec=hylomorph %F
+Icon=hylomorph
+Terminal=false
+Categories=Graphics;3DGraphics;Science;
+MimeType=application/x-hylomorph-project;
+StartupWMClass=hylomorph

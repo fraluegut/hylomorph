@@ -15,8 +15,9 @@ THEMES = {
         "border": "#363C45",
         "text": "#E5E7EB",
         "text_secondary": "#9CA3AF",
-        "accent": "#4DB6AC",
-        "selection": "#347F91",
+        "accent": "#FF7A1A",  # the logo's orange, lifted for a dark background
+        "ok": "#4DB6AC",
+        "selection": "#5C3318",
         "warning": "#E9B44C",
         "error": "#E06464",
         "viewport": "#14171B",
@@ -32,8 +33,9 @@ THEMES = {
         "border": "#CDD2D9",
         "text": "#1F2328",
         "text_secondary": "#5B6370",
-        "accent": "#00897B",
-        "selection": "#9ED3DC",
+        "accent": "#E35A00",
+        "ok": "#00897B",
+        "selection": "#FBD0AE",
         "warning": "#B7791F",
         "error": "#C53030",
         "viewport": "#E6E9ED",
@@ -107,6 +109,12 @@ QTreeWidget, QListWidget, QTableWidget {{
 }}
 QTreeWidget::item:selected, QListWidget::item:selected {{
     background-color: {COLORS["selection"]};
+}}
+QTabBar::tab:selected {{
+    border-bottom: 2px solid {COLORS["accent"]};
+}}
+QProgressBar::chunk {{
+    background-color: {COLORS["accent"]};
 }}
 QStatusBar {{
     background-color: {COLORS["panel"]};

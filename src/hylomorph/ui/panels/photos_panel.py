@@ -499,7 +499,7 @@ class PhotosPanel(QWidget):
         items[0].setIcon(icon)
         items[0].setData(image.id, ID_ROLE)
         items[0].setToolTip(image.name)
-        colour = {AlignmentStatus.FAILED: COLORS["error"], AlignmentStatus.ALIGNED: COLORS["accent"]}.get(status)
+        colour = {AlignmentStatus.FAILED: COLORS["error"], AlignmentStatus.ALIGNED: COLORS["ok"]}.get(status)
         if colour:
             items[1].setForeground(QColor(colour))
         return items

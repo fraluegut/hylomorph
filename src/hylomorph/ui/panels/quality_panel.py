@@ -21,7 +21,7 @@ from hylomorph.core.image import AlignmentStatus
 from hylomorph.ui.theme import COLORS
 
 STATUS_TEXT_COLOR = {
-    AlignmentStatus.ALIGNED: COLORS["accent"],
+    AlignmentStatus.ALIGNED: COLORS["ok"],
     AlignmentStatus.PENDING: COLORS["text_secondary"],
     AlignmentStatus.FAILED: COLORS["error"],
 }

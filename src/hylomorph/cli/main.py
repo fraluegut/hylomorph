@@ -44,12 +44,15 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 def gui() -> int:
     from PySide6.QtWidgets import QApplication
 
+    from hylomorph.ui.branding import app_icon
     from hylomorph.ui.main_window import MainWindow
     from hylomorph.ui.theme import STYLESHEET
 
     app = QApplication(sys.argv)
     app.setApplicationName("Hylomorph Studio")
     app.setApplicationVersion(__version__)
+    app.setDesktopFileName("hylomorph")  # the launcher entry (and its icon) on Linux
+    app.setWindowIcon(app_icon())
     app.setStyleSheet(STYLESHEET)
 
     window = MainWindow()

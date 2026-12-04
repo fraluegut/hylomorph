@@ -13,6 +13,11 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ### Added
 
+- The Hylomorph logo, vectorised (SVG for light and dark backgrounds, the
+  symbol alone), as the application and window icon, in About and the
+  README; icon PNGs and `.ico`; a Linux launcher entry
+  (`packaging/linux/install.sh`). The interface's accent is now the
+  logo's orange.
 - Precision: *Zones: what to do (architecture)*. Half-metre zones of
   walls, roofs and floors by walls judged against a target: within it,
   refine (full-resolution matching would reach it) or needs more photos.
