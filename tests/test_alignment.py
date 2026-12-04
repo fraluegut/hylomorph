@@ -88,3 +88,61 @@ def test_a_fixed_lens_calibration_is_kept(tmp_path: Path):
     scale = camera.width / first.width
     expected = [v * scale for v in params[:4]] + params[4:]
     assert np.allclose(list(camera.params), expected, rtol=1e-6, atol=1e-9)
+
+
+@pytest.mark.skipif(not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos")
+def test_the_alignment_is_shown_while_it_forms(tmp_path: Path):
+    chunk = Chunk(name="c")
+    chunk.add_photos(SAMPLES[::3])
+    seen: list[sfm.LiveAlignment] = []
+    result = sfm.align_photos(chunk, tmp_path / "a", tmp_path / "s", preview=seen.append,
+                              settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096))
+    assert len(seen) >= 2
+    assert all(live.total == len(chunk.images) and len(live.poses) == live.registered for live in seen)
+    assert all(len(live.cloud) > 0 for live in seen)
+    # the model grows; leftover models far smaller than it are not shown
+    biggest = 0
+    for live in seen:
+        assert live.registered >= 0.8 * biggest
+        biggest = max(biggest, live.registered)
+    assert seen[-1].registered <= result.cameras_aligned
+    assert not (tmp_path / "a" / "snapshots").exists()
+
+
+def test_viewport_draws_an_alignment_live_then_lets_it_go(qtbot):
+    """Each preview replaces the points and cameras drawn; the view is
+    reframed only when the model outgrows it; when the stage ends the
+    chunk's own cloud comes back."""
+    from hylomorph.core.chunk import ReconstructionStatus
+    from hylomorph.ui.viewport import Viewport
+
+    rng = np.random.default_rng(0)
+
+    def live(scale: float, cameras: int) -> sfm.LiveAlignment:
+        cloud = sfm.SparsePointCloud(xyz=rng.normal(size=(200, 3)) * scale, rgb=np.full((200, 3), 128, np.uint8))
+        poses = [sfm.CameraPose(f"{k}.jpg", (float(k) * scale / 10, 0.0, -scale), np.eye(3).tolist(), 400, 300, 300.0)
+                 for k in range(cameras)]
+        return sfm.LiveAlignment(cloud, poses, cameras, 20)
+
+    view = Viewport()
+    qtbot.addWidget(view)
+    view.show_live_alignment(live(1, 3))  # no chunk shown yet: ignored
+    assert view._live is None
+    chunk = Chunk(name="c")
+    chunk.add_photos(SAMPLES[:2] or [Path("a.jpg"), Path("b.jpg")])
+    chunk.sparse_cloud_status = ReconstructionStatus.BUILT
+    own = sfm.SparsePointCloud(xyz=rng.normal(size=(50, 3)), rgb=np.full((50, 3), 128, np.uint8))
+    view.refresh(chunk, own, None, [])
+
+    first = live(1, 3)
+    view.show_live_alignment(first)
+    assert view._live == "alignment" and view._source_cloud is first.cloud and len(view._camera_poses) == 3
+    fits = view._live_fits
+    view.show_live_alignment(live(1.2, 4))  # about as big: the view stays put
+    assert view._live_fits == fits
+    view.show_live_alignment(live(5, 8))  # outgrown: reframed
+    assert view._live_fits == fits + 1
+
+    view.end_live()
+    assert view._live is None and view._source_cloud is own and view._camera_poses == []
+    view.end_live()  # nothing live: no-op

@@ -180,7 +180,9 @@ class _LiveMapping:
     it adds (the model itself is out of reach from Python while it runs:
     the binding that would expose it keeps the interpreter locked);
     after each photo, the newest snapshot not yet sent is read and sent,
-    at most every PREVIEW_EVERY seconds."""
+    at most every PREVIEW_EVERY seconds. Once the main model is done the
+    mapper tries the photos left over, in small models it mostly throws
+    away: a snapshot far smaller than the biggest one sent is not shown."""
 
     def __init__(self, folder: Path, total: int, send: Callable[[LiveAlignment], None]) -> None:
         self.folder = Path(folder)
@@ -190,6 +192,7 @@ class _LiveMapping:
         self.send = send
         self.last = 0.0
         self.sent: str | None = None
+        self.biggest = 0
 
     def __call__(self) -> None:
         if time.monotonic() - self.last < PREVIEW_EVERY:
@@ -207,7 +210,11 @@ class _LiveMapping:
         self.sent, self.last = newest.name, time.monotonic()
         for old in snapshots[:-1]:
             shutil.rmtree(old, ignore_errors=True)
-        self.send(LiveAlignment(_points_of(model), _camera_poses(model), model.num_reg_images(), self.total))
+        registered = model.num_reg_images()
+        if registered < 0.8 * self.biggest:
+            return
+        self.biggest = max(self.biggest, registered)
+        self.send(LiveAlignment(_points_of(model), _camera_poses(model), registered, self.total))
 
 
 def _points_of(reconstruction) -> SparsePointCloud:
