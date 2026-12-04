@@ -39,6 +39,7 @@ PORTS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "Build Dense Cloud": (("sparse",), "dense"),
     "Build Model": (("dense", "sparse"), "mesh"),
     "Clean Model": (("dense",), "mesh"),
+    "Refine Mesh": (("mesh",), "mesh"),
     "Build Texture": (("mesh",), "textured"),
     "Build DEM": (("dense", "mesh"), "dem"),
     "Build Orthomosaic": (("dem", "mesh", "dense", "sparse"), "ortho"),

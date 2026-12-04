@@ -20,6 +20,8 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   the cameras already aligned held fixed.
 - Build Model: Delaunay meshing with a graph cut on the cameras' lines of
   sight (as in Meshroom / OpenMVS), next to Poisson.
+- Refine Mesh: photo-consistency refinement of the model (normalised
+  cross correlation along each vertex's normal), with subdivision.
 - Command line without a window: `hylomorph process` (a new project from
   photos), `hylomorph run` (a batch on a saved project), `hylomorph jobs`.
 

@@ -69,6 +69,7 @@ from hylomorph.reconstruction import (
     meshing,
     pbr,
     precision,
+    refine_mesh,
     retopology,
     segmentation,
     texturing,
@@ -474,7 +475,9 @@ class MainWindow(QMainWindow):
                                   "orthomosaic, export…) unattended")
         self.act_optimize = make("Optimize Cameras…", lambda: self._optimize_cameras(),
                                  tip="Adjust cameras and calibration with the control markers (Control tab)")
-        self.act_refine = make("Refine Mesh…", tip=not_yet, enabled=False)
+        self.act_refine = make("Refine Mesh…", self._refine_mesh,
+                               tip="Move the model's surface to where the photos agree best (photo-consistency): "
+                                   "sharper edges and detail; the model is subdivided where it is coarse")
 
         # Edit
         self.act_undo = make("Undo", self._undo, shortcut=QKeySequence.StandardKey.Undo, enabled=False)
@@ -1995,6 +1998,50 @@ class MainWindow(QMainWindow):
         )
         return settings, region_box.isChecked()
 
+    def _refine_mesh(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        if not chunk.mesh_path or chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
+            self._notice("Refine Mesh", "Build a model first.")
+            return
+        settings = self._preset("Refine Mesh")
+        if settings is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Refine Mesh")
+            form = QFormLayout(dialog)
+            intro = QLabel("Each vertex moves along its normal to where the photos agree best (normalised cross "
+                           "correlation between the best photo and its neighbours). Edges covering many pixels "
+                           "are subdivided first. Slow on big models: minutes.")
+            intro.setWordWrap(True)
+            form.addRow(intro)
+            rounds = QSpinBox(dialog)
+            rounds.setRange(1, 5)
+            rounds.setValue(2)
+            rounds.setToolTip("Each round searches half as far as the one before")
+            form.addRow("Rounds:", rounds)
+            search = QDoubleSpinBox(dialog)
+            search.setRange(0.2, 10)
+            search.setValue(1.5)
+            search.setToolTip("How far the first round searches, in mean edge lengths")
+            form.addRow("Search:", search)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            form.addRow(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            settings = refine_mesh.RefineSettings(rounds=rounds.value(), search=search.value())
+        output_path = self.project.processing_dir / "meshes" / chunk.id / f"{self._version_name('refined')}.ply"
+        self._run_stage(
+            f"Refining the model of {chunk.name}",
+            refine_mesh.refine_chunk,
+            (chunk, output_path),
+            self._on_mesh_succeeded,
+            step=("Refine Mesh", settings, None),
+            kwargs={"settings": settings},
+        )
+
     def _on_mesh_succeeded(self, result: MeshResult) -> None:
         if self.project is None:
             return
@@ -2804,6 +2851,8 @@ class MainWindow(QMainWindow):
 
         dense_ready = chunk is not None and chunk.id in self._dense_clouds
         self.act_clean_model.setEnabled(meshing.is_available() and dense_ready)
+        self.act_refine.setEnabled(meshing.is_available() and chunk is not None and bool(chunk.mesh_path)
+                                   and chunk.sparse_cloud_status == ReconstructionStatus.BUILT)
         if not meshing.is_available():
             self.act_clean_model.setToolTip("Requires Open3D — install with: pip install hylomorph[mesh]")
         elif not dense_ready:
@@ -2969,6 +3018,7 @@ class MainWindow(QMainWindow):
             "Build Dense Cloud": self._build_dense_cloud,
             "Build Model": self._build_mesh,
             "Clean Model": self._clean_model,
+            "Refine Mesh": self._refine_mesh,
             "Build Texture": self._build_texture,
             "Build DEM": self._build_dem,
             "Build Orthomosaic": self._build_orthomosaic,

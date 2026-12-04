@@ -45,6 +45,7 @@ ENGINES: dict[str, tuple[str, str | None]] = {
     "Build Dense Cloud": ("COLMAP PatchMatch stereo + fusion", "pycolmap"),
     "Build Model": ("Open3D screened Poisson or Hylomorph Delaunay graph cut", "open3d"),
     "Clean Model": ("Hylomorph adaptive retopology", None),
+    "Refine Mesh": ("Hylomorph photo-consistency refinement", None),
     "Build Texture": ("Hylomorph mosaic texturing", None),
     "Build DEM": ("Hylomorph DEM", None),
     "Build Orthomosaic": ("Hylomorph orthomosaic", None),

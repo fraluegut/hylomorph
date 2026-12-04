@@ -59,9 +59,18 @@ Main features:
   textured model in the viewport (X toggles textured/solid). Exposure and
   white balance are evened out between photos (see *Texture* below).
 
+- **Refine Mesh** (Tools) — each vertex moves along its normal to where
+  the photos agree best: a patch on its tangent plane, sampled every 1.5
+  pixels of the best photo, compared with up to three neighbouring
+  photos by normalised cross correlation at steps along the normal (the
+  best step refined by a parabola). Poor or ambiguous matches are not
+  trusted, the displacements are smoothed over the mesh, two rounds
+  (wide, then narrow). Edges that cover many pixels are subdivided
+  first. On the demo object the photos' agreement rises from 0.33 to
+  0.49.
+
 Not implemented yet, and their menu entries say so (visible, disabled,
-never faked): mesh refinement (photo-consistency), panoramas,
-simulation.
+never faked): panoramas, simulation.
 
 On first launch the app opens with a bundled demo project (110 photos of a
 handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so

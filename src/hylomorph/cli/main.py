@@ -28,6 +28,7 @@ STEPS = {
     "dense": "Build Dense Cloud",
     "model": "Build Model",
     "clean": "Clean Model",
+    "refine": "Refine Mesh",
     "texture": "Build Texture",
     "dem": "Build DEM",
     "ortho": "Build Orthomosaic",
