@@ -102,6 +102,9 @@ from hylomorph.ui.workers import StageWorker
 
 logger = logging.getLogger(__name__)
 
+AUTHOR = "Francisco Javier Luengo Gutiérrez (fraluegut)"
+REPOSITORY_URL = "https://github.com/fraluegut/hylomorph"
+
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -578,6 +581,13 @@ class MainWindow(QMainWindow):
         self.act_zoom_in = make("Zoom In", lambda: self.viewport.zoom(0.8), "zoom_in", "+")
         self.act_zoom_out = make("Zoom Out", lambda: self.viewport.zoom(1.25), "zoom_out", "-")
         self.act_reset_view = make("Reset View", self.viewport.reset_view, "reset_view", "0")
+        self.act_center_view = make("Center View", lambda: self.viewport.center_view(None),
+                                    tip="Orbit around the middle of the region (right-click a point: around it)")
+        self.act_orthographic = make("Orthographic", lambda: self.viewport.set_orthographic(
+            not self.viewport.orthographic), shortcut="5",
+            tip="Perspective / orthographic projection (no perspective: parallel lines stay parallel)")
+        self.act_orthographic.setCheckable(True)
+        self.viewport.projection_changed.connect(self.act_orthographic.setChecked)
         self.view_actions = {
             name: make(label, lambda checked=False, n=name: self.viewport.set_view(n), icon_name, tip=label)
             for name, label, icon_name in (
@@ -645,7 +655,8 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.act_delete)
 
         view_menu = menubar.addMenu("&View")
-        view_menu.addActions([self.act_zoom_in, self.act_zoom_out, self.act_reset_view])
+        view_menu.addActions([self.act_zoom_in, self.act_zoom_out, self.act_reset_view, self.act_center_view,
+                              self.act_orthographic])
         predefined = view_menu.addMenu("Predefined Views")
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
@@ -737,6 +748,11 @@ class MainWindow(QMainWindow):
         ai_menu.addActions(self.experimental_menus)
 
         help_menu = menubar.addMenu("&Help")
+        self.act_github = QAction("Hylomorph on GitHub", self)
+        self.act_github.setToolTip(REPOSITORY_URL)
+        self.act_github.triggered.connect(self._open_repository)
+        help_menu.addAction(self.act_github)
+        help_menu.addSeparator()
         about_action = QAction("About Hylomorph", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
@@ -3909,7 +3925,23 @@ class MainWindow(QMainWindow):
                 self.statusBar().clearMessage()
             self._plan_data = (key, data)
         data = self._plan_data[1]
-        dialog = FloorPlanDialog(self, data, f"{chunk.name} · {frame.crs_name}", chunk.name, pick_folder)
+        def overlay(shapes: plans.Overlay | None) -> None:
+            if shapes is None:
+                self.viewport.set_plan_overlay([], np.zeros((0, 2, 3)), None, 0.0)
+                self.viewport.set_section(None)
+                return
+            self.viewport.set_plan_overlay(
+                [(frame.to_cloud(w), measured) for w, measured in shapes.walls],
+                frame.to_cloud(shapes.openings.reshape(-1, 3)).reshape(-1, 2, 3),
+                None if shapes.plane is None else frame.to_cloud(shapes.plane), shapes.opacity)
+            if shapes.section is None:
+                self.viewport.set_section(None)
+            else:
+                # z in the plane frame is linear[2] . cloud + offset[2]: that row is the plane's normal
+                point = frame.to_cloud(np.array([[*data.points[:, :2].mean(axis=0), shapes.section]]))[0]
+                self.viewport.set_section(point, np.asarray(frame.linear, dtype=np.float64)[2])
+
+        dialog = FloorPlanDialog(self, data, f"{chunk.name} · {frame.crs_name}", chunk.name, pick_folder, overlay)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()
 
@@ -4134,14 +4166,26 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"Exported {', '.join(p.name for p in written)} to {folder}", 15000)
 
+    def _open_repository(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl(REPOSITORY_URL))
+
     def _show_about(self) -> None:
-        QMessageBox.about(
-            self,
-            "About Hylomorph",
+        box = QMessageBox(self)
+        box.setWindowTitle("About Hylomorph")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(
             "<b>Hylomorph Studio</b><br>Beyond Geometry<br><br>"
             "Open-source photogrammetry, semantic reconstruction and material "
-            "intelligence.",
+            f"intelligence.<br><br>By {AUTHOR}<br>"
+            f'<a href="{REPOSITORY_URL}">{REPOSITORY_URL}</a>'
         )
+        label = box.findChild(QLabel, "qt_msgbox_label")
+        if label is not None:
+            label.setOpenExternalLinks(True)
+        box.exec()
 
     def _on_region_changed(self, region: tuple[list[float], list[float]] | None) -> None:
         """Persist a region (center, size) edited inside the viewport (drag

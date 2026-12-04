@@ -6,6 +6,11 @@ cut by the plane in solid black (measured thickness) or dark grey (one
 face seen: default thickness), openings dashed, and optionally the points
 in the cut slab (grey) and the wall points used (blue) to judge the fit.
 Wheel zooms, drag pans; hovering a wall shows its length and thickness.
+
+The plan is also drawn over the model in the 3D view (walls standing from
+the floor to the cut, the cutting plane, the openings), with its opacity,
+and the model above the cut can be hidden, as a section, to see where the
+walls come from.
 """
 
 from __future__ import annotations
@@ -80,13 +85,16 @@ class _PlanView(QGraphicsView):
 
 
 class FloorPlanDialog(QDialog):
-    def __init__(self, parent: QWidget, data: plans.PlanData, title: str, export_name: str, pick_folder) -> None:
+    def __init__(self, parent: QWidget, data: plans.PlanData, title: str, export_name: str, pick_folder,
+                 overlay=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Floor Plan — {title}")
         self.resize(1300, 820)
         self.data = data
         self.export_name = export_name
         self.pick_folder = pick_folder
+        #: overlay(plans.Overlay | None): draws the plan in the 3D view.
+        self.overlay = overlay
         self.plan: plans.FloorPlan | None = None
         self.scene = QGraphicsScene(self)
         self.view = _PlanView(self.scene, self)
@@ -108,24 +116,27 @@ class FloorPlanDialog(QDialog):
 
         controls = QWidget()
         form = QFormLayout(controls)
-        intro = QLabel("A horizontal cut through the walls. Change the cut and the rules until the plan looks right, "
-                       "then export it.")
+        intro = QLabel("A cut through the walls at a height above the ground (it follows the terrain). Only what "
+                       "stands through most of the band counts as wall, so cars, bushes and roof edges stay out. "
+                       "Change the cut and the rules until the plan looks right, then export it.")
         intro.setWordWrap(True)
         form.addRow(intro)
 
-        self.height = spin(d.height, data.zmin, data.zmax, "Height of the cutting plane (absolute)")
+        self.height = spin(d.height, 0.0, max(data.top, d.height), "Height of the cut above the ground under it")
         self.height_slider = QSlider(Qt.Orientation.Horizontal)
         self.height_slider.setRange(0, 1000)
         self.height_slider.valueChanged.connect(self._slider_moved)
         self.height.valueChanged.connect(self._height_changed)
         self.above = QLabel("")
         self.above.setStyleSheet("color: gray;")
-        form.addRow("Cut height:", self.height)
+        form.addRow("Cut above ground:", self.height)
         form.addRow(self.height_slider)
         form.addRow(self.above)
-        self.slab = spin(d.slab, data.spacing, 2 * unit, "Points this close to the cut count (thicker: more "
-                         "points, less precise)")
-        form.addRow("Slab thickness:", self.slab)
+        self.slab = spin(d.slab, data.spacing, 6 * unit, "Height of the band around the cut. A wall must stand "
+                         "through most of it: taller ignores more clutter, but must stay under the eaves "
+                         "and within one storey")
+        form.addRow("Band height:", self.slab)
+        self.slab.valueChanged.connect(lambda _v: self._height_changed(self.height.value()))
 
         rules = QGroupBox("Walls")
         rules_form = QFormLayout(rules)
@@ -158,7 +169,7 @@ class FloorPlanDialog(QDialog):
 
         show = QGroupBox("Show")
         show_layout = QVBoxLayout(show)
-        self.show_cut = QCheckBox("Points in the cut (grey)")
+        self.show_cut = QCheckBox("Points in the band (grey)")
         self.show_wall_points = QCheckBox("Wall points used (blue)")
         self.show_openings = QCheckBox("Openings (dashed)")
         self.show_grid = QCheckBox("Grid (1 m)" if data.metres else "Grid")
@@ -168,6 +179,29 @@ class FloorPlanDialog(QDialog):
             box.toggled.connect(self.redraw)
             show_layout.addWidget(box)
         form.addRow(show)
+
+        in_3d = QGroupBox("3D view")
+        in_3d.setEnabled(overlay is not None)
+        in_3d_form = QFormLayout(in_3d)
+        self.show_3d = QCheckBox("Show the plan over the model")
+        self.show_3d.setToolTip("Walls from the floor up to the cut (orange: measured thickness, yellow: one face "
+                                "seen), the cutting plane and the openings (cyan)")
+        self.section = QCheckBox("Hide the model above the cut")
+        self.section.setToolTip("A section: only what is under the cutting plane is drawn, so the walls the plan "
+                                "found can be compared with the model")
+        self.opacity = QSlider(Qt.Orientation.Horizontal)
+        self.opacity.setRange(0, 100)
+        self.opacity.setValue(70)
+        self.opacity.setToolTip("Opacity of the plan in the 3D view")
+        for box in (self.show_3d, self.section):
+            box.setChecked(overlay is not None)
+            box.toggled.connect(self._send_overlay)
+        self.opacity.valueChanged.connect(self._send_overlay)
+        self.show_3d.toggled.connect(self.opacity.setEnabled)
+        in_3d_form.addRow(self.show_3d)
+        in_3d_form.addRow("Opacity:", self.opacity)
+        in_3d_form.addRow(self.section)
+        form.addRow(in_3d)
 
         self.info = QLabel("")
         self.info.setWordWrap(True)
@@ -239,17 +273,18 @@ class FloorPlanDialog(QDialog):
         return "m" if self.data.metres else "units"
 
     def _slider_moved(self, value: int) -> None:
-        z = self.data.zmin + (self.data.zmax - self.data.zmin) * value / 1000
+        z = self.height.maximum() * value / 1000
         if abs(z - self.height.value()) > 1e-9:
             self.height.setValue(z)
 
     def _height_changed(self, z: float) -> None:
-        span = max(self.data.zmax - self.data.zmin, 1e-9)
+        span = max(self.height.maximum(), 1e-9)
         self.height_slider.blockSignals(True)
-        self.height_slider.setValue(round((z - self.data.zmin) / span * 1000))
+        self.height_slider.setValue(round(z / span * 1000))
         self.height_slider.blockSignals(False)
-        self.above.setText(f"{z - self.data.floor:+.2f} {self.units_label()} from the floor found at "
-                           f"{self.data.floor:.2f}")
+        half = self.slab.value() / 2
+        u = self.units_label()
+        self.above.setText(f"Walls looked for from {max(z - half, 0):.2f} to {z + half:.2f} {u} above the ground")
 
     def schedule(self, *_args) -> None:
         self.timer.start()
@@ -270,8 +305,9 @@ class FloorPlanDialog(QDialog):
                 f"direction {p.main_direction:.1f}°.<br>{len(p.cut_points):,} points in the cut, "
                 f"{len(p.wall_points):,} on walls · {1000 * p.seconds:.0f} ms")
         else:
-            self.info.setText(f"No walls at this height ({len(p.cut_points):,} points in the cut). Move the cut, "
-                              "or make the slab thicker.")
+            self.info.setText(f"No walls at this height ({len(p.cut_points):,} points in the band). Move the cut, "
+                              "or make the band lower (it may reach over the eaves).")
+        self._send_overlay()
         if not self._fitted and p.walls:
             self._fitted = True
             QTimer.singleShot(0, self.fit)
@@ -311,6 +347,25 @@ class FloorPlanDialog(QDialog):
         margin = 0.1 * max(xmax - xmin, ymax - ymin, 1e-9)
         self.view.setSceneRect(QRectF(xmin - margin, -ymax - margin, xmax - xmin + 2 * margin,
                                       ymax - ymin + 2 * margin))
+
+    def _send_overlay(self, *_args) -> None:
+        if self.overlay is None or self.plan is None:
+            return
+        self.overlay(plans.overlay(self.plan, self.data, self.slab.value(), self.opacity.value() / 100,
+                                   self.show_3d.isChecked(), self.section.isChecked()))
+
+    def done(self, result: int) -> None:
+        self._clear_overlay()
+        super().done(result)
+
+    def closeEvent(self, event) -> None:
+        self._clear_overlay()
+        super().closeEvent(event)
+
+    def _clear_overlay(self) -> None:
+        if self.overlay is not None:
+            self.overlay(None)
+            self.overlay = None
 
     def _points(self, xy: np.ndarray, colour: QColor, xmin, ymin, xmax, ymax) -> None:
         """Many points as one image (fast to draw at any count)."""

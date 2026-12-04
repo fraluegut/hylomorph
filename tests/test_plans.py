@@ -1,5 +1,6 @@
-"""Floor plans: walls cut at a height, thickness from both faces, openings,
-squared directions, corners, SVG and DXF."""
+"""Floor plans: walls cut at a height above the ground, thickness from both
+faces, openings, squared directions, corners, clutter and roofs left out,
+SVG and DXF."""
 
 from __future__ import annotations
 
@@ -53,7 +54,8 @@ def test_room_plan(tmp_path: Path):
     data = PL.prepare(xyz, frame, camera_centres=np.array([[3.0, 2.0, 1.5]]) @ rot.T)
     assert abs(data.floor) < 0.05
     settings = PL.defaults(data)
-    assert settings.height == pytest.approx(1.1, abs=0.05)
+    assert settings.height == pytest.approx(1.5)  # above the ground
+    assert np.allclose(np.median(np.abs(data.heights - data.points[:, 2])), 0, atol=0.05)
     plan = PL.floor_plan(data, settings)
     assert plan.main_direction % 90 == pytest.approx(20, abs=1.5)
     measured = [w for w in plan.walls if w.measured]
@@ -81,3 +83,51 @@ def test_cut_above_the_walls_is_empty():
     data = PL.prepare(xyz, MP.MapFrame(np.eye(3), np.zeros(3), "m"))
     plan = PL.floor_plan(data, PL.PlanSettings(height=3.5))
     assert plan.walls == []
+
+
+def _house_on_a_slope():
+    """A 10 x 8 m house seen from outside (one face per wall), 6 m to a flat
+    roof, on ground rising 1 m in 10 (so 1.5 m across the house), with a
+    1.5 m high car beside it."""
+    rng = np.random.default_rng(1)
+
+    def ground(x):
+        return 0.1 * x
+
+    parts = []
+    corners = [(0, 0), (10, 0), (10, 8), (0, 8)]
+    for k in range(4):
+        (ax, ay), (bx, by) = corners[k], corners[(k + 1) % 4]
+        n = int(math.dist((ax, ay), (bx, by)) / 0.04) * 150
+        t = rng.uniform(0, 1, n)
+        x, y = ax + t * (bx - ax), ay + t * (by - ay)
+        z = rng.uniform(ground(x), 6.0)
+        parts.append(np.c_[x, y, z])
+    roof = np.c_[rng.uniform(0, 10, 50000), rng.uniform(0, 8, 50000), np.full(50000, 6.0)]
+    gx, gy = rng.uniform(-8, 18, 150000), rng.uniform(-8, 16, 150000)
+    outside = ~((gx > 0) & (gx < 10) & (gy > 0) & (gy < 8))
+    terrain = np.c_[gx, gy, ground(gx)][outside]
+    car = []
+    for (ax, ay), (bx, by) in (((12, 2), (16, 2)), ((16, 2), (16, 3.8)), ((16, 3.8), (12, 3.8)), ((12, 3.8), (12, 2))):
+        t = rng.uniform(0, 1, 6000)
+        x, y = ax + t * (bx - ax), ay + t * (by - ay)
+        car.append(np.c_[x, y, ground(x) + rng.uniform(0.2, 1.5, len(t))])
+    xyz = np.vstack(parts + [roof, terrain] + car)
+    return xyz + rng.normal(0, 0.004, xyz.shape)
+
+
+def test_house_on_a_slope_follows_the_ground_and_skips_the_car():
+    pytest.importorskip("open3d")
+    data = PL.prepare(_house_on_a_slope(), MP.MapFrame(np.eye(3), np.zeros(3), "m"))
+    lengths = []
+    for height in (1.2, 1.8, 2.6):
+        plan = PL.floor_plan(data, PL.PlanSettings(height=height))
+        assert plan.walls, height
+        xs = np.vstack([w.polygon() for w in plan.walls])
+        # all four walls, none at the car (x 12 to 16)
+        assert xs[:, 0].min() == pytest.approx(-0.2, abs=0.25) and xs[:, 0].max() == pytest.approx(10.2, abs=0.25)
+        assert xs[:, 1].min() == pytest.approx(-0.2, abs=0.25) and xs[:, 1].max() == pytest.approx(8.2, abs=0.25)
+        lengths.append(plan.total_length)
+    # the plan barely changes with the cut height
+    assert max(lengths) - min(lengths) < 0.05 * max(lengths)
+    assert lengths[0] == pytest.approx(36, rel=0.1)

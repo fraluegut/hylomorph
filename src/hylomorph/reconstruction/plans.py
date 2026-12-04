@@ -1,14 +1,21 @@
 """Floor plans: a horizontal cut through the walls, as an architect draws it.
 
-Only walls are drawn, cut at a height (by default about a metre above the
-floor, under the window heads and over the sills):
+Only walls are drawn, cut at a height above the ground:
 
 1. **Prepare** (once per cloud): the dense cloud in the upright map frame
    (metres with GPS or a scale), on a voxel grid about two point spacings
    wide, with a normal per voxel point. Wall points are the ones whose
-   normal is horizontal.
-2. **Cut**: the wall points within a thin slab around the cut height. Each
-   carries its wall's direction (from its normal).
+   normal is horizontal. The ground under every point (a terrain grid:
+   the lowest points, opened wider than a building so roofs drop out)
+   gives its height above the ground, so on a slope the cut follows the
+   terrain instead of running into the ground on one side and the roof
+   on the other.
+2. **Cut**: not a thin slice but a band a storey high around the cut
+   height. Only places where wall points cover most of the band's height
+   count: a wall stands through it, a car, a bush, a railing or the edge
+   of a roof does not, and a window does not erase the wall around it.
+   So the plan barely changes when the cut moves within a storey. Each
+   point carries its wall's direction (from its normal).
 3. **Directions**: buildings are mostly square; the main direction is the
    peak of the wall directions folded to 90°. Directions within a few
    degrees of it, or of its perpendicular, are snapped onto them (so walls
@@ -41,6 +48,15 @@ import numpy as np
 
 #: Normals at most this far from horizontal (|n . up|) are walls.
 WALL_NORMAL_Z = 0.3
+#: A place is a wall when its wall points fill at least this share of the band's height.
+WALL_COVERAGE = 0.7
+#: Ground filter: windows grow up to this width (metres), wider than a building, so roofs are not ground.
+GROUND_OPENING = 32.0
+#: A cell is off the ground when it stands more than GROUND_DH (+ GROUND_SLOPE x the window's growth,
+#: at most GROUND_DH_MAX) metres over the opened terrain.
+GROUND_DH = 0.3
+GROUND_SLOPE = 0.3
+GROUND_DH_MAX = 3.0
 MAX_PREP_POINTS = 1_500_000
 
 
@@ -56,6 +72,18 @@ class PlanData:
     zmax: float
     floor: float  # estimated floor height
     camera_xy: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))  # to know a face's seen side
+    #: Height of each point above the ground under it; None: above `floor`.
+    above_ground: np.ndarray | None = None
+
+    @property
+    def heights(self) -> np.ndarray:
+        """Height of every point above the ground."""
+        return self.above_ground if self.above_ground is not None else self.points[:, 2] - self.floor
+
+    @property
+    def top(self) -> float:
+        """The highest point above the ground."""
+        return float(self.heights.max()) if len(self.points) else 0.0
 
     @property
     def metres(self) -> bool:
@@ -69,8 +97,8 @@ class PlanData:
 
 @dataclass
 class PlanSettings:
-    height: float = 0.0  # cut height, plane units (absolute z)
-    slab: float = 0.0  # thickness of the cut slab; 0 = automatic
+    height: float = 0.0  # cut height above the ground, plane units
+    slab: float = 0.0  # height of the band around the cut; 0 = automatic
     snap: bool = True  # square walls onto the main directions
     snap_deg: float = 10.0
     min_length: float = 0.0  # shortest wall kept; 0 = automatic
@@ -112,9 +140,9 @@ class Opening:
 class FloorPlan:
     walls: list[Wall]
     openings: list[Opening]
-    cut_points: np.ndarray  # (n, 2): every point in the slab, for context
-    wall_points: np.ndarray  # (m, 2): the wall points used
-    height: float
+    cut_points: np.ndarray  # (n, 2): the points in the band, seen from above, for context
+    wall_points: np.ndarray  # (m, 2): the wall points used, seen from above
+    height: float  # absolute height of the cut over the floor found (the cut follows the ground)
     units: str
     main_direction: float  # degrees from +x
     seconds: float = 0.0
@@ -130,6 +158,37 @@ class FloorPlan:
     @property
     def total_length(self) -> float:
         return sum(w.length for w in self.walls)
+
+
+@dataclass
+class Overlay:
+    """A plan to draw over the model, in plane coordinates."""
+
+    walls: list[tuple[np.ndarray, bool]]  # (8, 3) prism (footprint at the floor, then at the cut), measured
+    openings: np.ndarray  # (k, 2, 3) at the cut
+    plane: np.ndarray | None  # (4, 3) the cutting plane, around the cut
+    opacity: float
+    section: float | None  # hide the model above this height
+
+
+def overlay(plan: FloorPlan, data: PlanData, slab: float, opacity: float, show: bool, section: bool) -> Overlay:
+    """The plan as 3D shapes: each wall stands from the floor (or just
+    under the cut, when cutting below the floor found) up to the cut."""
+    top = plan.height
+    bottom = min(data.floor, top - max(slab, data.spacing))
+    walls: list[tuple[np.ndarray, bool]] = []
+    openings = np.zeros((0, 2, 3))
+    quad = None
+    if show:
+        for w in plan.walls:
+            foot = w.polygon()
+            walls.append((np.r_[np.c_[foot, np.full(4, bottom)], np.c_[foot, np.full(4, top)]], w.measured))
+        openings = np.array([[[*o.a, top], [*o.b, top]] for o in plan.openings]).reshape(-1, 2, 3)
+        xy = data.points[:, :2]
+        (x0, y0), (x1, y1) = xy.min(axis=0), xy.max(axis=0)
+        m = 0.05 * max(x1 - x0, y1 - y0)
+        quad = np.array([[x0 - m, y0 - m, top], [x1 + m, y0 - m, top], [x1 + m, y1 + m, top], [x0 - m, y1 + m, top]])
+    return Overlay(walls, openings, quad, opacity, top if section else None)
 
 
 # ------------------------------------------------------------------ prepare
@@ -175,7 +234,67 @@ def prepare(xyz: np.ndarray, frame, camera_centres: np.ndarray | None = None, pr
     cams = np.zeros((0, 2))
     if camera_centres is not None and len(camera_centres):
         cams = frame.to_plane(np.asarray(camera_centres, dtype=np.float64))[:, :2]
-    return PlanData(points, normals, voxel, frame.units, float(z.min()), float(z.max()), floor, cams)
+    say("Finding the ground…")
+    unit = 1.0 if frame.units == "m" else voxel / 0.01
+    ground = _ground(points, normals, voxel, unit)
+    return PlanData(points, normals, voxel, frame.units, float(z.min()), float(z.max()), floor, cams,
+                    points[:, 2] - ground)
+
+
+def _ground(points: np.ndarray, normals: np.ndarray, voxel: float, unit: float) -> np.ndarray:
+    """Ground height under every point.
+
+    A grid of the lowest nearly flat point per cell is filtered the way
+    airborne scans are (progressive morphological filter, Zhang et al.
+    2003): opened with windows growing up to a building's width, a cell
+    is off the ground once it stands higher above the opened surface
+    than the terrain's slope could explain at that window. Cars go at
+    the small windows, houses at the large ones. The ground is the cells
+    left, as seen; under what was taken off it is interpolated from the
+    ground around it.
+    """
+    from scipy import ndimage
+
+    cell = max(0.5 * unit, 4 * voxel)
+    xy = points[:, :2]
+    origin = xy.min(axis=0)
+    ij = np.floor((xy - origin) / cell).astype(np.int64)
+    shape = tuple(ij.max(axis=0) + 1)
+    flat = np.abs(normals[:, 2]) > 0.8
+    use = flat if flat.sum() > 100 else np.ones(len(points), bool)
+    grid = np.full(shape, np.inf)
+    np.minimum.at(grid, (ij[use, 0], ij[use, 1]), points[use, 2])
+    seen = np.isfinite(grid)
+    if not seen.any():
+        return np.full(len(points), float(points[:, 2].min()))
+    if not seen.all():
+        nearest = ndimage.distance_transform_edt(~seen, return_distances=False, return_indices=True)
+        grid = grid[tuple(nearest)]
+    ground = seen.copy()
+    surface = grid.copy()
+    previous = 0.0
+    window = 1.0 * unit
+    while True:
+        size = max(3, round(window / cell) | 1)
+        opened = ndimage.grey_opening(surface, size=(size, size), mode="nearest")
+        rise = min(GROUND_DH * unit + GROUND_SLOPE * (window - previous), GROUND_DH_MAX * unit)
+        ground &= surface - opened <= rise
+        surface = opened
+        if window >= GROUND_OPENING * unit:
+            break
+        previous, window = window, min(2 * window, GROUND_OPENING * unit)
+    if ground.sum() >= 3 and not ground.all():
+        from scipy.interpolate import griddata
+
+        gi = np.argwhere(ground)
+        holes = np.argwhere(~ground)
+        filled = griddata(gi, grid[ground], holes, method="linear")
+        miss = ~np.isfinite(filled)
+        if miss.any():
+            filled[miss] = griddata(gi, grid[ground], holes[miss], method="nearest")
+        grid = grid.copy()
+        grid[~ground] = filled
+    return ndimage.uniform_filter(grid, size=3, mode="nearest")[ij[:, 0], ij[:, 1]]
 
 
 def _voxelize(points: np.ndarray, voxel: float) -> np.ndarray:
@@ -202,8 +321,9 @@ def defaults(data: PlanData) -> PlanSettings:
         unit = 1.0
     else:  # no scale: assume the cloud's spacing is about a centimetre
         unit = data.spacing / 0.01
-    height = float(np.clip(data.floor + 1.1 * unit, data.zmin, data.zmax))
-    return PlanSettings(height=float(height), slab=max(0.1 * unit, 3 * data.spacing),
+    # a storey-high band from half a metre (over kerbs, steps and most
+    # bushes) up, cut at its middle: about window height
+    return PlanSettings(height=1.5 * unit, slab=max(2.0 * unit, 10 * data.spacing),
                         min_length=0.3 * unit, gap=0.5 * unit, thickness=0.2 * unit, max_thickness=0.7 * unit)
 
 
@@ -221,15 +341,18 @@ def _resolve(data: PlanData, s: PlanSettings) -> PlanSettings:
 def floor_plan(data: PlanData, settings: PlanSettings) -> FloorPlan:
     started = time.monotonic()
     s = _resolve(data, settings)
-    z = data.points[:, 2]
-    in_slab = np.abs(z - s.height) <= s.slab / 2
-    cut = data.points[in_slab]
-    normals = data.normals[in_slab]
+    h = data.heights
+    in_band = np.abs(h - s.height) <= s.slab / 2
+    cut = data.points[in_band]
+    normals = data.normals[in_band]
     walls_mask = np.abs(normals[:, 2]) < WALL_NORMAL_Z
+    walls_mask[walls_mask] = _standing(cut[walls_mask, :2], h[in_band][walls_mask], s, data.spacing)
     q = cut[walls_mask, :2]
     n2 = normals[walls_mask, :2]
     n2 = n2 / np.maximum(np.linalg.norm(n2, axis=1, keepdims=True), 1e-12)
-    empty = FloorPlan([], [], cut[:, :2], q, s.height, data.units, 0.0)
+    absolute = data.floor + s.height
+    empty = FloorPlan([], [], _top_view(cut[:, :2], data.spacing), _top_view(q, data.spacing), absolute,
+                      data.units, 0.0)
     if len(q) < 10:
         empty.seconds = time.monotonic() - started
         return empty
@@ -255,7 +378,7 @@ def floor_plan(data: PlanData, settings: PlanSettings) -> FloorPlan:
 
     faces = []  # (phi, rho, t0, t1, count)
     openings: list[Opening] = []
-    tol = max(2.0 * data.spacing, s.slab / 4)
+    tol = 2.5 * data.spacing  # one face: points this close across it
     for angle in np.unique(phi):
         idx = np.flatnonzero(phi == angle)
         if len(idx) < 5:
@@ -293,9 +416,45 @@ def floor_plan(data: PlanData, settings: PlanSettings) -> FloorPlan:
     walls = _pair_faces(faces, s, data)
     if s.join_corners:
         _join_corners(walls, s)
-    plan = FloorPlan(walls, openings, cut[:, :2], q, s.height, data.units, float(main),
+    plan = FloorPlan(walls, openings, empty.cut_points, empty.wall_points, absolute, data.units, float(main),
                      time.monotonic() - started)
     return plan
+
+
+def _standing(xy: np.ndarray, h: np.ndarray, s: PlanSettings, spacing: float) -> np.ndarray:
+    """Which wall points stand where wall points fill most of the band's
+    height and reach its top (per small column, seen from above): a
+    wall, not a car, a bush or the edge of a roof."""
+    if not len(xy):
+        return np.zeros(0, bool)
+    cell = 2.0 * spacing
+    bins = max(4, min(40, int(s.slab / (2.0 * spacing))))
+    col = np.floor(xy / cell).astype(np.int64)
+    zb = np.clip(((h - (s.height - s.slab / 2)) / s.slab * bins).astype(np.int64), 0, bins - 1)
+    filled = np.unique(np.c_[col, zb], axis=0)
+    # a column also counts its neighbours' heights: a face wobbles over a column's width
+    spread = np.vstack([filled + (dx, dy, 0) for dx in (-1, 0, 1) for dy in (-1, 0, 1)])
+    spread = np.unique(spread, axis=0)
+    columns, inverse, count = np.unique(spread[:, :2], axis=0, return_inverse=True, return_counts=True)
+    # and it reaches the band's top: a car or a bush stops short of it
+    top = np.bincount(inverse.ravel(), weights=spread[:, 2] >= bins - max(2, bins // 4), minlength=len(columns))
+    ok = (count / bins >= WALL_COVERAGE) & (top >= max(1, bins // 8))
+    # look each point's column up: a key in the same order as the sorted rows
+    x0, y0, width = col[:, 0].min() - 2, col[:, 1].min() - 2, int(np.ptp(col[:, 1])) + 5
+
+    def key(c: np.ndarray) -> np.ndarray:
+        return (c[:, 0] - x0) * width + (c[:, 1] - y0)
+
+    at = np.searchsorted(key(columns), key(col))
+    return ok[at]
+
+
+def _top_view(xy: np.ndarray, spacing: float) -> np.ndarray:
+    """Points seen from above: one per voxel-wide cell."""
+    if not len(xy):
+        return xy.reshape(0, 2)
+    _, first = np.unique(np.floor(xy / spacing).astype(np.int64), axis=0, return_index=True)
+    return xy[first]
 
 
 def _pair_faces(faces: list, s: PlanSettings, data: PlanData) -> list[Wall]:

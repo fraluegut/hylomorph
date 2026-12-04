@@ -29,7 +29,7 @@ import pyqtgraph.opengl as gl
 from pyqtgraph import Transform3D, Vector
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QImage
-from PySide6.QtWidgets import QLabel, QRubberBand, QStackedLayout, QWidget
+from PySide6.QtWidgets import QLabel, QMenu, QRubberBand, QStackedLayout, QWidget
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import CameraPose, SparsePointCloud, staged_names
@@ -59,6 +59,13 @@ NUMPAD_VIEWS_CTRL: dict[int, tuple[float, float]] = {
     Qt.Key.Key_7: (-90, -90),  # Bottom
 }
 NUMPAD_HOME_KEY = Qt.Key.Key_0  # restore the default perspective/iso view
+NUMPAD_PROJECTION_KEY = Qt.Key.Key_5  # perspective <-> orthographic, as Metashape / Blender
+#: Orthographic: a camera this narrow (degrees) and as far as keeps the size.
+ORTHO_FOV = 0.05
+PLAN_WALL_COLOR = (0.95, 0.33, 0.12, 1.0)  # floor plan walls, both faces seen
+PLAN_WALL_DEFAULT_COLOR = (1.0, 0.72, 0.2, 1.0)  # one face seen: default thickness
+PLAN_OPENING_COLOR = (0.2, 0.9, 1.0, 1.0)
+PLAN_PLANE_COLOR = (0.35, 0.75, 1.0, 0.8)
 
 #: Which reconstructed axis is "up" -> rotation that maps it onto +Z, since
 #: COLMAP's reconstructions have no notion of a ground plane and the grid/
@@ -122,6 +129,8 @@ class Viewport(QWidget):
     #: QMainWindow, so this widget must accept drops itself instead of
     #: relying on the main window's dragEnterEvent/dropEvent.
     files_dropped = Signal(list)
+    #: True when the view switched to orthographic.
+    projection_changed = Signal(bool)
 
     #: Emitted with the indices (into the currently displayed point cloud's
     #: xyz/rgb lists) the user box-selected then pressed Delete on.
@@ -165,6 +174,8 @@ class Viewport(QWidget):
         self.gl_view.setBackgroundColor("#14171B")
         self.gl_view.setCameraPosition(distance=10, elevation=30, azimuth=45)
         self._home_view = (30.0, 45.0)
+        self._default_projection = self.gl_view.projectionMatrix
+        self.gl_view.projectionMatrix = self._projection_matrix
 
         self.show_cameras = True
         self.show_trackball = True
@@ -237,6 +248,10 @@ class Viewport(QWidget):
         self._measure_marks: gl.GLScatterPlotItem | None = None
         self._marker_dots: gl.GLScatterPlotItem | None = None
         self._marker_labels: list = []
+        #: Floor plan drawn over the model, and the section hiding what is
+        #: above its cut: (point, normal) in model space.
+        self._plan_items: list = []
+        self._section: tuple[np.ndarray, np.ndarray] | None = None
         #: Per-point colours replacing the photo colours (surfaces view).
         self._point_overlay: np.ndarray | None = None
         self._painting = False
@@ -249,6 +264,9 @@ class Viewport(QWidget):
         self._drag_start_mouse = QPoint()
         # Right/middle-drag pan (Metashape-style), last cursor position.
         self._pan_last: QPointF | None = None
+        self._right_press: QPointF | None = None
+        self.orthographic = False
+        self._perspective_fov = 60.0
         self._drag_start_center = np.zeros(3)
         self._drag_start_half = np.zeros(3)
 
@@ -367,7 +385,7 @@ class Viewport(QWidget):
     def reset_view(self) -> None:
         elevation, azimuth = self._home_view
         self.gl_view.setCameraPosition(
-            pos=Vector(0, 0, 0), distance=self._spread * 3.0, elevation=elevation, azimuth=azimuth
+            pos=Vector(0, 0, 0), distance=self._fitting_distance(), elevation=elevation, azimuth=azimuth
         )
         self._update_gimbal()
 
@@ -436,7 +454,7 @@ class Viewport(QWidget):
         transform = Transform3D(*matrix.flatten().tolist())
         for item in (
             self._scatter, self._mesh_item, self._frustum_lines, self._frustum_selected, self._measure_line,
-            self._measure_marks, self._marker_dots, *self._marker_labels, *self._tex_items,
+            self._measure_marks, self._marker_dots, *self._marker_labels, *self._tex_items, *self._plan_items,
         ):
             if item is not None:
                 item.setTransform(transform)
@@ -475,7 +493,7 @@ class Viewport(QWidget):
 
         if key != self._fitted_key:
             self._fitted_key = key
-            self.gl_view.setCameraPosition(pos=Vector(0, 0, 0), distance=self._spread * 3.0)
+            self.gl_view.setCameraPosition(pos=Vector(0, 0, 0), distance=self._fitting_distance())
 
         self._stack.setCurrentWidget(self.gl_view)
         self._update_cameras()
@@ -509,6 +527,16 @@ class Viewport(QWidget):
             return None
         return points_in_box(self._model_to_display(points.astype(np.float64)), self._region_center, self._region_half)
 
+    def _display_mask(self, points: np.ndarray) -> np.ndarray | None:
+        """What is drawn (model space): inside the region and, with a
+        section, under its plane."""
+        mask = self._region_mask(points)
+        if self._section is None or points.size == 0:
+            return mask
+        point, normal = self._section
+        under = (points.astype(np.float64) - point) @ normal <= 0
+        return under if mask is None else mask & under
+
     def _show_point_cloud(self, point_cloud: SparsePointCloud) -> None:
         xyz = self._to_model(np.asarray(point_cloud.xyz, dtype=np.float32))
         if self.show_colors:
@@ -530,7 +558,7 @@ class Viewport(QWidget):
         if self._point_overlay is not None and len(self._point_overlay) == len(rgba):
             rgba = self._point_overlay.copy()
         original_indices = np.arange(xyz.shape[0])
-        mask = self._region_mask(xyz)
+        mask = self._display_mask(xyz)
         if mask is not None:
             xyz, rgba, original_indices = xyz[mask], rgba[mask], original_indices[mask]
         if xyz.shape[0] > MAX_DISPLAYED_POINTS:
@@ -595,7 +623,7 @@ class Viewport(QWidget):
         face_colors = np.concatenate(
             [face_colors, np.ones((face_colors.shape[0], 1), dtype=np.float32)], axis=1
         )
-        vertex_mask = self._region_mask(vertices)
+        vertex_mask = self._display_mask(vertices)
         if vertex_mask is not None:
             face_mask = vertex_mask[faces].all(axis=1)
             faces, face_colors = faces[face_mask], face_colors[face_mask]
@@ -669,7 +697,7 @@ class Viewport(QWidget):
         self._displayed_xyz = None
         self._selected_mask = None
         vertices = self._to_model(vertices)
-        vertex_mask = self._region_mask(vertices)
+        vertex_mask = self._display_mask(vertices)
         if vertex_mask is not None:
             keep = vertex_mask[faces].all(axis=1)
             faces, uvs, face_page = faces[keep], uvs[keep], face_page[keep]
@@ -854,7 +882,7 @@ class Viewport(QWidget):
     def _gimbal_geometry(self) -> tuple[np.ndarray, float, list[np.ndarray]]:
         c = self.gl_view.opts["center"]
         center = np.array([c.x(), c.y(), c.z()], dtype=np.float64)
-        radius = self.gl_view.opts["distance"] * GIMBAL_RADIUS_FRACTION
+        radius = self._apparent_distance() * GIMBAL_RADIUS_FRACTION
         t = np.linspace(0, 2 * np.pi, 97)
         cos, sin, zero = np.cos(t), np.sin(t), np.zeros_like(t)
         unit_rings = [
@@ -1268,6 +1296,65 @@ class Viewport(QWidget):
             self._marker_labels.append(text)
         self._apply_model_transform()
 
+    # ------------------------------------------------------------ floor plan
+
+    def set_plan_overlay(self, walls: list[tuple[np.ndarray, bool]], openings: np.ndarray, plane: np.ndarray | None,
+                         opacity: float) -> None:
+        """A floor plan over the model, in cloud coordinates: walls as
+        prisms ((8, 3): the footprint at the bottom, then at the top;
+        measured or not), openings as (k, 2, 3) segments and the cutting
+        plane as a (4, 3) quad. Nothing when all are empty."""
+        for item in self._plan_items:
+            self.gl_view.removeItem(item)
+        self._plan_items = []
+        a = float(np.clip(opacity, 0.0, 1.0))
+        if walls:
+            corners = self._to_model(np.concatenate([w for w, _m in walls]).astype(np.float32))
+            box = np.array([[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+                            *[[i, (i + 1) % 4, (i + 1) % 4 + 4] for i in range(4)],
+                            *[[i, (i + 1) % 4 + 4, i + 4] for i in range(4)]])
+            faces = np.concatenate([box + 8 * k for k in range(len(walls))])
+            colours = np.concatenate([np.tile(PLAN_WALL_COLOR if m else PLAN_WALL_DEFAULT_COLOR, (len(box), 1))
+                                      for _w, m in walls]).astype(np.float32)
+            colours[:, 3] = a
+            item = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=corners, faces=faces, faceColors=colours),
+                                 smooth=False, drawEdges=a > 0, edgeColor=(0.1, 0.05, 0.02, min(1.0, a + 0.2)))
+            item.setGLOptions("translucent" if a < 1 else "opaque")
+            self._plan_items.append(item)
+        if len(openings):
+            segs = self._to_model(np.asarray(openings, dtype=np.float32).reshape(-1, 3))
+            item = gl.GLLinePlotItem(pos=segs, color=(*PLAN_OPENING_COLOR[:3], max(a, 0.4)), width=3, mode="lines")
+            item.setGLOptions("translucent")
+            self._plan_items.append(item)
+        if plane is not None:
+            quad = self._to_model(np.asarray(plane, dtype=np.float32))
+            fill = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=quad, faces=np.array([[0, 1, 2], [0, 2, 3]]),
+                                                      faceColors=np.tile((*PLAN_PLANE_COLOR[:3], 0.12 * a + 0.04),
+                                                                         (2, 1)).astype(np.float32)),
+                                 smooth=False)
+            fill.setGLOptions("translucent")
+            outline = gl.GLLinePlotItem(pos=np.r_[quad, quad[:1]], color=PLAN_PLANE_COLOR, width=1.5,
+                                        mode="line_strip")
+            outline.setGLOptions("translucent")
+            self._plan_items += [fill, outline]
+        for item in self._plan_items:
+            item.setDepthValue(5)
+            self.gl_view.addItem(item)
+        self._apply_model_transform()
+
+    def set_section(self, point: np.ndarray | None, normal: np.ndarray | None = None) -> None:
+        """Hide the model above a plane (cloud coordinates; `normal`
+        points to the hidden side); None shows it whole again."""
+        section = None
+        if point is not None and normal is not None:
+            n = np.asarray(normal, dtype=np.float64) @ self._up_rotation.T.astype(np.float64)
+            n /= max(np.linalg.norm(n), 1e-12)
+            section = (self._to_model(np.asarray(point, dtype=np.float32)[None])[0].astype(np.float64), n)
+        if section is None and self._section is None:
+            return
+        self._section = section
+        self._draw_geometry()
+
     def _point_under(self, pos, radius: float = 7.0) -> int | None:
         """Full-cloud index of the drawn point nearest `pos` (the front
         one when several overlap), None if none is within `radius` px."""
@@ -1513,6 +1600,7 @@ class Viewport(QWidget):
         pan_buttons = Qt.MouseButton.RightButton | Qt.MouseButton.MiddleButton
         if etype == event.Type.MouseButtonPress and event.button() & pan_buttons:
             self._pan_last = event.position()
+            self._right_press = event.position() if event.button() == Qt.MouseButton.RightButton else None
             return True
         if etype == event.Type.MouseMove and self._pan_last is not None and event.buttons() & pan_buttons:
             pos = event.position()
@@ -1524,8 +1612,101 @@ class Viewport(QWidget):
         if etype == event.Type.MouseButtonRelease and event.button() & pan_buttons and self._pan_last is not None:
             if not event.buttons() & pan_buttons:
                 self._pan_last = None
+            start, self._right_press = self._right_press, None
+            if event.button() == Qt.MouseButton.RightButton and start is not None:
+                pos = event.position()
+                if abs(pos.x() - start.x()) + abs(pos.y() - start.y()) <= 4:  # a click, not a pan
+                    self._context_menu(pos)
             return True
         return False
+
+    # ------------------------------------------------------- context menu
+
+    def _context_menu(self, pos: QPointF) -> None:
+        # Parented to the window: the viewport's own background style would
+        # leak into the menu.
+        menu = QMenu(self.window())
+        point = self._nearest_model_point(pos)
+        here = menu.addAction("Center View Here", lambda: self.center_view(self._model_to_display(point)))
+        here.setEnabled(point is not None)
+        if point is None:
+            here.setToolTip("No point or model under the cursor")
+        menu.addAction("Center View", lambda: self.center_view(None))
+        menu.addAction("Reset View", self.reset_view)
+        menu.addSeparator()
+        ortho = menu.addAction("Orthographic\t5", lambda: self.set_orthographic(not self.orthographic))
+        ortho.setCheckable(True)
+        ortho.setChecked(self.orthographic)
+        views = menu.addMenu("Predefined Views")
+        for name in ("top", "bottom", "front", "back", "right", "left"):
+            views.addAction(name.capitalize(), lambda n=name: self.set_view(n))
+        menu.exec(self.gl_view.mapToGlobal(pos.toPoint()))
+
+    def center_view(self, display_point: np.ndarray | None) -> None:
+        """Orbit around this point (display space), keeping the angle and
+        distance; None: the middle of the region (or of the model)."""
+        if display_point is None:
+            bounds = self.current_bounds()
+            display_point = np.asarray(bounds[0], dtype=np.float64) if bounds is not None else np.zeros(3)
+        x, y, z = (float(v) for v in display_point)
+        self.gl_view.setCameraPosition(pos=Vector(x, y, z))
+        self._schedule_gimbal_update()
+
+    def set_orthographic(self, on: bool) -> None:
+        """Orthographic (no perspective: parallel lines stay parallel, as a
+        plan or elevation) or perspective, the model keeping its size on
+        screen. Orthographic is a very narrow camera very far away."""
+        if on == self.orthographic:
+            return
+        opts = self.gl_view.opts
+        old_fov = opts["fov"]
+        new_fov = ORTHO_FOV if on else self._perspective_fov
+        if on:
+            self._perspective_fov = old_fov
+        ratio = np.tan(np.radians(old_fov) / 2) / np.tan(np.radians(new_fov) / 2)
+        opts["fov"] = new_fov
+        self.orthographic = on
+        self.gl_view.setCameraPosition(distance=opts["distance"] * ratio)
+        self._schedule_gimbal_update()
+        self.projection_changed.emit(on)
+
+    def _projection_matrix(self, region, viewport):
+        """pyqtgraph's projection, but in orthographic mode (a narrow
+        camera far away) with clip planes around the scene instead of
+        0.001-1000x the distance, which would leave too little depth
+        precision (the grid would show through the model)."""
+        if not self.orthographic:
+            return self._default_projection(region, viewport)
+        from PySide6.QtGui import QMatrix4x4
+
+        x0, y0, w, h = viewport
+        opts = self.gl_view.opts
+        dist = opts["distance"]
+        near, far = dist * 0.5, dist * 1.5
+        r = near * np.tan(0.5 * np.radians(opts["fov"]))
+        t = r * h / w
+        matrix = QMatrix4x4()
+        matrix.frustum(r * ((region[0] - x0) * (2.0 / w) - 1), r * ((region[0] + region[2] - x0) * (2.0 / w) - 1),
+                       t * ((region[1] - y0) * (2.0 / h) - 1), t * ((region[1] + region[3] - y0) * (2.0 / h) - 1),
+                       near, far)
+        return matrix
+
+    def _apparent_distance(self) -> float:
+        """The camera distance at which the perspective view would show
+        what is shown now (= the distance, in perspective)."""
+        opts = self.gl_view.opts
+        if not self.orthographic:
+            return float(opts["distance"])
+        return float(opts["distance"]) * np.tan(np.radians(opts["fov"]) / 2) / np.tan(
+            np.radians(self._perspective_fov) / 2)
+
+    def _fitting_distance(self) -> float:
+        """Camera distance that frames the model, in either projection."""
+        distance = self._spread * 3.0
+        if self.orthographic:
+            fov = self.gl_view.opts["fov"]
+            distance *= np.tan(np.radians(self._perspective_fov) / 2) / np.tan(np.radians(fov) / 2)
+        return distance
 
     def region_corners_in_cloud(self) -> np.ndarray | None:
         """The region box's 8 corners in reconstruction (cloud) coordinates,
@@ -1548,6 +1729,9 @@ class Viewport(QWidget):
 
     def _handle_numpad_view(self, event) -> bool:
         key = event.key()
+        if key == NUMPAD_PROJECTION_KEY:
+            self.set_orthographic(not self.orthographic)
+            return True
         if key == NUMPAD_HOME_KEY:
             elevation, azimuth = self._home_view
         elif event.modifiers() & Qt.KeyboardModifier.ControlModifier and key in NUMPAD_VIEWS_CTRL:

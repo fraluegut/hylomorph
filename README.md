@@ -353,14 +353,21 @@ takes 0.7 s and contours 0.4 s.
 
 ## Floor plan
 
-*Tools > Floor Plan…* cuts the dense cloud with a horizontal plane and
-draws the walls, as an architect's plan, in a window where you see the
+*Tools > Floor Plan…* cuts the dense cloud at a height above the ground
+and draws the walls, as an architect's plan, in a window where you see the
 result before exporting.
 
-- Only walls: points whose surface is vertical, in a thin slab around the
-  cut height (by default 1.1 m above the floor found in the cloud, under
-  window heads and over sills). With a region box set, only what is
-  inside it (one building).
+- The cut follows the terrain: the ground under every point is found as
+  in airborne scans (a progressive morphological filter takes cars, then
+  houses off the lowest points and fills in under them), and the cut
+  height is measured from it, so on a slope it does not run into the
+  ground on one side and the roof on the other.
+- Only walls: points whose surface is vertical, in a band a storey high
+  around the cut (by default 0.5 to 2.5 m above the ground), and only
+  where they fill most of the band's height and reach its top. A wall
+  does; a car, a bush, a railing or a roof edge does not. So the plan
+  barely changes as the cut moves within a storey. With a region box
+  set, only what is inside it (one building).
 - Wall faces are found per direction; two parallel faces a wall's
   thickness apart are one wall with its measured thickness (black). A face
   seen from one side only gets the default thickness (dark grey), behind
@@ -380,8 +387,9 @@ result before exporting.
 The cloud must be fine enough to show walls: points a few centimetres
 apart (a *Medium* or *High* dense cloud). The window warns when it is not.
 It is meant for buildings scanned around and inside; a drone survey from
-above sees few wall faces, and on sloping ground one cut height does not
-suit the whole site: set the region box to one building.
+straight above sees few wall faces (fly oblique views too). Buildings
+wider than about 30 m can be taken for ground: set the region box to one
+building.
 
 ## Batch Process
 
@@ -754,6 +762,8 @@ project itself on the Linux side (e.g. under `~/`), not on `/mnt/c`.
 | Orbit / pan / zoom | Left-drag / right- or middle-drag (moves in the screen plane) / wheel |
 | Front, Right, Top view | Numpad 1, 3, 7 (Ctrl for Back, Left, Bottom) |
 | Default perspective | Numpad 0 |
+| Perspective / orthographic projection | 5 (View > Orthographic) |
+| Center view on a point | Right-click (no drag) > Center View Here; Center View, Reset View and the predefined views are in the same menu |
 | Resize region | Drag a white corner (the opposite corner stays put; always a box) |
 | Move region | Drag the orange center handle, or Move Region tool (G) and drag anywhere |
 | Rotate the object | Drag a gimbal ring (red X, green Y, blue Z) |
