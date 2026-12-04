@@ -504,45 +504,42 @@ Checked against shapes with known answers (a 78.5 m³ cone on a tilted
 ground: within 1 %); on the test site's DEM (4221 × 2761 cells) a volume
 takes 0.7 s and contours 0.4 s.
 
-## Floor plan
+## Sections (plans and vertical sections)
 
-*Tools > Floor Plan…* cuts the dense cloud at a height above the ground
-and draws the walls, as an architect's plan, in a window where you see the
-result before exporting.
+*Tools > Sections…* opens a panel, docked at the side of the window or
+floating as a window of its own (drag its title bar out). A cutting plane
+moves through the model, and the section it makes is drawn beside it as
+it moves:
 
-- The cut follows the terrain: the ground under every point is found as
-  in airborne scans (a progressive morphological filter takes cars, then
-  houses off the lowest points and fills in under them), and the cut
-  height is measured from it, so on a slope it does not run into the
-  ground on one side and the roof on the other.
-- Only walls: points whose surface is vertical, in a band a storey high
-  around the cut (by default 0.5 to 2.5 m above the ground), and only
-  where they fill most of the band's height and reach its top. A wall
-  does; a car, a bush, a railing or a roof edge does not. So the plan
-  barely changes as the cut moves within a storey. With a region box
-  set, only what is inside it (one building).
-- Wall faces are found per direction; two parallel faces a wall's
-  thickness apart are one wall with its measured thickness (black). A face
-  seen from one side only gets the default thickness (dark grey), behind
-  it as seen from the cameras.
-- *Square the walls*: directions within a few degrees of the building's
-  main direction, or its perpendicular, are snapped onto them.
-- Gaps along a wall narrower than *Bridge gaps under* are closed; wider
-  ones are openings (doors, windows down to the cut), drawn dashed.
-- *Close corners* extends or trims wall ends onto the crossing wall.
-- Everything redraws as you change it. Hover a wall for its length and
-  thickness; the cut points (grey) and wall points used (blue) can be
-  shown to judge the fit.
-- Export: SVG to a paper scale (1:20 to 1:500) and DXF (R12: walls as
-  filled SOLIDs and outlines on layer WALLS, openings on OPENINGS), in
-  metres when the scale is known.
+- **Nothing is invented.** The cut is the exact intersection of the plane
+  with the model's triangles (closed outlines, a wall cut through both
+  faces, are filled: poché), or without a model the dense-cloud points in
+  a thin band of the plane. Beyond the cut the model is drawn as seen from
+  far away, paler with distance, in grey or the photos' colours.
+- **Horizontal** sections (plans) at any height (shown over the ground)
+  and **vertical** ones along any line: its direction (*Along walls* turns
+  it along the main walls, again across them), its position, and the side
+  it is looked at from. In a plan, *Draw on plan* makes a vertical section
+  by clicking its two ends; each section is marked on the others.
+- In the 3D view the plane shows where it is, with the cut line on the
+  model, and the near side of the model can be hidden.
+- **Building elements.** *Recognise elements (AI)…* labels walls, doors,
+  windows, floor and ground, roofs and vegetation, from the photos
+  (DINOv2 features fused from every photo that sees a point, named by
+  SigLIP) and the shape (normals, height over the ground, colour for
+  vegetation). Doors and windows are also found as holes in the flat
+  walls: down to the ground a door, over a sill a window; a gap open at
+  the top is a ruin, not an opening. The section is then coloured by
+  element, and doors (leaf and swing) and windows (panes) that the plane
+  crosses are drawn with their symbols; in a vertical section openings
+  cut show head and sill, openings beyond show in elevation.
+- Export: SVG to a paper scale (1:20 to 1:1000), with the beyond as a
+  picture, and DXF (R12, a layer per element: CUT_WALL, CUT_DOOR…,
+  SYMBOL_DOOR…), in metres when the scale is known.
 
-The cloud must be fine enough to show walls: points a few centimetres
-apart (a *Medium* or *High* dense cloud). The window warns when it is not.
-It is meant for buildings scanned around and inside; a drone survey from
-straight above sees few wall faces (fly oblique views too). Buildings
-wider than about 30 m can be taken for ground: set the region box to one
-building.
+Sections are kept with the chunk. Recognising elements needs `uv sync
+--extra ai` and the dense cloud; it reuses the photo features of Detect
+Materials (and they serve it later).
 
 ## Batch Process
 

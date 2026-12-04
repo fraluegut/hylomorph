@@ -38,6 +38,7 @@ reference say that.
 from __future__ import annotations
 
 import csv
+import gc
 import json
 import sqlite3
 import time
@@ -263,6 +264,7 @@ def run(
             runs = []
             for r in range(max(1, s.repeats)):
                 say(f"Variant {key}: alignment {r + 1}/{max(1, s.repeats)}…")
+                gc.collect()  # close the last run's database before the next one opens its own
                 runs.append(sfm.align_photos(base, directory / key / f"alignment_{r + 1}", staging, say, align,
                                              photo_set, cancel_token))
             out.align_seconds = round((time.monotonic() - started) / len(runs), 1)
@@ -302,6 +304,8 @@ def run(
                 raise
             out.error = f"{type(error).__name__}: {error}"
             say(f"Variant {key} failed: {out.error}")
+        finally:
+            _write(directory, results, s)  # what is done so far survives a crash
     return _write(directory, results, s)
 
 

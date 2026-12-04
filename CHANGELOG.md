@@ -55,12 +55,24 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   scaled to upscaled photos. Tiled, any photo size; preview; checked
   against the alignment (SIFT matches vs. the known epipolar geometry).
   Graph node, batch job, `enhance` command-line step.
+- Sections panel (replaces Floor Plan): horizontal and vertical sections
+  through the model drawn live as the plane moves (exact cut of the
+  model, closed outlines filled, what is beyond fading with distance);
+  plane and cut line in the 3D view; vertical sections drawn on a plan;
+  docked or floating; SVG / DXF export.
+- Recognise Elements (AI): walls, doors, windows, floor, roofs and
+  vegetation from DINOv2 + SigLIP and the shape; doors and windows as
+  holes in the walls; sections coloured by element with door and window
+  symbols.
 - Compare Enhancements: variants A–G reconstructed with the same settings;
   cameras aligned, reprojection error, matches, points, Chamfer / RMSE /
   completeness against the control or an independent reference; each
   variant aligned several times (median and range); CSV/JSON.
 - Photometric stereo: normal map, albedo and height map from photos under
   known lights (light file or chrome sphere).
+
+### Removed
+- Floor Plan (walls fitted to the cloud): replaced by Sections.
 
 ## [0.1.0b1] - 2026-12-04
 

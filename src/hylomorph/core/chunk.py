@@ -99,6 +99,11 @@ class Chunk(BaseModel):
     #: Photo set the texture is built from (None: the alignment's photos),
     #: e.g. an enhanced, upscaled set from the visual branch.
     texture_photo_set: str | None = None
+    #: Sections (Tools > Sections): sections.SectionDef as JSON.
+    sections: list[dict] = Field(default_factory=list)
+    #: Building elements (Detect Elements): elements.ElementMap file, and the dense cloud it was found on.
+    elements_path: str | None = None
+    elements_cloud_path: str | None = None
 
     dense_cloud_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
     dense_point_count: int = 0
