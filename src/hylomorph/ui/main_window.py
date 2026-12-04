@@ -10,7 +10,7 @@ from typing import ClassVar
 from uuid import uuid4
 
 import numpy as np
-from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer
+from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -108,7 +108,12 @@ REPOSITORY_URL = "https://github.com/fraluegut/hylomorph"
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    #: A batch ended: [(chunk name, job kind, status, note)], status done / failed / skipped / cancelled.
+    batch_finished = Signal(list)
+    #: An Open Project ended (True: opened).
+    project_opened = Signal(bool)
+
+    def __init__(self, sample_project: bool = True) -> None:
         super().__init__()
         self.project: Project | None = None
         self._stage_thread: QThread | None = None
@@ -192,7 +197,10 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
         logger.info("Hylomorph Studio started")
 
-        self._new_project_with_sample_data()
+        if sample_project:
+            self._new_project_with_sample_data()
+        else:
+            self._new_project()
         self._update_action_states()
         saved_theme = QSettings("Hylomorph", "Hylomorph Studio").value("view/theme", "Dark")
         if saved_theme != "Dark":
@@ -1038,6 +1046,9 @@ class MainWindow(QMainWindow):
         if path_str:
             self._open_project_path(Path(path_str))
 
+    #: Run without anyone at the screen (the command line): no dialogs are waited on.
+    headless = False
+
     def _open_project_path(self, path: Path) -> None:
         """Open in the background (loading clouds and photo previews can
         take a while) behind the progress dialog; the window stays live."""
@@ -1045,9 +1056,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Open Project", "Wait for the running stage to finish.")
             return
         if not path.is_file():
-            QMessageBox.critical(self, "Could not open project", f"{path} does not exist.")
+            if not self.headless:
+                QMessageBox.critical(self, "Could not open project", f"{path} does not exist.")
             recent_projects.forget(path)
             self._rebuild_recent_menu()
+            self.project_opened.emit(False)
             return
         seconds = open_project.estimate_seconds(path)
         self._opening_path = path
@@ -1076,6 +1089,7 @@ class MainWindow(QMainWindow):
         self._update_history_actions()
         self._show_best_view()
         self.statusBar().showMessage(f"Opened {path}")
+        self.project_opened.emit(True)
 
     def _save_project(self) -> None:
         if self.project is None:
@@ -1309,10 +1323,12 @@ class MainWindow(QMainWindow):
                 if getattr(chunk, field) == ReconstructionStatus.BUILDING:
                     setattr(chunk, field, ReconstructionStatus.FAILED)
             self._refresh_all()
+        if label.startswith("Open Project"):
+            self.project_opened.emit(False)
         if self._batch is not None:
             self._batch["error"] = message
             self.console_panel.append_stage(f"Batch: {label} failed: {message}")
-        else:
+        elif not self.headless:
             QMessageBox.critical(self, f"{label} failed", message)
 
     def _on_stage_finished(self) -> None:
@@ -3045,8 +3061,10 @@ class MainWindow(QMainWindow):
         box.setDetailedText("\n".join(lines))
         box.setInformativeText("\n".join(lines[:12]) + ("\n…" if len(lines) > 12 else ""))
         box.setModal(False)
-        box.show()
+        if not self.headless:
+            box.show()
         self._update_action_states()
+        self.batch_finished.emit(list(run["results"]))
 
     # -- processing graph ---------------------------------------------------
 

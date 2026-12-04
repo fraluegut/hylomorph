@@ -830,6 +830,28 @@ uv sync --extra ai            # also Detect Materials (PyTorch CUDA + transforme
 `colmap` and `colmap-cuda` both provide the `pycolmap` import but are
 different PyPI distributions — install one or the other, not both.
 
+## Command line (no window)
+
+The same stages as *Batch Process*, run without a window — on a server,
+in a script, on a render farm:
+
+```bash
+# a new project from photos (files or folders), aligned, dense cloud, model, texture
+uv run hylomorph process photos/ -o site.hyl
+# chosen steps and settings
+uv run hylomorph process photos/ -o site.hyl --steps align,dense,dem,ortho \
+    --set align.accuracy=Medium --set dense.quality=Low
+# a batch saved from Workflow > Batch Process, on a saved project
+uv run hylomorph run site.hyl --batch jobs.json --json results.json
+uv run hylomorph jobs        # every job kind and setting, with the allowed values
+```
+
+Steps: `align`, `dense`, `model`, `clean`, `texture`, `dem`, `ortho`,
+`precision`. The project is saved at the end and opens in the
+application with everything in it. `-q` prints only the summary,
+`--native-log` adds COLMAP's own log. Exit status 0 when every step was
+done, 1 when one failed.
+
 ## Development
 
 ```bash
