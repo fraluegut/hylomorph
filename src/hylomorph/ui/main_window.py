@@ -1585,6 +1585,7 @@ class MainWindow(QMainWindow):
             step=("Align Photos", settings, {"photos": photo_set.label if photo_set is not None else "originals"}),
             kwargs={"settings": settings, "photo_set": photo_set},
             estimate=("align", sum(self._align_estimate_parts(chunk, settings, chunk.active_photo_set).values())),
+            live=self.viewport.show_live_alignment if self._show_while_building() else None,
         )
 
     def _extend_alignment(self) -> None:
@@ -1612,6 +1613,7 @@ class MainWindow(QMainWindow):
             lambda result: self._on_align_succeeded(result, extended=True),
             step=("Add Photos to Alignment", settings, {"photos": len(new)}),
             kwargs={"settings": settings, "photo_set": photo_set, "extend": Path(chunk.alignment_dir)},
+            live=self.viewport.show_live_alignment if self._show_while_building() else None,
         )
 
     def _align_estimate_parts(self, chunk, settings: sfm.AlignmentSettings, photo_set_id: str) -> dict[str, float]:
@@ -1713,6 +1715,11 @@ class MainWindow(QMainWindow):
                                                                          photos_box.currentData()), form)
         live.label.setMinimumWidth(420)
         live.per_item(accuracy_box, pairing_box, mapper_box, photos_box).watch(features_box).update()
+        watch = self._show_while_building_box(
+            dialog, "cameras and points appear in the 3D view as each photo is added (incremental method)")
+        mapper_box.currentIndexChanged.connect(lambda: watch.setEnabled(mapper_box.currentData() != "Global"))
+        watch.setEnabled(mapper_box.currentData() != "Global")
+        form.addRow("", watch)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog

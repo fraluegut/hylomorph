@@ -159,6 +159,57 @@ class AlignmentResult:
     camera_poses: list[CameraPose] = field(default_factory=list)
 
 
+#: Seconds between the pictures of an alignment in progress.
+PREVIEW_EVERY = 1.0
+#: About this many snapshots of the model over a whole alignment.
+PREVIEW_SNAPSHOTS = 60
+
+
+@dataclass
+class LiveAlignment:
+    """The model so far, while the mapper adds photos."""
+
+    cloud: SparsePointCloud
+    poses: list[CameraPose]
+    registered: int
+    total: int
+
+
+class _LiveMapping:
+    """The mapper writes a snapshot of its model every `every` photos
+    it adds (the model itself is out of reach from Python while it runs:
+    the binding that would expose it keeps the interpreter locked);
+    after each photo, the newest snapshot not yet sent is read and sent,
+    at most every PREVIEW_EVERY seconds."""
+
+    def __init__(self, folder: Path, total: int, send: Callable[[LiveAlignment], None]) -> None:
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.total = total
+        self.every = max(1, total // PREVIEW_SNAPSHOTS)
+        self.send = send
+        self.last = 0.0
+        self.sent: str | None = None
+
+    def __call__(self) -> None:
+        if time.monotonic() - self.last < PREVIEW_EVERY:
+            return
+        snapshots = sorted(p for p in self.folder.iterdir() if p.is_dir())
+        if not snapshots or snapshots[-1].name == self.sent:
+            return
+        import pycolmap
+
+        newest = snapshots[-1]
+        try:
+            model = pycolmap.Reconstruction(str(newest))
+        except Exception:  # noqa: BLE001 - a snapshot that cannot be read is skipped
+            return
+        self.sent, self.last = newest.name, time.monotonic()
+        for old in snapshots[:-1]:
+            shutil.rmtree(old, ignore_errors=True)
+        self.send(LiveAlignment(_points_of(model), _camera_poses(model), model.num_reg_images(), self.total))
+
+
 def _points_of(reconstruction) -> SparsePointCloud:
     items = list(reconstruction.points3D.items())
     return SparsePointCloud(
@@ -346,6 +397,7 @@ def align_photos(
     photo_set: PhotoSet | None = None,
     cancel_token: CancelToken | None = None,
     extend: Path | None = None,
+    preview: Callable[[LiveAlignment], None] | None = None,
 ) -> AlignmentResult:
     """Run COLMAP feature extraction, matching and SfM.
 
@@ -364,6 +416,9 @@ def align_photos(
     in place. If given, `progress` is called with a short human-readable
     message before each stage — this function does not log on its own so
     it stays usable from both the GUI and a future CLI.
+
+    `preview`: called about every PREVIEW_EVERY seconds while the
+    incremental mapper adds photos, with the model so far (LiveAlignment).
     """
     report = progress or (lambda _msg: None)
     settings = settings or AlignmentSettings()
@@ -543,10 +598,18 @@ def align_photos(
             # the cameras already aligned stay where they are: the frame,
             # region, scale and markers of the alignment stay valid
             mapper_options.fix_existing_frames = True
-        reconstructions = pycolmap.incremental_mapping(
-            database_path, image_dir, sparse_path, options=mapper_options, input_path=previous_model or "",
-            cancellation_token=colmap_token(cancel_token)
-        )
+        watch = _LiveMapping(workspace_dir / "snapshots", total, preview) if preview is not None else None
+        if watch is not None:
+            mapper_options.snapshot_path = str(watch.folder)
+            mapper_options.snapshot_frames_freq = watch.every
+        try:
+            reconstructions = pycolmap.incremental_mapping(
+                database_path, image_dir, sparse_path, options=mapper_options, input_path=previous_model or "",
+                next_image_callback=watch, cancellation_token=colmap_token(cancel_token)
+            )
+        finally:
+            if watch is not None:
+                shutil.rmtree(watch.folder, ignore_errors=True)
     check(cancel_token)
     report(f"Structure-from-Motion done ({time.monotonic() - map_start:.0f}s elapsed).")
 

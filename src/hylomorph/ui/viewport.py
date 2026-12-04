@@ -216,6 +216,10 @@ class Viewport(QWidget):
         self.display_mode = "tie_points"
         self.displayed_cloud_kind: str | None = None
         self._last_refresh: tuple = (None, None, None, None)
+        #: What a stage in progress is drawing ("alignment"; live splats
+        #: are told by _splat_path), None when nothing is.
+        self._live: str | None = None
+        self._live_fits, self._live_spread = 0, 0.0
         self._camera_poses: list[CameraPose] = []
         self._image_paths: dict[str, Path] = {}
         self._thumb_cache: dict[str, np.ndarray] = {}
@@ -319,6 +323,8 @@ class Viewport(QWidget):
         camera_poses: list[CameraPose] | None = None,
     ) -> None:
         self._last_refresh = (chunk, sparse_cloud, dense_cloud, camera_poses)
+        if self._live == "alignment":
+            self._live = None  # the chunk's own state replaces the alignment in progress
         if chunk is None:
             self._stack.setCurrentWidget(self.caption)
             self.caption.setText("No chunk loaded")
@@ -641,9 +647,54 @@ class Viewport(QWidget):
         self._apply_model_transform()
         self.gl_view.update()
 
+    def show_live_alignment(self, live) -> None:
+        """Draw an alignment in progress (sfm.LiveAlignment): its points
+        and cameras so far, without the region (it belongs to the chunk's
+        last alignment). The view is framed on the cameras and the bulk of
+        the points, again only when the model has outgrown it."""
+        if self._last_refresh is None or self._last_refresh[0] is None or len(live.cloud) == 0:
+            return
+        if self._live != "alignment":
+            self._live, self._live_fits, self._live_spread = "alignment", 0, 0.0
+        self._hide_splats()
+        self._camera_poses = list(live.poses)
+        self._source_mesh_path = self._source_texture_dir = None
+        self._source_cloud = live.cloud
+        self._region_center = self._region_half = None
+        # the mapper's own frame: the last alignment's placement does not apply
+        self._model_rotation, self._model_translation = np.eye(3), np.zeros(3)
+        self.displayed_cloud_kind = None
+        shown, self.show_region = self.show_region, False
+        blocked = self.blockSignals(True)  # nothing drawn here is the chunk's: no region or ground edits
+        try:
+            self._render_geometry(key=self._fitted_key)
+        finally:
+            self.show_region = shown
+            self.blockSignals(blocked)
+        # Sparse clouds carry far-off points, and the mapper rescales its
+        # model as it grows: frame the cameras and most of the points.
+        centres = self._to_model(np.array([p.center for p in live.poses], np.float32)) if live.poses else None
+        bulk = np.linalg.norm(self._to_model(np.asarray(live.cloud.xyz, np.float32)), axis=1)
+        spread = max(float(np.percentile(bulk, 75)),
+                     float(np.linalg.norm(centres, axis=1).max()) if centres is not None else 0.0, 1e-3)
+        self._spread = spread
+        if self._grid is not None:
+            self._grid.setSize(spread * 4, spread * 4)
+            self._grid.setSpacing(spread / 5, spread / 5)
+        if spread > 1.5 * self._live_spread or spread < self._live_spread / 3:
+            self._live_fits += 1
+            self._live_spread = spread
+            self._fitted_key = ("live alignment", self._live_fits)
+            self.gl_view.setCameraPosition(pos=Vector(0, 0, 0), distance=self._fitting_distance())
+
     def end_live(self) -> None:
-        """A live training is over: let go of its tensors and show the
-        chunk as it is again."""
+        """A live stage is over: let go of what it drew (and of a
+        training's tensors) and show the chunk as it is again."""
+        if self._live == "alignment":
+            self._live = None
+            if self._last_refresh is not None:
+                self.refresh(*self._last_refresh)
+            return
         if self._splat_path != self.LIVE:
             return
         if self._splat_item is not None:
