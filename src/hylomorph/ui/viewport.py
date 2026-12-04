@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QLabel, QMenu, QRubberBand, QStackedLayout, QWidge
 
 from hylomorph.core.chunk import Chunk, ReconstructionStatus
 from hylomorph.engines.colmap.sfm import CameraPose, SparsePointCloud, staged_names
+from hylomorph.reconstruction.video import VIDEO_SUFFIXES
 from hylomorph.ui import lighting, thumbnails
 from hylomorph.ui.textured_mesh_item import GLTexturedMeshItem
 
@@ -2060,7 +2061,7 @@ class Viewport(QWidget):
         paths = [
             Path(url.toLocalFile())
             for url in event.mimeData().urls()
-            if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES
+            if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES | VIDEO_SUFFIXES
         ]
         if not paths:
             return

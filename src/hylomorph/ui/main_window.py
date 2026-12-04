@@ -191,7 +191,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.viewport = Viewport()
-        self.viewport.files_dropped.connect(self._import_photo_paths)
+        self.viewport.files_dropped.connect(self._import_dropped)
         self.viewport.points_delete_requested.connect(self._delete_points)
         self.viewport.region_changed.connect(self._on_region_changed)
         self.viewport.ground_changed.connect(self._on_ground_changed)
@@ -1335,15 +1335,22 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
-        paths = [
-            Path(url.toLocalFile())
-            for url in event.mimeData().urls()
-            if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in self.IMAGE_SUFFIXES
-        ]
-        if not paths:
-            return
-        event.acceptProposedAction()
-        self._import_photo_paths(paths)
+        dropped = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        self._import_dropped(dropped)
+        if dropped:
+            event.acceptProposedAction()
+
+    def _import_dropped(self, dropped: list[Path]) -> None:
+        """Photos dropped are added; a video dropped is imported (its
+        keyframes), one at a time."""
+        from hylomorph.reconstruction.video import VIDEO_SUFFIXES
+
+        photos = [p for p in dropped if p.suffix.lower() in self.IMAGE_SUFFIXES]
+        videos = [p for p in dropped if p.suffix.lower() in VIDEO_SUFFIXES]
+        if photos:
+            self._import_photo_paths(photos)
+        elif videos:
+            self._import_video(videos[0])
 
     def _run_stage(
         self,
@@ -4245,17 +4252,18 @@ class MainWindow(QMainWindow):
 
     # -- video, cameras, brackets, panoramas ---------------------------------
 
-    def _import_video(self) -> None:
+    def _import_video(self, path: Path | None = None) -> None:
+        """Keyframes of a video as photos; asks for the video unless given
+        (dropped on the window)."""
         chunk = self.project.active_chunk if self.project else None
         if chunk is None:
             return
         from hylomorph.reconstruction import video
 
-        path_str, _ = QFileDialog.getOpenFileName(
-            self, "Import Video", "", "Video (" + " ".join(f"*{x}" for x in sorted(video.VIDEO_SUFFIXES)) + ")")
-        if not path_str:
+        if path is None:
+            path = pick_file(self, "Import Video", "Video", tuple(f"*{x}" for x in sorted(video.VIDEO_SUFFIXES)))
+        if path is None:
             return
-        path = Path(path_str)
         try:
             info = video.probe(path)
         except Exception as exc:  # noqa: BLE001 — any decoder problem is reported

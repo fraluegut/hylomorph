@@ -62,17 +62,26 @@ def _ps_quote(text: str) -> str:
 def _run_powershell(script: str) -> list[str] | None:
     """Run a PowerShell script on the Windows side and return its output
     lines, or None if PowerShell could not run. Waits in a local event
-    loop so the app keeps repainting while the Windows dialog is open."""
+    loop so the app keeps repainting while the Windows dialog is open.
+
+    The script's dialog is shown with `$owner`: an invisible top-most
+    window where the mouse is (the user has just clicked in the app), so
+    the dialog opens in front, on the app's screen. (The app's own WSLg
+    window is not used as owner: Windows would disable it while the
+    dialog is open, and leave it disabled if PowerShell were killed.)
+    """
     exe = _powershell()
     if exe is None:
         return None
     prelude = (
         "$ProgressPreference = 'SilentlyContinue'\n"
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
-        "Add-Type -AssemblyName System.Windows.Forms\n"
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing\n"
         "[System.Windows.Forms.Application]::EnableVisualStyles()\n"
-        # An invisible top-most owner keeps the dialog in front of the WSL window.
-        "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false}\n"
+        "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false; "
+        "FormBorderStyle='None'; Opacity=0; StartPosition='Manual'; "
+        "Size=(New-Object System.Drawing.Size 1,1); Location=[System.Windows.Forms.Cursor]::Position}\n"
+        "$owner.Show()\n"
     )
     encoded = base64.b64encode((prelude + script).encode("utf-16-le")).decode("ascii")
 
@@ -87,6 +96,11 @@ def _run_powershell(script: str) -> list[str] | None:
         logger.warning("Could not start powershell.exe for the Windows file dialog")
         return None
     loop.exec()
+    if process.state() != QProcess.ProcessState.NotRunning:
+        # the app is quitting: do not leave the Windows dialog behind
+        process.kill()
+        process.waitForFinished(2000)
+        return None
     if process.exitStatus() != QProcess.ExitStatus.NormalExit or process.exitCode() != 0:
         error = bytes(process.readAllStandardError().data()).decode("utf-8", "replace").strip()
         logger.warning("Windows file dialog failed: %s", error[:300])
