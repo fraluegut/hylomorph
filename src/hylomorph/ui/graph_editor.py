@@ -103,7 +103,7 @@ TYPE_COLOURS = {
 }
 #: Node categories: header colour and the Add Node submenu.
 CATEGORIES: dict[str, tuple[QColor, tuple[str, ...]]] = {
-    "Input": (QColor("#4f5d6e"), ("Photos", "Photo Copy")),
+    "Input": (QColor("#4f5d6e"), ("Photos", "Photo Copy", "Enhance Photos")),
     "Alignment": (QColor("#5e4596"), ("Align Photos", "Set Scale")),
     "Dense": (QColor("#25609a"), ("Build Dense Cloud", "Analyse Precision")),
     "Mesh": (QColor("#a2541b"), ("Build Model", "Clean Model", "Refine Mesh")),

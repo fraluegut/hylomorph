@@ -415,6 +415,55 @@ Needs an NVIDIA GPU, `uv sync --extra splats` and the CUDA toolkit
 then cached). On WSL: `sudo apt install cuda-toolkit-12-8` from NVIDIA's
 `wsl-ubuntu` repository.
 
+## Enhance Photos (AI)
+
+*Workflow > Enhance Photos (AI)…* makes a new set of the photos (the
+originals are never changed, the EXIF is kept), in one of two branches:
+
+- **Geometric**, used by the next Align Photos and the dense cloud: only
+  steps that do not invent detail are offered: evening out exposure and
+  colour across the photos (a gain per photo, in linear light, to the
+  set's median), lifting dark photos (CLAHE on lightness) and denoising.
+- **Visual**, used only by Build Texture: anything, including deblurring
+  and super-resolution ×2 / ×4. Build Texture scales the cameras to the
+  bigger photos; its dialog chooses which photos to use.
+
+A network that invents detail invents it differently in each photo, and
+those differences become false matches and false geometry; hence the two
+branches. The geometric branch can be forced to use the risky steps, to
+test them.
+
+Networks (weights downloaded once from their authors' GitHub releases
+into `~/.cache/hylomorph/models`, each under its own licence): SCUNet
+(Apache-2.0) and Restormer (MIT) for real noise, Restormer for motion or
+defocus blur, Real-ESRGAN ×2 / ×4 (BSD-3-Clause) and SwinIR ×4
+(Apache-2.0). Big photos are processed in overlapping tiles, so any size
+fits the GPU. The dialog previews the steps on a crop of one photo.
+
+When the chunk is aligned, the result is **checked against the
+alignment**: for pairs of photos that see the same points, SIFT matches
+on the originals and on the enhanced photos are compared with the
+epipolar geometry of the known cameras. Fewer matches that agree means
+the enhancement made the photos disagree (`enhancement.json` in the set's
+folder keeps the numbers, models and licences).
+
+*Tools > Compare Enhancements…* is the experiment: the same photos
+reconstructed once per variant (A control, B denoise, C deblur,
+D super-resolution ×2, E ×4, F illumination, G a combination), all from
+the same work size and with the same alignment (and dense) settings. Per
+variant: features, verified matches, cameras aligned, reprojection
+error, tie points, track length, dense points, times and GPU memory of
+the enhancement; and against the control's cloud, or an independent
+reference in the same coordinates, the Chamfer distance, RMSE,
+completeness and accuracy (each variant brought onto the control by a
+similarity on the camera centres). Written as CSV and JSON. More points
+is not more accuracy: only the distances to an independent reference say
+that.
+
+Needs `uv sync --extra ai` (PyTorch, spandrel) and, for the check,
+`--extra vision` (OpenCV). It is a node of the graph, a batch job and
+the `enhance` step of the command line.
+
 ## Photometric stereo
 
 *Workflow > Photometric Stereo…* gives the fine shape of a surface (a
@@ -929,7 +978,7 @@ uv sync --extra colmap        # Align Photos (CPU, any platform)
 uv sync --extra colmap-cuda   # also Build Point Cloud (needs an NVIDIA GPU;
                                # conflicts with the colmap extra — pick one)
 uv sync --extra mesh          # also Build Model (Open3D, CPU, any platform)
-uv sync --extra ai            # also Detect Materials (PyTorch CUDA + transformers, ~3 GB)
+uv sync --extra ai            # also Detect Materials and Enhance Photos (PyTorch CUDA, ~3 GB)
 uv sync --extra vision        # video import, exposure brackets, panoramas, calibration,
                               # markers (OpenCV + its own ffmpeg)
 ```

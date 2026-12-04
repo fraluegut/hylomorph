@@ -48,6 +48,16 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   graph node, batch job and `splats` command-line step; shown in the 3D
   view rendered from the view's camera; Fly Mode (WASD); export to .ply
   and .splat.
+- Enhance Photos (AI): a new photo set in a geometric branch (exposure and
+  colour evened out, low light, denoise: SCUNet / Restormer) used by the
+  alignment, or a visual branch (also deblur: Restormer; super-resolution:
+  Real-ESRGAN ×2 / ×4, SwinIR ×4) used only by the texture, with cameras
+  scaled to upscaled photos. Tiled, any photo size; preview; checked
+  against the alignment (SIFT matches vs. the known epipolar geometry).
+  Graph node, batch job, `enhance` command-line step.
+- Compare Enhancements: variants A–G reconstructed with the same settings;
+  cameras aligned, reprojection error, matches, points, Chamfer / RMSE /
+  completeness against the control or an independent reference; CSV/JSON.
 - Photometric stereo: normal map, albedo and height map from photos under
   known lights (light file or chrome sphere).
 

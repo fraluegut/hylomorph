@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from hylomorph.engines.colmap import mvs, sfm
-from hylomorph.reconstruction import mapping, meshing, refine_mesh, retopology, splats, texturing
+from hylomorph.reconstruction import (
+    enhance,
+    mapping,
+    meshing,
+    refine_mesh,
+    retopology,
+    splats,
+    texturing,
+)
 
 
 @dataclass(frozen=True)
@@ -86,6 +94,12 @@ JOB_TYPES: dict[str, JobType] = {
                 help="Image with no perspective from a side (Top = map) on the DEM, the model, the dense cloud "
                      "or a plane; a new one each run; resolution 0 = automatic"),
         JobType("Analyse Precision", None, help="Precision map of the dense cloud"),
+        JobType("Enhance Photos", enhance.EnhanceSettings,
+                {"branch": enhance.BRANCHES, "denoise": ("", *enhance.models_for("denoise")),
+                 "deblur": ("", *enhance.models_for("deblur")),
+                 "super_resolution": ("", *enhance.models_for("super_resolution"))},
+                help="A new photo set: geometric (used by the next alignment) or visual (used by the texture); "
+                     "checked against the alignment when there is one"),
         JobType("Photo Copy", None, extra={"max_size": 2000},
                 help="Align from reduced copies of the photos (longest side in pixels; -1 = the originals)"),
         JobType("Set Scale", None, extra={"metres_per_unit": 1.0}, help="Metres per model unit"),

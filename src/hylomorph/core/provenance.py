@@ -51,6 +51,7 @@ ENGINES: dict[str, tuple[str, str | None]] = {
     "Build DEM": ("Hylomorph DEM", None),
     "Build Orthomosaic": ("Hylomorph orthomosaic", None),
     "Analyse Precision": ("Hylomorph precision map", None),
+    "Enhance Photos": ("Hylomorph enhancement (SCUNet, Restormer, Real-ESRGAN, SwinIR via spandrel)", "spandrel"),
     "Photo Copy": ("Hylomorph photo copies (Pillow JPEG)", "pillow"),
     "Set Scale": ("Scale", None),
 }

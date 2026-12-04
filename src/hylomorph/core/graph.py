@@ -34,6 +34,7 @@ FORMAT = "hylomorph-graph"
 PORTS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "Photos": ((), "photos"),
     "Photo Copy": (("photos",), "photos"),
+    "Enhance Photos": (("photos",), "photos"),
     "Align Photos": (("photos",), "sparse"),
     "Set Scale": (("sparse",), "sparse"),
     "Build Dense Cloud": (("sparse",), "dense"),
@@ -79,6 +80,7 @@ KEY_METRICS: dict[str, tuple[str, ...]] = {
     "Analyse Precision": ("median_precision",),
     "Build Gaussian Splats": ("gaussian_count", "psnr"),
     "Photo Copy": ("max_size",),
+    "Enhance Photos": ("photos", "peak_vram_mb"),
     "Set Scale": ("metres_per_unit",),
 }
 

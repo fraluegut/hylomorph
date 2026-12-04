@@ -63,6 +63,7 @@ from hylomorph.engines.colmap.mvs import DenseResult
 from hylomorph.engines.colmap.sfm import AlignmentResult, CameraPose, SparsePointCloud
 from hylomorph.reconstruction import (
     cleaning,
+    enhance,
     export,
     mapping,
     masks,
@@ -458,6 +459,14 @@ class MainWindow(QMainWindow):
             "Add Photos to Alignment…", self._extend_alignment,
             tip="Align only the photos added since the last alignment, into it: the cameras already aligned "
                 "stay where they are, so the region, scale and markers stay valid")
+        self.act_enhance = make(
+            "Enhance Photos (AI)…", self._enhance_photos,
+            tip="A new set of the photos with exposure evened out, noise removed, or (for the texture only) "
+                "deblurred and upscaled; checked against the alignment")
+        self.act_compare_enhancements = make(
+            "Compare Enhancements…", self._compare_enhancements,
+            tip="Reconstruct the photos once per enhancement with the same settings and compare cameras aligned, "
+                "reprojection error, points and distances to the control or a reference")
         self.act_build_dense = make("Build Dense Cloud…", self._build_dense_cloud, "point_cloud")
         self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
         self.act_build_texture = make("Build Texture…", self._build_texture, "build_texture")
@@ -792,6 +801,7 @@ class MainWindow(QMainWindow):
         workflow_menu = menubar.addMenu("&Workflow")
         workflow_menu.addActions([self.act_import_photos, self.act_add_folder, self.act_import_video])
         workflow_menu.addSeparator()
+        workflow_menu.addAction(self.act_enhance)
         # Processing order: tie points -> dense cloud -> model -> texture.
         workflow_menu.addActions([self.act_align, self.act_extend_alignment, self.act_build_dense,
                                   self.act_build_mesh, self.act_clean_model, self.act_build_texture,
@@ -835,7 +845,7 @@ class MainWindow(QMainWindow):
         masks_menu = tools_menu.addMenu("Masks")
         masks_menu.addActions([self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks])
         tools_menu.addSeparator()
-        tools_menu.addActions([self.act_photo_copies, self.act_merge_brackets, self.act_free_space])
+        tools_menu.addActions([self.act_photo_copies, self.act_enhance, self.act_compare_enhancements, self.act_merge_brackets, self.act_free_space])
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_calibrate_lens, self.act_detect_targets, self.act_print_targets])
         tools_menu.addSeparator()
@@ -1773,6 +1783,85 @@ class MainWindow(QMainWindow):
             self._refresh_all()
         elif kind == "create":
             self._create_photo_copy(int(value))
+
+    def _enhance_photos(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        from hylomorph.ui.enhance_dialog import EnhanceDialog
+
+        chunk = self.project.active_chunk
+        if chunk.photo_count == 0:
+            self._notice("Enhance Photos", "Import photos first.")
+            return
+        settings, check = self._preset("Enhance Photos"), True
+        if settings is None:
+            dialog = EnhanceDialog(chunk, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            settings, check = dialog.settings(), dialog.check.isChecked()
+        self._run_stage(
+            f"Enhancing {chunk.photo_count} photos ({settings.branch})",
+            enhance.enhance_and_check,
+            (chunk, self.project.processing_dir / "photo_sets" / chunk.id),
+            self._on_photos_enhanced,
+            step=("Enhance Photos", settings, {"photos": "originals"}),
+            kwargs={"settings": settings, "check_consistency": check},
+        )
+
+    def _on_photos_enhanced(self, result) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        photo_set = result.photo_set
+        chunk.photo_sets[photo_set.id] = photo_set
+        if photo_set.branch == "visual":
+            chunk.texture_photo_set = photo_set.id
+            use = "Build Texture will use them; the alignment and the dense cloud keep their photos."
+        else:
+            chunk.active_photo_set = photo_set.id
+            use = "The next Align Photos will use them (Tools > Photo Copies switches back)."
+        self._commit(f"Enhance Photos ({photo_set.label})")
+        self._refresh_all()
+        checked = f"\n\nConsistency: {enhance.describe(result.consistency)}" if result.consistency else ""
+        self.console_panel.append_stage(f"Enhanced photos: {photo_set.label}. {use}{checked.strip()}")
+        if self._batch is not None:
+            return
+        QMessageBox.information(
+            self, "Enhance Photos",
+            f"{result.photos} photos enhanced in {format_duration(result.seconds)} "
+            f"({format_bytes(photo_set.total_bytes)}"
+            + (f", up to {result.peak_vram_mb:,.0f} MB of GPU memory" if result.peak_vram_mb else "")
+            + f").\n{use}{checked}\n\nReport: {result.report_path}",
+        )
+
+    def _compare_enhancements(self) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        from hylomorph.reconstruction import enhance_benchmark
+        from hylomorph.ui.enhance_dialog import BenchmarkDialog
+
+        chunk = self.project.active_chunk
+        if chunk.photo_count < 3:
+            self._notice("Compare Enhancements", "Import the photos first.")
+            return
+        dialog = BenchmarkDialog(chunk, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        settings = dialog.settings()
+        self._run_stage(
+            f"Comparing {len(settings.variants)} enhancement(s) on {chunk.name}",
+            enhance_benchmark.run,
+            (chunk, self.project.processing_dir / "benchmarks" / chunk.id),
+            self._on_enhancements_compared,
+            kwargs={"settings": settings},
+        )
+
+    def _on_enhancements_compared(self, result) -> None:
+        from hylomorph.ui.enhance_dialog import BenchmarkResultDialog
+
+        self.console_panel.append_stage(f"Enhancement comparison written to {result.csv_path}")
+        if self._batch is None:
+            BenchmarkResultDialog(result, self).exec()
 
     def _create_photo_copy(self, max_size: int) -> None:
         chunk = self.project.active_chunk
@@ -2878,17 +2967,28 @@ class MainWindow(QMainWindow):
         settings = self._preset("Build Texture") or self._ask_texture_settings(chunk)
         if settings is None:
             return
+        model_dir, image_dir = Path(chunk.sparse_model_dir or ""), Path(chunk.alignment_image_dir or "")
+        # The dense cloud's undistorted photos when there are some;
+        # otherwise one shared set per alignment.
+        views_dir = Path(chunk.dense_dir) if chunk.dense_dir else Path(chunk.alignment_dir or "") / "texture_views"
+        texture_set = chunk.photo_sets.get(chunk.texture_photo_set or "")
+        if texture_set is not None:
+            try:
+                model_dir, image_dir, views_dir = enhance.texture_sources(
+                    model_dir, Path(texture_set.directory), Path(chunk.alignment_dir or texture_set.directory)
+                    / f"texture_{texture_set.id}")
+            except (FileNotFoundError, ValueError) as error:
+                self._notice("Build Texture", f"The photos '{texture_set.label}' cannot be used: {error}")
+                return
         self._run_stage(
             f"Building texture for {chunk.name}",
             texturing.build_texture,
             (
                 chunk,
                 Path(chunk.mesh_path),
-                Path(chunk.sparse_model_dir or ""),
-                Path(chunk.alignment_image_dir or ""),
-                # The dense cloud's undistorted photos when there are some;
-                # otherwise one shared set per alignment.
-                Path(chunk.dense_dir) if chunk.dense_dir else Path(chunk.alignment_dir or "") / "texture_views",
+                model_dir,
+                image_dir,
+                views_dir,
                 self.project.processing_dir / "textures" / chunk.id / self._version_name("texture"),
             ),
             self._on_texture_succeeded,
@@ -2955,6 +3055,16 @@ class MainWindow(QMainWindow):
             "so the texture looks like one photo instead of a patchwork."
         )
         form.addRow("Colour correction:", color_box)
+        photos_box = QComboBox(dialog)
+        photos_box.addItem("The alignment's photos", "")
+        for photo_set in chunk.photo_sets.values():
+            if photo_set.kind == "enhanced":
+                photos_box.addItem(photo_set.label, photo_set.id)
+        photos_box.setCurrentIndex(max(photos_box.findData(chunk.texture_photo_set or ""), 0))
+        photos_box.setToolTip("An enhanced set (Enhance Photos, visual branch) gives the texture its detail; "
+                              "the cameras are scaled to match upscaled photos")
+        if photos_box.count() > 1:
+            form.addRow("Photos:", photos_box)
         estimate_label = QLabel(dialog)
 
         def update_estimate() -> None:
@@ -2980,6 +3090,7 @@ class MainWindow(QMainWindow):
         form.addRow(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
+        chunk.texture_photo_set = photos_box.currentData() or None
         return texturing.TextureSettings(
             texture_size=int(size_box.currentData()),
             color_correction=color_box.isChecked(),
@@ -3026,6 +3137,9 @@ class MainWindow(QMainWindow):
             else "Requires pycolmap — install with: pip install hylomorph[colmap]"
         )
 
+        has_photos = chunk is not None and chunk.photo_count > 0
+        self.act_enhance.setEnabled(has_photos)
+        self.act_compare_enhancements.setEnabled(has_photos and sfm.is_available())
         sparse_built = chunk is not None and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
         self.act_extend_alignment.setEnabled(
             sfm.is_available() and sparse_built and bool(chunk.alignment_dir)
@@ -3247,6 +3361,7 @@ class MainWindow(QMainWindow):
             "Refine Mesh": self._refine_mesh,
             "Build Texture": self._build_texture,
             "Build Gaussian Splats": self._build_splats,
+            "Enhance Photos": self._enhance_photos,
             "Build DEM": self._build_dem,
             "Build Orthomosaic": self._build_orthomosaic,
             "Analyse Precision": self._analyse_precision,

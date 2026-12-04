@@ -59,6 +59,12 @@ class PhotoSet(BaseModel):
     total_bytes: int = 0
     #: Image id -> file name inside `directory`.
     files: dict[str, str] = Field(default_factory=dict)
+    #: "copy" (reduced / recompressed) or "enhanced" (Enhance Photos).
+    kind: str = "copy"
+    #: Enhanced sets: "geometric" (for alignment and dense cloud) or
+    #: "visual" (for the texture only), and the operations applied.
+    branch: str = ""
+    operations: list[str] = Field(default_factory=list)
 
 
 class Chunk(BaseModel):
@@ -90,6 +96,9 @@ class Chunk(BaseModel):
     sparse_model_dir: str | None = None
     alignment_image_dir: str | None = None
     alignment_photo_set: str = ORIGINAL_PHOTO_SET
+    #: Photo set the texture is built from (None: the alignment's photos),
+    #: e.g. an enhanced, upscaled set from the visual branch.
+    texture_photo_set: str | None = None
 
     dense_cloud_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
     dense_point_count: int = 0

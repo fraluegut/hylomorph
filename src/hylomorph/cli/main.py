@@ -35,6 +35,7 @@ STEPS = {
     "precision": "Analyse Precision",
     "cameras": "Export Cameras",
     "splats": "Build Gaussian Splats",
+    "enhance": "Enhance Photos",
 }
 DEFAULT_STEPS = "align,dense,model,texture"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
