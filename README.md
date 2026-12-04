@@ -1003,8 +1003,12 @@ dependency set. `uv run` executes inside that environment without needing
 to manually activate it (equivalent to `source .venv/bin/activate && hylomorph`).
 
 On Linux, `sh packaging/linux/install.sh` adds Hylomorph Studio to the
-applications menu with its icon (the launcher runs `hylomorph`, so it
-needs to be on the PATH, for example with `uv tool install .`). On
+applications menu with its icon; it runs this checkout's environment
+(or `hylomorph` on the PATH). **Under WSL** run it as root
+(`sudo sh packaging/linux/install.sh`): WSLg reads only
+`/usr/share/applications`, and then the Windows taskbar shows the
+Hylomorph icon instead of the penguin, and the Start menu gets a
+*Hylomorph Studio* entry. Restart the application to see the icon. On
 Windows the icon is `src/hylomorph/resources/branding/hylomorph.ico`.
 
 To enable the reconstruction stages (each menu entry is disabled with a
