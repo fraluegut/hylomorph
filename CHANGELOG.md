@@ -57,7 +57,8 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   Graph node, batch job, `enhance` command-line step.
 - Compare Enhancements: variants A–G reconstructed with the same settings;
   cameras aligned, reprojection error, matches, points, Chamfer / RMSE /
-  completeness against the control or an independent reference; CSV/JSON.
+  completeness against the control or an independent reference; each
+  variant aligned several times (median and range); CSV/JSON.
 - Photometric stereo: normal map, albedo and height map from photos under
   known lights (light file or chrome sphere).
 

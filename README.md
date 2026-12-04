@@ -456,7 +456,11 @@ error, tie points, track length, dense points, times and GPU memory of
 the enhancement; and against the control's cloud, or an independent
 reference in the same coordinates, the Chamfer distance, RMSE,
 completeness and accuracy (each variant brought onto the control by a
-similarity on the camera centres). Written as CSV and JSON. More points
+similarity on the camera centres). Each variant is aligned several times
+and the median run shown with the range: COLMAP can align half the
+photos on one run and all of them on the next, with the same photos, so
+one run says nothing about an enhancement; the verified matches do not
+vary and are the steadiest measure. Written as CSV and JSON. More points
 is not more accuracy: only the distances to an independent reference say
 that.
 

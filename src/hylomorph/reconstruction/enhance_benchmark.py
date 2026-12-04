@@ -25,6 +25,12 @@ reconstruction has its own scale and placement); an independent
 reference must already share the control's coordinates (markers or
 georeferencing).
 
+Each variant is aligned several times (`repeats`) and the median run is
+reported with the range: COLMAP's incremental mapper can register half
+the photos on one run and all of them on the next, with the same photos,
+so a single run says nothing about an enhancement. The verified matches
+do not vary between runs: the steadiest measure of what the photos give.
+
 More points is not more accuracy: only the distances to an independent
 reference say that.
 """
@@ -73,6 +79,10 @@ class BenchmarkSettings:
     reference: str = ""
     #: Completeness / accuracy threshold, as a share of the reference's size.
     threshold: float = 0.005
+    #: Alignments per variant: COLMAP's incremental mapper can register
+    #: very different numbers of photos from one run to the next on the
+    #: same photos (its starting pair), so one run proves nothing.
+    repeats: int = 3
 
 
 @dataclass
@@ -85,8 +95,14 @@ class VariantResult:
     align_seconds: float = 0.0
     features: int = 0
     verified_matches: int = 0
+    #: Median over the repeated alignments; the other numbers below are
+    #: from the median run (features and matches do not vary).
     cameras_aligned: int = 0
     cameras_total: int = 0
+    aligned_min: int = 0
+    aligned_max: int = 0
+    #: Cameras aligned in each run, e.g. "32 15 32".
+    aligned_runs: str = ""
     aligned_share: float = 0.0
     reprojection_error: float = 0.0
     tie_points: int = 0
@@ -244,9 +260,16 @@ def run(
             names = dict(photo_set.files) if photo_set is not None else staged_names(base)
             name_to_id = {name: image_id for image_id, name in names.items()}
             started = time.monotonic()
-            aligned = sfm.align_photos(base, directory / key / "alignment", staging, say, align, photo_set,
-                                       cancel_token)
-            out.align_seconds = round(time.monotonic() - started, 1)
+            runs = []
+            for r in range(max(1, s.repeats)):
+                say(f"Variant {key}: alignment {r + 1}/{max(1, s.repeats)}…")
+                runs.append(sfm.align_photos(base, directory / key / f"alignment_{r + 1}", staging, say, align,
+                                             photo_set, cancel_token))
+            out.align_seconds = round((time.monotonic() - started) / len(runs), 1)
+            counts = [run.cameras_aligned for run in runs]
+            aligned = sorted(runs, key=lambda run: run.cameras_aligned)[(len(runs) - 1) // 2]
+            out.aligned_runs = " ".join(str(c) for c in counts)
+            out.aligned_min, out.aligned_max = min(counts), max(counts)
             out.cameras_aligned, out.cameras_total = aligned.cameras_aligned, aligned.cameras_total
             out.aligned_share = aligned.cameras_aligned / max(aligned.cameras_total, 1)
             out.reprojection_error = aligned.mean_reprojection_error

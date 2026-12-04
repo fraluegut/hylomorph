@@ -223,6 +223,12 @@ class BenchmarkDialog(QDialog):
         self.accuracy.addItems(["Highest", "High", "Medium", "Low"])
         self.accuracy.setCurrentText("High")
         form.addRow("Alignment accuracy:", self.accuracy)
+        self.repeats = QSpinBox(self)
+        self.repeats.setRange(1, 10)
+        self.repeats.setValue(3)
+        self.repeats.setToolTip("COLMAP can align very different numbers of photos from one run to the next on "
+                                "the same photos: the median run is shown, with the range")
+        form.addRow("Alignments per variant:", self.repeats)
         self.dense = QComboBox(self)
         self.dense.addItem("None (tie points only)", "")
         for quality in mvs.QUALITY_PRESETS:
@@ -258,11 +264,13 @@ class BenchmarkDialog(QDialog):
             accuracy=self.accuracy.currentText(),
             dense_quality=str(self.dense.currentData()),
             reference=str(self.reference.property("path") or ""),
+            repeats=self.repeats.value(),
         )
 
 
 BENCHMARK_COLUMNS = (
     ("key", "", "{}"), ("label", "Variant", "{}"), ("aligned_share", "Aligned", "{:.0%}"),
+    ("aligned_runs", "Cameras per run", "{}"),
     ("reprojection_error", "Reproj. px", "{:.3f}"), ("features", "Features", "{:,}"),
     ("verified_matches", "Matches", "{:,}"), ("tie_points", "Tie points", "{:,}"),
     ("track_length", "Track", "{:.2f}"), ("dense_points", "Dense pts", "{:,}"),
