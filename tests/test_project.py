@@ -74,3 +74,44 @@ def test_open_corrupt_file_raises(tmp_path: Path) -> None:
     bad.write_text("{ not json")
     with pytest.raises(ProjectError):
         Project.open(bad)
+
+
+def test_links_follow_the_results_into_the_saved_project(tmp_path: Path) -> None:
+    """Photos gathered for COLMAP are links; those into the unsaved
+    session's scratch folder (video frames) move with it on the first save."""
+    project = Project.new()
+    scratch = project.processing_dir
+    frame = scratch / "video" / "c" / "f_000.jpg"
+    frame.parent.mkdir(parents=True)
+    frame.write_bytes(b"jpg")
+    outside = tmp_path / "photo.jpg"
+    outside.write_bytes(b"jpg")
+    staged = scratch / "images" / "c" / "original"
+    staged.mkdir(parents=True)
+    (staged / "f_000.jpg").symlink_to(frame)
+    (staged / "photo.jpg").symlink_to(outside)
+
+    project.save_as(tmp_path / "p.hyl")
+    moved = project.data_dir / "images" / "c" / "original"
+    assert (moved / "f_000.jpg").read_bytes() == b"jpg"
+    assert (moved / "f_000.jpg").readlink() == project.data_dir / "video" / "c" / "f_000.jpg"
+    assert (moved / "photo.jpg").readlink() == outside
+
+
+def test_open_repairs_links_left_into_a_gone_scratch_folder(tmp_path: Path) -> None:
+    import tempfile
+
+    project = Project.new()
+    project.save_as(tmp_path / "p.hyl")
+    frame = project.data_dir / "video" / "c" / "f_000.jpg"
+    frame.parent.mkdir(parents=True)
+    frame.write_bytes(b"jpg")
+    staged = project.data_dir / "images" / "c" / "original"
+    staged.mkdir(parents=True)
+    gone = Path(tempfile.gettempdir()) / "hylomorph_gone1234" / "video" / "c" / "f_000.jpg"
+    (staged / "f_000.jpg").symlink_to(gone)
+    (staged / "other.jpg").symlink_to(Path(tempfile.gettempdir()) / "hylomorph_gone1234" / "video" / "nope.jpg")
+
+    Project.open(tmp_path / "p.hyl")
+    assert (staged / "f_000.jpg").read_bytes() == b"jpg"
+    assert not (staged / "other.jpg").exists()  # nothing to point it at: left as it was

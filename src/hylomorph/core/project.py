@@ -83,6 +83,8 @@ class Project:
         project = cls(manifest, manifest_path=path)
         for chunk in manifest.chunks.values():
             chunk.migrate_legacy_paths(project.data_dir)
+        if project.data_dir.is_dir():
+            _repair_scratch_links(project.data_dir)
         saved = History.load(project.history_path)
         if saved is not None:
             project.history = saved
@@ -118,6 +120,7 @@ class Project:
 
         self.manifest = ProjectManifest.model_validate(repoint(self.manifest.model_dump(mode="json")))
         self.history.repoint(repoint)
+        _repoint_links(data_dir, old, new)
         self._scratch_dir = None
 
     def save(self) -> None:
@@ -192,3 +195,41 @@ class Project:
 
     def mark_dirty(self) -> None:
         self.dirty = True
+
+
+def _repoint_links(folder: Path, old: str, new: str) -> int:
+    """Symlinks under `folder` pointing into `old` (photos gathered for
+    COLMAP, video frames…) are pointed at the same place under `new`.
+    Returns how many were changed."""
+    changed = 0
+    for link in folder.rglob("*"):
+        if not link.is_symlink():
+            continue
+        target = str(link.readlink())
+        if target == old or target.startswith(old + "/"):
+            link.unlink()
+            link.symlink_to(new + target[len(old):])
+            changed += 1
+    return changed
+
+
+def _repair_scratch_links(data_dir: Path) -> int:
+    """Broken symlinks into a scratch folder of an unsaved session
+    (<temp>/hylomorph_XXXX/…), left by projects saved before their links
+    were repointed, are pointed at the same place in `data_dir`."""
+    prefix = str(Path(tempfile.gettempdir()) / "hylomorph_")
+    data_dir = data_dir.resolve()
+    repaired = 0
+    for link in data_dir.rglob("*"):
+        if not link.is_symlink() or link.exists():
+            continue
+        target = str(link.readlink())
+        if not target.startswith(prefix):
+            continue
+        rest = target[len(prefix):].partition("/")[2]
+        fixed = data_dir / rest
+        if rest and fixed.exists():
+            link.unlink()
+            link.symlink_to(fixed)
+            repaired += 1
+    return repaired

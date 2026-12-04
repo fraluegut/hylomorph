@@ -166,8 +166,17 @@ def dense_reconstruct(
     )
     check(cancel_token)
 
-    undistorted = sorted((dense_dir / "images").iterdir())
+    undistorted = sorted((dense_dir / "images").iterdir()) if (dense_dir / "images").is_dir() else []
     n_images = len(undistorted)
+    if n_images == 0:
+        chunk.dense_cloud_status = ReconstructionStatus.FAILED
+        missing = next((p for p in sorted(Path(image_dir).iterdir()) if not p.exists()), None) \
+            if Path(image_dir).is_dir() else None
+        raise ValueError(
+            "No photo could be read for dense stereo"
+            + (f" (e.g. {missing.name} is a link to {missing.readlink()}, which is gone)" if missing else
+               f" in {image_dir}")
+            + ". Run Align Photos again to gather the photos.")
     width, height = _image_size(undistorted[0]) if undistorted else (0, 0)
     units = work_units(preset, n_images, width, height)
     report(
@@ -211,7 +220,11 @@ def dense_reconstruct(
     if freed:
         report(f"Removed intermediate depth/normal maps ({freed / 1e9:.1f} GB) — the fused cloud is kept.")
 
-    point_cloud = read_ply_points(fused_path)
+    point_cloud = read_ply_points(fused_path) if fused_path.exists() else None
+    if point_cloud is None or len(point_cloud) == 0:
+        chunk.dense_cloud_status = ReconstructionStatus.FAILED
+        raise ValueError("Dense stereo fused no points: the photos matched too little depth. "
+                         "Try a higher quality, or check the alignment and the region.")
     chunk.dense_point_count = len(point_cloud)
     chunk.dense_cloud_status = ReconstructionStatus.BUILT
     report(f"Done: {len(point_cloud):,} dense points fused.")
