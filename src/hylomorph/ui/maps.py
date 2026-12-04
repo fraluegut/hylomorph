@@ -638,7 +638,8 @@ class OrthomosaicsDialog(QDialog):
     """The chunk's orthomosaics: open, export, rename, delete, build new.
     The callbacks belong to the main window, which owns the list."""
 
-    def __init__(self, parent: QWidget, entries, on_open, on_export, on_rename, on_delete, on_new, on_reveal) -> None:
+    def __init__(self, parent: QWidget, entries, on_open, on_export, on_rename, on_delete, on_new, on_reveal,
+                 on_drawing=None) -> None:
         from PySide6.QtWidgets import QAbstractItemView, QTreeWidget
 
         super().__init__(parent)
@@ -653,8 +654,11 @@ class OrthomosaicsDialog(QDialog):
         self.tree.itemSelectionChanged.connect(self._update_buttons)
         buttons = QHBoxLayout()
         self.actions: list[QPushButton] = []
-        for text, call in (("Open", on_open), ("Export…", on_export), ("Rename…", None), ("Show Folder", on_reveal),
-                           ("Delete", on_delete)):
+        calls = [("Open", on_open), ("Export…", on_export), ("Rename…", None), ("Show Folder", on_reveal),
+                 ("Delete", on_delete)]
+        if on_drawing is not None:
+            calls.insert(2, ("Technical Drawing…", on_drawing))
+        for text, call in calls:
             button = QPushButton(text, self)
             if text == "Rename…":
                 button.clicked.connect(lambda _c=False, f=on_rename: self._rename(f))
@@ -731,3 +735,125 @@ class OrthomosaicsDialog(QDialog):
         text, ok = QInputDialog.getText(self, "Rename", "Name:", text=entry.get("name", ""))
         if ok and text.strip():
             func(entry, text.strip())
+
+
+def ask_drawing_settings(parent: QWidget, title: str):
+    """Settings of a technical drawing, or None if cancelled."""
+    from PySide6.QtWidgets import QSpinBox
+
+    from hylomorph.reconstruction.drawing import DrawingSettings
+
+    d = DrawingSettings()
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Technical Drawing")
+    form = QFormLayout(dialog)
+    form.addRow(QLabel(f"From <b>{title}</b>: its lines and shadows, as an elevation is drawn by hand."))
+    lines = QCheckBox("Outline and steps (where one surface stands in front of another)")
+    lines.setChecked(d.lines)
+    creases = QCheckBox("Creases (where the surface turns: arrises, mouldings)")
+    creases.setChecked(d.creases)
+    shadows = QCheckBox("Shadows of the 45° light (as wide as the depth that casts them)")
+    shadows.setChecked(d.shadows)
+    light = QComboBox()
+    light.addItems(["upper left", "upper right"])
+    light.setCurrentText(d.light)
+    widths = []
+    for value in (d.outline_px, d.step_px, d.crease_px):
+        box = QSpinBox()
+        box.setRange(1, 9)
+        box.setValue(value)
+        box.setSuffix(" px")
+        widths.append(box)
+    for widget in (lines, creases, shadows):
+        form.addRow(widget)
+    form.addRow("Light from:", light)
+    form.addRow("Outline width:", widths[0])
+    form.addRow("Step width:", widths[1])
+    form.addRow("Crease width:", widths[2])
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return DrawingSettings(lines=lines.isChecked(), creases=creases.isChecked(), shadows=shadows.isChecked(),
+                           light=light.currentText(), outline_px=widths[0].value(), step_px=widths[1].value(),
+                           crease_px=widths[2].value())
+
+
+class DrawingViewer(QDialog):
+    """A technical drawing: on paper, over the photo, or the lines alone;
+    wheel to zoom, drag to pan."""
+
+    VIEWS = (("Drawing", "drawing.png"), ("Over the photo", "drawing_photo.png"), ("Lines", "lines.png"))
+
+    def __init__(self, parent: QWidget, folder: Path, title: str, on_reveal=None) -> None:
+        super().__init__(parent)
+        self.folder = Path(folder)
+        self.setWindowTitle(f"Technical Drawing — {title}")
+        self.resize(1200, 800)
+        self.scene = QGraphicsScene(self)
+        self.view = _ZoomView(self.scene)
+        self.item = self.scene.addPixmap(QPixmap())
+        self.item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        self.choice = QComboBox()
+        for name, file in self.VIEWS:
+            if (self.folder / file).is_file():
+                self.choice.addItem(name, file)
+        self.choice.currentIndexChanged.connect(self._show)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Show:"))
+        top.addWidget(self.choice)
+        top.addStretch(1)
+        fit = QPushButton("Fit")
+        fit.clicked.connect(self.fit)
+        top.addWidget(fit)
+        if on_reveal is not None:
+            reveal = QPushButton("Show Folder")
+            reveal.clicked.connect(lambda: on_reveal(self.folder))
+            top.addWidget(reveal)
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        top.addWidget(close)
+        note = QLabel("PNG files at the orthomosaic's scale, each with a world file (.pgw) for CAD and GIS.")
+        note.setStyleSheet("color: gray;")
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(self.view, 1)
+        layout.addWidget(note)
+        self._show()
+
+    def _show(self) -> None:
+        file = self.choice.currentData()
+        pixmap = QPixmap(str(self.folder / file)) if file else QPixmap()
+        if file == "lines.png" and not pixmap.isNull():  # ink on white, not on transparent
+            paper = QPixmap(pixmap.size())
+            paper.fill(Qt.GlobalColor.white)
+            painter = QPainter(paper)
+            painter.drawPixmap(0, 0, pixmap)
+            painter.end()
+            pixmap = paper
+        first = self.item.pixmap().isNull()
+        self.item.setPixmap(pixmap)
+        self.scene.setSceneRect(self.item.boundingRect())
+        if first:
+            self.fit()
+
+    def fit(self) -> None:
+        self.view.fitInView(self.item, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.fit()
+
+
+class _ZoomView(QGraphicsView):
+    def __init__(self, scene: QGraphicsScene) -> None:
+        super().__init__(scene)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        factor = 1.25 if event.angleDelta().y() > 0 else 0.8
+        self.scale(factor, factor)

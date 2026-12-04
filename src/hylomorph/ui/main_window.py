@@ -535,6 +535,10 @@ class MainWindow(QMainWindow):
         self.act_floor_plan = make("Sections…", self._show_sections,
                                    tip="Plans and sections: a cutting plane moved through the model, the cut "
                                        "drawn live (walls, doors, windows when recognised); export SVG / DXF")
+        self.act_technical_drawing = make(
+            "Technical Drawing…", lambda: self._technical_drawing(),
+            tip="An elevation drawn as by hand from an orthomosaic seen from a side: outline, steps and creases "
+                "of the model, and the shadows of the 45° light that explain its relief")
         self.act_orthomosaics = make("Orthomosaics…", self._show_orthomosaics,
                                      tip="The chunk's orthomosaics: open, export, rename, delete")
         self.act_graph = make("Processing Graph…", self._show_graph, shortcut="Ctrl+G",
@@ -916,7 +920,7 @@ class MainWindow(QMainWindow):
         tools_menu.addActions([self.act_measure, self.act_scale_gps, self.act_scale_measure])
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_clean, self.act_detect_surfaces, self.act_analyse_precision,
-                               self.act_floor_plan])
+                               self.act_floor_plan, self.act_technical_drawing])
         tools_menu.addSeparator()
         masks_menu = tools_menu.addMenu("Masks")
         masks_menu.addActions([self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks])
@@ -5697,11 +5701,55 @@ class MainWindow(QMainWindow):
         dialog = maps.OrthomosaicsDialog(
             self, self._ortho_entries(chunk), self._open_orthomosaic, self._export_orthomosaic,
             self._rename_orthomosaic, self._delete_orthomosaic, self._build_orthomosaic,
-            lambda entry: self._open_file(Path(entry["path"])))
+            lambda entry: self._open_file(Path(entry["path"])), self._technical_drawing)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.destroyed.connect(lambda *_a: setattr(self, "_orthos_dialog", None))
         self._orthos_dialog = dialog
         dialog.show()
+
+    def _technical_drawing(self, entry: dict | None = None) -> None:
+        """Lines and 45° shadows of an orthomosaic (the one given, the one
+        selected in Orthomosaics, else the newest seen from a side)."""
+        chunk = self.project.active_chunk if self.project else None
+        title = "Technical Drawing"
+        if chunk is None:
+            return
+        if entry is None:
+            entries = [e for e in self._ortho_entries(chunk) if Path(e.get("path", "")).is_dir()]
+            selected = self._orthos_dialog.selected() if self._orthos_dialog is not None else None
+            sides = [e for e in entries if e.get("view", "Top") != "Top"]
+            entry = selected or (sides or entries or [None])[-1]
+        if entry is None:
+            self._notice(title, "Build an orthomosaic first: stand in front of what to draw, then Build "
+                                "Orthomosaic… seen from the Current view, on the model.")
+            return
+        settings = maps.ask_drawing_settings(self, entry.get("name", "the orthomosaic"))
+        if settings is None:
+            return
+        from hylomorph.reconstruction import drawing
+
+        has_mesh = chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path) and \
+            Path(chunk.mesh_path).is_file()
+        dense = self._dense_clouds.get(chunk.id)
+        out = Path(entry["path"]) / self._version_name("drawing")
+        self._drawing_entry = entry
+        self._run_stage(
+            title, drawing.make_drawing, (Path(entry["path"]), out, settings), self._on_drawing_made,
+            kwargs={"mesh_path": Path(chunk.mesh_path) if has_mesh else None,
+                    "points": dense.xyz if dense is not None and not has_mesh else None},
+            estimate=("drawing", 3.0 + entry.get("width", 2000) * entry.get("height", 2000) * 1.5e-6),
+        )
+
+    def _on_drawing_made(self, result) -> None:
+        entry = getattr(self, "_drawing_entry", None) or {}
+        logger.info("Technical drawing: %s × %s px, depth from the %s, in %s", result.width, result.height,
+                    result.counts.get("depth_from"), result.out_dir)
+        self._after_stage = lambda: self._show_drawing(result.out_dir, entry.get("name", "Orthomosaic"))
+
+    def _show_drawing(self, folder: Path, title: str) -> None:
+        viewer = maps.DrawingViewer(self, folder, title, self._open_file)
+        viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        viewer.show()
 
     def _open_orthomosaic(self, entry: dict) -> None:
         path = Path(entry["path"])
