@@ -194,6 +194,7 @@ class MainWindow(QMainWindow):
         self.viewport.files_dropped.connect(self._import_files)
         self.viewport.points_delete_requested.connect(self._delete_points)
         self.viewport.region_changed.connect(self._on_region_changed)
+        self.viewport.region_remove_requested.connect(self._remove_region)
         self.viewport.ground_changed.connect(self._on_ground_changed)
         self.viewport.point_picked.connect(self._on_point_picked)
         self.viewport.point_painted.connect(self._on_point_painted)
@@ -725,8 +726,14 @@ class MainWindow(QMainWindow):
         for action in self.display_actions.values():
             display_group.addAction(action)
         self.display_actions["tie_points"].setChecked(True)
-        self.act_reset_region = make("Reset Region", self.viewport.reset_region,
-                                     tip="Fit the region to the reconstruction again")
+        self.act_reset_region = make("Fit Region to Main Body", self.viewport.reset_region,
+                                     tip="Fit the region to the bulk of the reconstruction, "
+                                         "leaving far-off stray points out")
+        self.act_fit_region_all = make("Fit Region to Everything", lambda: self.viewport.reset_region(everything=True),
+                                       tip="Fit the region around every point and the model: nothing left out")
+        self.act_remove_region = make("Remove Region", self._remove_region,
+                                      tip="No region: everything is shown and nothing is clipped "
+                                          "(Resize Region or a Fit brings one back)")
 
         self.act_zoom_in = make("Zoom In", lambda: self.viewport.zoom(0.8), "zoom_in", "+")
         self.act_zoom_out = make("Zoom Out", lambda: self.viewport.zoom(1.25), "zoom_out", "-")
@@ -867,7 +874,9 @@ class MainWindow(QMainWindow):
             [self.act_navigate, self.act_select_rect, self.act_move_region, self.act_pick_surface, self.act_measure]
         )
         model_menu.addSeparator()
-        model_menu.addActions([self.act_show_gimbal, self.act_show_region, self.act_reset_region])
+        model_menu.addActions([self.act_show_gimbal, self.act_show_region])
+        region_menu = model_menu.addMenu("Region")
+        region_menu.addActions([self.act_reset_region, self.act_fit_region_all, self.act_remove_region])
         model_menu.addSeparator()
         model_menu.addActions([self.act_clean, self.act_delete])
         model_menu.addSeparator()
@@ -1781,6 +1790,7 @@ class MainWindow(QMainWindow):
         # region and object orientation no longer mean anything in it.
         chunk.region_center = None
         chunk.region_size = None
+        chunk.region_removed = False
         chunk.model_rotation = [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
         chunk.model_translation = [0.0, 0.0, 0.0]
         chunk.texture_status = ReconstructionStatus.NOT_BUILT
@@ -2059,6 +2069,16 @@ class MainWindow(QMainWindow):
         self._commit("Define Ground Plane")
         self._refresh_all()
 
+    def _remove_region(self) -> None:
+        """No region box: nothing clipped, nothing fitted again on its own."""
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        chunk.region_center = chunk.region_size = None
+        chunk.region_removed = True
+        self._commit("Remove Region")
+        self._refresh_all()
+
     def _set_region_of_interest(self) -> None:
         """Numeric version of the region box (display space, aligned with
         the ground grid)."""
@@ -2108,6 +2128,7 @@ class MainWindow(QMainWindow):
         else:
             chunk.region_center = None
             chunk.region_size = None
+        chunk.region_removed = not enabled_box.isChecked()
         self._commit("Set Region of Interest")
         self._refresh_all()
 
@@ -5786,6 +5807,8 @@ class MainWindow(QMainWindow):
             return
         chunk = self.project.active_chunk
         chunk.region_center, chunk.region_size = region if region is not None else (None, None)
+        if region is not None:
+            chunk.region_removed = False
         self.project.mark_dirty()
         if not self._refreshing:  # an automatic fit while redrawing is not a user step
             self._commit("Edit Region")

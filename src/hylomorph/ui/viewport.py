@@ -147,6 +147,8 @@ class Viewport(QWidget):
     #: None whenever it changes from inside the viewport (resize, move or
     #: first-time fit), so the owner can persist it.
     region_changed = Signal(object)
+    #: Remove Region chosen in the context menu (the chunk's state is the window's).
+    region_remove_requested = Signal()
     #: The ground grid was dragged to a new height (display-space z).
     ground_changed = Signal(float)
     #: Pick Surface tool: index (in the displayed cloud) of the clicked point.
@@ -226,6 +228,8 @@ class Viewport(QWidget):
         self._thumb_cache: dict[str, np.ndarray] = {}
         self._region_center: np.ndarray | None = None  # display space
         self._region_half: np.ndarray | None = None
+        #: Removed by the user: not fitted again on its own.
+        self._region_removed = False
 
         # GL items. "Model items" get the object transform; the grid,
         # gimbal and region stay in display space.
@@ -339,6 +343,7 @@ class Viewport(QWidget):
         names = dict(photo_set.files) if photo_set is not None else staged_names(chunk)
         self._image_paths = {names[img.id]: img.path for img in chunk.images.values()}
         self._ground_level = float(chunk.ground_level)
+        self._region_removed = bool(chunk.region_removed)
         if chunk.region_center is not None and chunk.region_size is not None:
             self._region_center = np.asarray(chunk.region_center, dtype=np.float64)
             self._region_half = np.asarray(chunk.region_size, dtype=np.float64) / 2.0
@@ -405,7 +410,9 @@ class Viewport(QWidget):
         if region is not None:
             self.show_region = region
             if region and self._region_center is None:
+                self._region_removed = False  # asked for again
                 self._fit_region()
+                self._draw_geometry()
         self._update_cameras()
         self._update_gimbal()
         self._update_region()
@@ -449,9 +456,12 @@ class Viewport(QWidget):
     def delete_selection(self) -> None:
         self._delete_selected_points()
 
-    def reset_region(self) -> None:
+    def reset_region(self, everything: bool = False) -> None:
+        """Fit the region again: to the bulk of the model (far-off stray
+        points left out), or with `everything` to all of it."""
+        self._region_removed = False
         self._region_center = self._region_half = None
-        self._fit_region()
+        self._fit_region(everything=everything)
         self._draw_geometry()
         self._update_region()
 
@@ -523,7 +533,7 @@ class Viewport(QWidget):
         pts = self._model_points(mesh)
         self._spread = max(float(np.percentile(np.abs(pts), 98)) if pts is not None else 1.0, 1e-3)
 
-        if self.show_region and self._region_center is None:
+        if self.show_region and self._region_center is None and not self._region_removed:
             self._fit_region(mesh)
 
         self._draw_geometry(mesh)
@@ -1288,15 +1298,21 @@ class Viewport(QWidget):
 
     # --------------------------------------------------------------- region
 
-    def _fit_region(self, mesh: tuple | None = None) -> None:
+    def _fit_region(self, mesh: tuple | None = None, everything: bool = False) -> None:
         # Percentile bounds, not min/max: sparse clouds always carry a few
         # far-off outlier points that would make the initial box useless.
+        # `everything`: min/max, every point inside.
         pts = self._model_points(mesh)
         if pts is None:
             return
         pts = self._model_to_display(pts.astype(np.float64))
-        lo, hi = np.percentile(pts, 2, axis=0), np.percentile(pts, 98, axis=0)
-        self._region_center, self._region_half = (lo + hi) / 2.0, (hi - lo) * 0.55
+        if everything:
+            lo, hi = pts.min(axis=0), pts.max(axis=0)
+            margin = 0.51
+        else:
+            lo, hi = np.percentile(pts, 2, axis=0), np.percentile(pts, 98, axis=0)
+            margin = 0.55
+        self._region_center, self._region_half = (lo + hi) / 2.0, np.maximum((hi - lo) * margin, 1e-6)
         self._emit_region()
 
     def _emit_region(self) -> None:
@@ -1950,6 +1966,12 @@ class Viewport(QWidget):
         views = menu.addMenu("Predefined Views")
         for name in ("top", "bottom", "front", "back", "right", "left"):
             views.addAction(name.capitalize(), lambda n=name: self.set_view(n))
+        if self._model_points() is not None:
+            region = menu.addMenu("Region")
+            region.addAction("Fit to Main Body", self.reset_region)
+            region.addAction("Fit to Everything", lambda: self.reset_region(everything=True))
+            remove = region.addAction("Remove Region", self.region_remove_requested.emit)
+            remove.setEnabled(self._region_center is not None)
         menu.exec(self.gl_view.mapToGlobal(pos.toPoint()))
 
     def center_view(self, display_point: np.ndarray | None) -> None:

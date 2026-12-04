@@ -107,3 +107,37 @@ def test_add_photos_takes_a_video_too(qtbot, monkeypatch, tmp_path):
     window._import_files([photo, notes, clip])
     assert calls["photos"] == [[photo]] and calls["video"] == [clip, clip]
     assert "notes.txt" in window.statusBar().currentMessage()
+
+
+def test_region_removed_stays_removed_and_fits_to_everything(qtbot):
+    """Remove Region clips nothing and is not refitted on its own; Fit to
+    Everything takes in the stray points Fit to Main Body leaves out."""
+    from pathlib import Path
+
+    import numpy as np
+
+    from hylomorph.core.chunk import ReconstructionStatus
+    from hylomorph.engines.colmap.sfm import SparsePointCloud
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    chunk = window.project.active_chunk
+    samples = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+    chunk.add_photos(samples[:2])
+    chunk.sparse_cloud_status = ReconstructionStatus.BUILT
+    xyz = np.random.default_rng(0).normal(size=(500, 3))
+    xyz[0] = (40.0, 40.0, 40.0)  # a far-off stray point
+    cloud = SparsePointCloud(xyz=xyz, rgb=np.full((500, 3), 128, np.uint8))
+    window.viewport.refresh(chunk, cloud, None, [])
+    assert chunk.region_size is not None and max(chunk.region_size) < 20  # the bulk only
+
+    window._remove_region()
+    assert chunk.region_center is None and chunk.region_removed
+    window.viewport.refresh(chunk, cloud, None, [])
+    assert chunk.region_center is None and window.viewport._region_center is None  # not refitted
+
+    window.act_fit_region_all.trigger()
+    assert not chunk.region_removed and min(chunk.region_size) > 40  # the stray point is inside
+    window.act_reset_region.trigger()
+    assert max(chunk.region_size) < 20
+

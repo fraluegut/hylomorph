@@ -151,6 +151,9 @@ class Chunk(BaseModel):
     #: align/dense/mesh.
     region_center: list[float] | None = None
     region_size: list[float] | None = None
+    #: The user removed the region (Remove Region): nothing is clipped and
+    #: no box is fitted again on its own until one is asked for.
+    region_removed: bool = False
     #: Height of the ground grid in display space (z, after the up axis
     #: and model transform). Dragged in the viewport to sit under the model.
     ground_level: float = 0.0
