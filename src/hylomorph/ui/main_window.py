@@ -89,8 +89,10 @@ from hylomorph.ui.dialogs import (
     format_duration,
     record_patch_match_timing,
     record_stage_time,
+    seconds_per_unit,
     stage_factor,
 )
+from hylomorph.ui.estimate_ui import LiveEstimate
 from hylomorph.ui.file_dialogs import pick_file, pick_folder, pick_photos
 from hylomorph.ui.graph_editor import GraphEditor
 from hylomorph.ui.icons import icon
@@ -258,6 +260,21 @@ class MainWindow(QMainWindow):
         materials_dock.setWidget(self.materials_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, materials_dock)
         self.tabifyDockWidget(properties_dock, materials_dock)
+        from hylomorph.ui.panels.resources_panel import ResourcesPanel, referenced_paths
+
+        self.resources_panel = ResourcesPanel()
+        self.resources_panel.project_source = lambda: (
+            self.project.processing_dir if self.project else None,
+            [img.path for chunk in self.project.manifest.chunks.values() for img in chunk.images.values()]
+            if self.project else [],
+            referenced_paths(self.project.manifest) if self.project else [],
+        )
+        self.resources_panel.memory_source = self._memory_items
+        resources_dock = QDockWidget("Resources", self)
+        resources_dock.setObjectName("resources_dock")
+        resources_dock.setWidget(self.resources_panel)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, resources_dock)
+        self.tabifyDockWidget(properties_dock, resources_dock)
         properties_dock.raise_()
 
         self.bottom_tabs = QTabWidget()
@@ -317,6 +334,7 @@ class MainWindow(QMainWindow):
             "properties": properties_dock,
             "bottom": bottom_dock,
             "materials": materials_dock,
+            "resources": resources_dock,
         }
 
     def _wire_selection(self) -> None:
@@ -1220,6 +1238,7 @@ class MainWindow(QMainWindow):
         self._show_best_view()
         self.statusBar().showMessage(f"Opened {path}")
         self.project_opened.emit(True)
+        self.resources_panel.project_changed()
 
     def _save_project(self) -> None:
         if self.project is None:
@@ -1478,12 +1497,37 @@ class MainWindow(QMainWindow):
         elif not self.headless:
             QMessageBox.critical(self, f"{label} failed", message)
 
+    def _memory_items(self) -> list[tuple[str, int]]:
+        """What this session holds in memory: loaded clouds and results."""
+        def size(value, depth: int = 0) -> int:
+            if isinstance(value, np.ndarray):
+                return int(value.nbytes)
+            if depth > 2:
+                return 0
+            if isinstance(value, (tuple, list)):
+                return sum(size(v, depth + 1) for v in value)
+            if isinstance(value, dict):
+                return sum(size(v, depth + 1) for v in value.values())
+            if hasattr(value, "__dict__"):
+                return sum(size(v, depth + 1) for v in vars(value).values())
+            return 0
+
+        names = {"dense": "Dense clouds", "sparse": "Tie points and cameras", "mesh": "Models"}
+        out: dict[str, int] = {}
+        for key, value in self._result_cache.items():
+            kind = names.get(key[0], "Other results") if isinstance(key, tuple) and key else "Other results"
+            out[kind] = out.get(kind, 0) + size(value)
+        if self._precision is not None:
+            out["Precision map"] = size(self._precision[1])
+        return sorted(out.items(), key=lambda kv: -kv[1])
+
     def _on_stage_finished(self) -> None:
         elapsed = time.monotonic() - self._stage_started
         self.console_panel.append_stage(f"— finished in {elapsed // 60:.0f} min {elapsed % 60:.0f} s —")
         self.console_panel.stop_file()
         if self._stage_ok and self._stage_estimate is not None:
             record_stage_time(self._stage_estimate[0], elapsed, self._stage_estimate[1])
+        self.resources_panel.project_changed()
         if self._progress is not None:
             self._progress.finish()
             self._progress.close()
@@ -1592,8 +1636,9 @@ class MainWindow(QMainWindow):
         form = QFormLayout(dialog)
 
         accuracy_box = QComboBox(dialog)
-        accuracy_box.addItems(list(sfm.ACCURACY_PRESETS.keys()))
-        accuracy_box.setCurrentText("High")
+        for name in sfm.ACCURACY_PRESETS:
+            accuracy_box.addItem(name, name)
+        accuracy_box.setCurrentIndex(accuracy_box.findData("High"))
         accuracy_box.setToolTip(
             "Higher accuracy keeps more image resolution before feature "
             "extraction — slower, but finds more tie points."
@@ -1608,7 +1653,8 @@ class MainWindow(QMainWindow):
         form.addRow("Key point limit:", features_box)
 
         pairing_box = QComboBox(dialog)
-        pairing_box.addItems(list(sfm.PAIR_PRESELECTION))
+        for name in sfm.PAIR_PRESELECTION:
+            pairing_box.addItem(name, name)
         pairing_box.setToolTip(
             "Which photo pairs are matched. Auto: GPS neighbours when the photos have GPS "
             f"(drones), every pair up to {sfm.AUTO_EXHAUSTIVE_LIMIT} photos, otherwise the vocabulary tree "
@@ -1627,7 +1673,8 @@ class MainWindow(QMainWindow):
         form.addRow("Lens:", lens_box)
 
         mapper_box = QComboBox(dialog)
-        mapper_box.addItems(list(sfm.MAPPERS))
+        for name in sfm.MAPPERS:
+            mapper_box.addItem(name, name)
         mapper_box.setToolTip(
             "Incremental: adds photos one by one; the most robust. "
             "Global (GLOMAP): solves all cameras at once; much faster on big sets."
@@ -1647,31 +1694,19 @@ class MainWindow(QMainWindow):
         )
         form.addRow("Photos:", photos_box)
 
-        estimate_label = QLabel(dialog)
-        estimate_label.setWordWrap(True)
-        estimate_label.setMinimumWidth(420)
-        form.addRow("Estimated time:", estimate_label)
-
         def current_settings() -> sfm.AlignmentSettings:
             return sfm.AlignmentSettings(
-                accuracy=accuracy_box.currentText(),
+                accuracy=accuracy_box.currentData(),
                 max_num_features=features_box.value(),
-                pair_preselection=pairing_box.currentText(),
-                mapper=mapper_box.currentText(),
+                pair_preselection=pairing_box.currentData(),
+                mapper=mapper_box.currentData(),
                 camera_model=lens_box.currentText(),
             )
 
-        def update_estimate() -> None:
-            parts = self._align_estimate_parts(chunk, current_settings(), photos_box.currentData())
-            factor = stage_factor("align")
-            total = sum(parts.values()) * factor
-            detail = ", ".join(f"{name} {format_duration(sec * factor)}" for name, sec in parts.items())
-            estimate_label.setText(f"<b>{format_duration(total)}</b><br><small>{detail}</small>")
-
-        for box in (accuracy_box, pairing_box, mapper_box, photos_box):
-            box.currentIndexChanged.connect(update_estimate)
-        features_box.valueChanged.connect(update_estimate)
-        update_estimate()
+        live = LiveEstimate("align", lambda: self._align_estimate_parts(chunk, current_settings(),
+                                                                         photos_box.currentData()), form)
+        live.label.setMinimumWidth(420)
+        live.per_item(accuracy_box, pairing_box, mapper_box, photos_box).watch(features_box).update()
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
@@ -1833,6 +1868,8 @@ class MainWindow(QMainWindow):
             self._on_photos_enhanced,
             step=("Enhance Photos", settings, {"photos": "originals"}),
             kwargs={"settings": settings, "check_consistency": check},
+            estimate=("enhance", enhance.estimate_seconds(settings, chunk.photo_count, *estimates.typical_size(chunk),
+                                                          check)),
         )
 
     def _on_photos_enhanced(self, result) -> None:
@@ -1881,6 +1918,7 @@ class MainWindow(QMainWindow):
             (chunk, self.project.processing_dir / "benchmarks" / chunk.id),
             self._on_enhancements_compared,
             kwargs={"settings": settings},
+            estimate=("benchmark", sum(enhance_benchmark.estimate_parts(chunk, settings, seconds_per_unit()[0]).values())),
         )
 
     def _on_enhancements_compared(self, result) -> None:
@@ -2104,7 +2142,7 @@ class MainWindow(QMainWindow):
             self._on_mesh_succeeded,
             step=("Build Model", settings, None),
             kwargs={"settings": settings, "camera_centers": centers or None},
-            estimate=("mesh", estimates.mesh_seconds(len(point_cloud))),
+            estimate=("mesh", estimates.mesh_seconds(len(point_cloud), settings.method, settings.face_count)),
         )
 
     def _ask_mesh_settings(
@@ -2123,7 +2161,8 @@ class MainWindow(QMainWindow):
         form.addRow("Source data:", source_box)
 
         method_box = QComboBox(dialog)
-        method_box.addItems(list(meshing.METHODS))
+        for name in meshing.METHODS:
+            method_box.addItem(name, name)
         method_box.setToolTip(
             "Poisson: a smooth closed surface fitted to the points (objects shot all round).\n"
             "Delaunay (visibility): the space each photo saw through is empty, the surface is where the "
@@ -2132,7 +2171,7 @@ class MainWindow(QMainWindow):
         form.addRow("Method:", method_box)
 
         def method_needs_dense() -> None:
-            delaunay_chosen = method_box.currentText().startswith("Delaunay")
+            delaunay_chosen = method_box.currentData().startswith("Delaunay")
             if delaunay_chosen and source_box.findData("Dense cloud") >= 0:
                 source_box.setCurrentIndex(source_box.findData("Dense cloud"))
             source_box.setEnabled(not delaunay_chosen)
@@ -2191,21 +2230,25 @@ class MainWindow(QMainWindow):
         region_box.setEnabled(has_region)
         form.addRow(region_box)
 
-        estimate_label = QLabel(dialog)
+        region_counts: dict[str, int] = {}
 
-        def update_estimate() -> None:
+        def points_used() -> int:
             cloud = dense if source_box.currentData() == "Dense cloud" else sparse
             n = len(cloud) if cloud is not None else 0
             if region_box.isChecked() and cloud is not None and n:
-                mask = self.viewport.points_in_region(cloud.xyz)
-                n = int(mask.sum()) if mask is not None else n
-            seconds = estimates.mesh_seconds(n) * stage_factor("mesh")
-            estimate_label.setText(f"<b>{format_duration(seconds)}</b> for {n:,} points")
+                key = source_box.currentData()
+                if key not in region_counts:
+                    mask = self.viewport.points_in_region(cloud.xyz)
+                    region_counts[key] = int(mask.sum()) if mask is not None else n
+                n = region_counts[key]
+            return n
 
-        source_box.currentIndexChanged.connect(update_estimate)
-        region_box.toggled.connect(update_estimate)
-        update_estimate()
-        form.addRow("Estimated time:", estimate_label)
+        live = LiveEstimate(
+            "mesh",
+            lambda: estimates.mesh_seconds(points_used(), method_box.currentData(), face_box.currentData() or "Medium"),
+            form, note=lambda: f"for {points_used():,} points",
+        )
+        live.per_item(source_box, method_box, face_box).watch(region_box).update()
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
@@ -2216,7 +2259,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
         settings = meshing.MeshSettings(
-            method=method_box.currentText(),
+            method=method_box.currentData(),
             source=source_box.currentData(),
             face_count=face_box.currentData(),
             custom_face_count=custom_spin.value(),
@@ -2252,6 +2295,9 @@ class MainWindow(QMainWindow):
             search.setValue(1.5)
             search.setToolTip("How far the first round searches, in mean edge lengths")
             form.addRow("Search:", search)
+            LiveEstimate("refine_mesh", lambda: estimates.refine_mesh_seconds(
+                chunk.mesh_face_count, chunk.camera_count_aligned, rounds.value()), form,
+                note=lambda: f"for {chunk.mesh_face_count:,} faces").watch(rounds).update()
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
             buttons.accepted.connect(dialog.accept)
             buttons.rejected.connect(dialog.reject)
@@ -2267,6 +2313,8 @@ class MainWindow(QMainWindow):
             self._on_mesh_succeeded,
             step=("Refine Mesh", settings, None),
             kwargs={"settings": settings},
+            estimate=("refine_mesh", estimates.refine_mesh_seconds(chunk.mesh_face_count, chunk.camera_count_aligned,
+                                                                   settings.rounds)),
         )
 
     def _build_splats(self) -> None:
@@ -2311,6 +2359,10 @@ class MainWindow(QMainWindow):
             size.setSuffix(" px")
             size.setToolTip("Photos are scaled to this longest side for training (bigger: sharper, slower, more memory)")
             form.addRow("Photo size:", size)
+            live = LiveEstimate("splats", lambda: self._splat_model_seconds(
+                chunk, splats_module.QUALITY_ITERATIONS[quality.currentData()], size.value(), cap.value()), form)
+            live.label.setMinimumWidth(380)
+            live.per_item(quality).watch(cap, size).update()
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
             buttons.accepted.connect(dialog.accept)
             buttons.rejected.connect(dialog.reject)
@@ -2327,7 +2379,15 @@ class MainWindow(QMainWindow):
             self._on_splats_built,
             step=("Build Gaussian Splats", settings, None),
             kwargs={"settings": settings},
+            estimate=("splats", self._splat_model_seconds(chunk, settings.steps(), settings.max_image_size,
+                                                          settings.max_gaussians)),
         )
+
+    @staticmethod
+    def _splat_model_seconds(chunk, steps: int, image_size: int, max_gaussians: int) -> float:
+        width, height = estimates.typical_size(chunk)
+        aspect = min(width, height) / max(width, height) if width and height else 0.75
+        return estimates.splat_seconds(steps, image_size, max_gaussians, chunk.camera_count_aligned, aspect)
 
     def _on_splats_built(self, result) -> None:
         if self.project is None or self.project.active_chunk is None:
@@ -2392,7 +2452,7 @@ class MainWindow(QMainWindow):
             (chunk, method, out_dir),
             self._on_masks_imported,
             kwargs=kwargs,
-            estimate=("masks", 2.0 + 0.4 * count),
+            estimate=("masks", estimates.mask_seconds(method, count)),
         )
 
     def _ask_mask_settings(self, chunk) -> dict | None:
@@ -2482,6 +2542,12 @@ class MainWindow(QMainWindow):
 
         method_box.currentIndexChanged.connect(update)
         update()
+
+        def mask_photos() -> int:
+            return len(selected) if scope_box.currentData() == "selected" else chunk.photo_count
+
+        LiveEstimate("masks", lambda: estimates.mask_seconds(method_box.currentData(), mask_photos()), form,
+                     note=lambda: f"for {mask_photos()} photos").per_item(method_box, scope_box).update()
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
         buttons.accepted.connect(dialog.accept)
@@ -3025,20 +3091,20 @@ class MainWindow(QMainWindow):
         region_box.setEnabled(has_region)
         form.addRow(region_box)
 
-        estimate_label = QLabel(dialog)
+        in_region: list[int] = []
 
-        def update_estimate() -> None:
-            n = len(dense)
-            if region_box.isChecked():
+        def points_used() -> int:
+            if not region_box.isChecked():
+                return len(dense)
+            if not in_region:
                 mask = self.viewport.points_in_region(dense.xyz)
-                n = int(mask.sum()) if mask is not None else n
-            seconds = retopology.estimate_seconds(n, bool(source_box.currentData())) * stage_factor("clean_model")
-            estimate_label.setText(f"<b>{format_duration(seconds)}</b> for {n:,} points")
+                in_region.append(int(mask.sum()) if mask is not None else len(dense))
+            return in_region[0]
 
-        source_box.currentIndexChanged.connect(update_estimate)
-        region_box.toggled.connect(update_estimate)
-        update_estimate()
-        form.addRow("Estimated time:", estimate_label)
+        live = LiveEstimate("clean_model",
+                            lambda: retopology.estimate_seconds(points_used(), bool(source_box.currentData())),
+                            form, note=lambda: f"for {points_used():,} points")
+        live.per_item(source_box).watch(region_box).update()
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
         buttons.accepted.connect(dialog.accept)
@@ -3229,23 +3295,18 @@ class MainWindow(QMainWindow):
                               "the cameras are scaled to match upscaled photos")
         if photos_box.count() > 1:
             form.addRow("Photos:", photos_box)
-        estimate_label = QLabel(dialog)
+        def pages_note() -> str:
+            pages = self._texture_pages(chunk, int(size_box.currentData()), int(count_box.currentData()))
+            return (f"for {chunk.camera_count_aligned} photos, {chunk.mesh_face_count:,} faces, "
+                    f"~{pages} page{'s' if pages > 1 else ''}")
 
-        def update_estimate() -> None:
-            size, requested = int(size_box.currentData()), int(count_box.currentData())
-            pages = self._texture_pages(chunk, size, requested)
-            seconds = self._texture_model_seconds(chunk, size, requested, color_box.isChecked())
-            estimate_label.setText(
-                f"<b>{format_duration(seconds * stage_factor('texture'))}</b> for "
-                f"{chunk.camera_count_aligned} photos, {chunk.mesh_face_count:,} faces, "
-                f"~{pages} page{'s' if pages > 1 else ''}"
-            )
-
-        size_box.currentIndexChanged.connect(update_estimate)
-        count_box.currentIndexChanged.connect(update_estimate)
-        color_box.toggled.connect(update_estimate)
-        update_estimate()
-        form.addRow("Estimated time:", estimate_label)
+        live = LiveEstimate(
+            "texture",
+            lambda: self._texture_model_seconds(chunk, int(size_box.currentData()), int(count_box.currentData()),
+                                                color_box.isChecked()),
+            form, note=pages_note,
+        )
+        live.per_item(size_box, count_box).watch(color_box).update()
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
         )
@@ -4193,6 +4254,12 @@ class MainWindow(QMainWindow):
         size.setValue(-1)
         size.setSpecialValueText("video size")
         form.addRow("Longest side:", size)
+
+        def video_model() -> float:
+            return estimates.video_seconds(info.frames, frames.value(),
+                                           estimates.scaled_megapixels(info.width, info.height, size.value()))
+
+        LiveEstimate("video", video_model, form).watch(frames, size).update()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -4202,7 +4269,7 @@ class MainWindow(QMainWindow):
         settings = video.VideoSettings(max_frames=frames.value(), focal_35mm=focal.value(), max_size=size.value())
         out = self.project.processing_dir / "video" / chunk.id / self._version_name(path.stem.replace(" ", "_"))
         self._run_stage(f"Importing video {path.name}", video.extract_keyframes, (path, out),
-                        self._on_video_imported, kwargs={"settings": settings})
+                        self._on_video_imported, kwargs={"settings": settings}, estimate=("video", video_model()))
 
     def _on_video_imported(self, frames: list) -> None:
         self._import_photo_paths([Path(p) for p in frames])
@@ -4312,7 +4379,8 @@ class MainWindow(QMainWindow):
         intro.setWordWrap(True)
         form.addRow(intro)
         projection = QComboBox(dialog)
-        projection.addItems(list(panorama.PROJECTIONS))
+        for name in panorama.PROJECTIONS:
+            projection.addItem(name, name)
         projection.setToolTip("Spherical: wide and full-turn panoramas. Cylindrical: a horizontal sweep. "
                               "Plane: a few photos of a flat scene")
         form.addRow("Projection:", projection)
@@ -4321,6 +4389,12 @@ class MainWindow(QMainWindow):
         size.setValue(2000)
         size.setToolTip("Photos are scaled to this longest side first (bigger: sharper, slower)")
         form.addRow("Photo size:", size)
+        width, height = estimates.typical_size(chunk)
+
+        def panorama_model() -> float:
+            return estimates.panorama_seconds(chunk.photo_count, estimates.scaled_megapixels(width, height, size.value()))
+
+        LiveEstimate("panorama", panorama_model, form).watch(size).update()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -4329,9 +4403,9 @@ class MainWindow(QMainWindow):
             return
         photos = sorted((img.path for img in chunk.images.values()), key=lambda p: p.name)
         out = self.project.processing_dir / "panoramas" / chunk.id / f"{self._version_name('panorama')}.jpg"
-        settings = panorama.PanoramaSettings(projection=projection.currentText(), work_size=size.value())
+        settings = panorama.PanoramaSettings(projection=projection.currentData(), work_size=size.value())
         self._run_stage("Building panorama", panorama.build_panorama, (photos, out), self._on_panorama_built,
-                        kwargs={"settings": settings})
+                        kwargs={"settings": settings}, estimate=("panorama", panorama_model()))
 
     def _on_panorama_built(self, path) -> None:
         from PySide6.QtCore import QUrl
@@ -4386,6 +4460,13 @@ class MainWindow(QMainWindow):
         height = QCheckBox("Height map from the normals", dialog)
         height.setChecked(True)
         form.addRow(height)
+        ps_width, ps_height = estimates.typical_size(chunk)
+
+        def photometric_model() -> float:
+            return estimates.photometric_seconds(chunk.photo_count, estimates.scaled_megapixels(
+                ps_width, ps_height, size.value()), height.isChecked())
+
+        LiveEstimate("photometric", photometric_model, form).watch(size, height).update()
 
         def switch() -> None:
             by_file = source.currentIndex() == 0
@@ -4417,7 +4498,7 @@ class MainWindow(QMainWindow):
         photos = [img.path for img in chunk.images.values()]
         out = self.project.processing_dir / "photometric" / chunk.id / self._version_name("photometric")
         self._run_stage("Photometric stereo", ps.photometric_stereo, (photos, out), self._on_photometric_done,
-                        kwargs=kwargs)
+                        kwargs=kwargs, estimate=("photometric", photometric_model()))
 
     def _on_photometric_done(self, result) -> None:
         from PySide6.QtCore import QUrl
@@ -4459,6 +4540,7 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
+        LiveEstimate("lens_calibration", lambda: estimates.lens_calibration_seconds(len(paths)), form).update()
         form.addRow(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -4482,7 +4564,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Lens calibrated: Align Photos will use it", 15000)
 
         self._run_stage("Calibrating the lens", lens_calibration.calibrate, (paths, (cols.value(), rows.value())),
-                        done, kwargs={"camera": camera})
+                        done, kwargs={"camera": camera},
+                        estimate=("lens_calibration", estimates.lens_calibration_seconds(len(paths))))
 
     def _detect_targets(self) -> None:
         chunk = self.project.active_chunk if self.project else None
@@ -4507,6 +4590,8 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
+        LiveEstimate("targets", lambda: estimates.targets_seconds(chunk.photo_count), form,
+                     note=lambda: f"for {chunk.photo_count} photos").update()
         form.addRow(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -4528,7 +4613,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(text, 20000)
 
         self._run_stage("Detecting coded targets", coded_targets.detect_and_scale,
-                        (chunk, photos, family.currentText(), size.value() / 1000, model_dir), done)
+                        (chunk, photos, family.currentText(), size.value() / 1000, model_dir), done,
+                        estimate=("targets", estimates.targets_seconds(len(photos))))
 
     def _print_targets(self) -> None:
         from hylomorph.reconstruction import coded_targets

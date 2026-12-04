@@ -116,6 +116,33 @@ handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
 you can run the whole pipeline — align, point cloud, model — without
 supplying your own photos.
 
+## Time estimates and resources
+
+Every processing dialog says how long it will take, **beside each
+choice**: the quality, method, accuracy or model boxes list what picking
+each item would take with the other settings as they are (*Standard
+(15,000 steps) · ~10 min*), and an *Estimated time* line gives the total
+(with its parts where there are several). The times come from each
+stage's model, measured on a reference PC (RTX 4080, 16 threads) and
+corrected by your own runs: after each run the stage's correction moves
+halfway to what it really took, and the line says whether it has learned
+yet.
+
+The **Resources** tab, beside *Properties*, shows what the work costs:
+
+- **Now**: processor and memory for the whole computer and for
+  Hylomorph (with the processes it started), the GPU's load, memory,
+  temperature and power, each with the last two minutes as a graph.
+  It measures only while the tab is on screen.
+- **Project on disk**: what the project takes by kind (original photos,
+  photo copies, alignments, dense clouds, models, textures, splats, maps,
+  masks…), split into what the current state uses and *earlier
+  versions*, kept so *Edit > Undo* can go back to them, and the free
+  space on the drive. Measured again when a project opens or a stage
+  ends. On the test drone set: 24.5 GB, of which 22.3 GB are earlier
+  dense clouds.
+- **In memory**: the clouds and results this session holds.
+
 ## Photos panel
 
 The **Photos** tab of the bottom dock shows the chunk's photos:

@@ -42,7 +42,7 @@ import gc
 import json
 import sqlite3
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -323,3 +323,38 @@ def _write(directory: Path, results: list[VariantResult], s: BenchmarkSettings) 
 
 
 __all__ = ["VARIANTS", "BenchmarkResult", "BenchmarkSettings", "VariantResult", "cloud_distances", "fit_to", "run"]
+
+
+def estimate_parts(chunk, s: BenchmarkSettings, dense_seconds_per_unit: float | None = None) -> dict[str, float]:
+    """Seconds per part of a comparison, before this PC's correction:
+    each variant's photos made, aligned `repeats` times and (when asked)
+    built into a dense cloud, from the stages' own time models."""
+    from hylomorph.engines import estimates
+    from hylomorph.engines.colmap import mvs, sfm
+
+    n = chunk.photo_count
+    width, height = estimates.typical_size(chunk)
+    making = aligning = dense = 0.0
+    longest = max(width, height, 1)
+    scale = min(1.0, s.work_size / longest) if s.work_size > 0 else 1.0
+    for key in s.variants:
+        settings = VARIANTS[key][1]
+        sr = 1
+        if settings is None:  # the control: the photos resized only
+            making += n * enhance.PHOTO_IO_S
+        else:
+            making += enhance.estimate_seconds(replace(settings, work_size=s.work_size), n, width, height)
+            if settings.super_resolution in enhance.MODELS:
+                sr = enhance.MODELS[settings.super_resolution].scale
+        size = round(longest * scale * sr)
+        aligning += max(1, s.repeats) * sum(estimates.align_parts(
+            chunk, sfm.ACCURACY_PRESETS.get(s.accuracy, -1), s.max_num_features, "Auto", "Incremental",
+            photo_max_size=size, copy_needed=False).values())
+        if s.dense_quality and s.dense_quality in mvs.QUALITY_PRESETS:
+            w, h = round(width * scale * sr), round(height * scale * sr)
+            per_unit = dense_seconds_per_unit or mvs.DEFAULT_SECONDS_PER_UNIT
+            dense += mvs.estimate_seconds(mvs.QUALITY_PRESETS[s.dense_quality], n, w, h, per_unit)
+    parts = {"making photos": making, "aligning": aligning}
+    if dense:
+        parts["dense clouds"] = dense
+    return parts

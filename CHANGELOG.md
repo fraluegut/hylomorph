@@ -13,6 +13,16 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ### Added
 
+- Time estimates while choosing, in every processing dialog: each item of
+  the quality, method and model boxes shows what picking it would take,
+  and a live total with its parts. New time models for Gaussian splats,
+  Enhance Photos (measured per network), Compare Enhancements, Refine
+  Mesh, masks, video, panorama, photometric stereo, lens calibration and
+  coded targets; Build Model now tells Poisson's face-count levels and
+  Delaunay apart. All learn from each run on the PC.
+- Resources panel (beside Properties): processor, memory and GPU now and
+  over the last two minutes, the project's size on disk by kind (in use
+  and earlier versions) with the free space, and what is held in memory.
 - The Hylomorph logo, vectorised (SVG for light and dark backgrounds, the
   symbol alone), as the application and window icon, in About and the
   README; icon PNGs and `.ico`; a Linux launcher entry

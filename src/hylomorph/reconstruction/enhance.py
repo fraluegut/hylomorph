@@ -105,6 +105,44 @@ MODELS: dict[str, Model] = {
 }
 
 
+#: Seconds per megapixel of a network's input (RTX 4080, measured on 154
+#: drone photos at 1600 px: SCUNet 5.4 min, Restormer motion 16.7 min,
+#: Real-ESRGAN ×2 6.9 min, illumination alone 1.7 min). Restormer's two
+#: other weights share its architecture; ×4 networks work at the full
+#: input size (×2 unshuffles it first); SwinIR is a guess until measured.
+NETWORK_S_PER_MEGAPIXEL = {
+    "SCUNet (real noise)": 0.75,
+    "Restormer (real noise)": 3.0,
+    "Restormer (motion blur)": 3.0,
+    "Restormer (defocus blur)": 3.0,
+    "Real-ESRGAN ×2": 1.05,
+    "Real-ESRGAN ×4": 4.2,
+    "SwinIR ×4 (real)": 8.0,
+}
+#: Reading the original, resizing and writing the result, per photo.
+PHOTO_IO_S = 0.6
+WRITE_S_PER_MEGAPIXEL = 0.03
+#: The consistency check (SIFT on pairs of photos), per photo.
+CHECK_S_PER_PHOTO = 0.4
+
+
+def estimate_seconds(settings: EnhanceSettings, photos: int, width: int, height: int, check: bool = False) -> float:
+    """Time to enhance `photos` photos of width x height."""
+    longest = max(width, height, 1)
+    scale = 1.0 if settings.work_size <= 0 or longest <= settings.work_size else settings.work_size / longest
+    megapixels = width * height * scale * scale / 1e6
+    per_photo = PHOTO_IO_S + (0.1 * megapixels if settings.low_light else 0.0)
+    for task in ("denoise", "deblur", "super_resolution"):
+        name = getattr(settings, task)
+        if not name:
+            continue
+        per_photo += NETWORK_S_PER_MEGAPIXEL.get(name, 3.0) * megapixels
+        if task == "super_resolution":
+            megapixels *= MODELS[name].scale ** 2 if name in MODELS else 4
+    per_photo += WRITE_S_PER_MEGAPIXEL * megapixels
+    return 5.0 + photos * (per_photo + (CHECK_S_PER_PHOTO if check else 0.0))
+
+
 def models_for(task: str) -> list[str]:
     return [name for name, m in MODELS.items() if m.task == task]
 

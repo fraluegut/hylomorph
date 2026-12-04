@@ -98,6 +98,18 @@ class EnhanceDialog(QDialog):
         self.check.setChecked(aligned)
         self.check.setEnabled(aligned)
         form.addRow("Consistency:", self.check)
+        from hylomorph.engines.estimates import typical_size
+        from hylomorph.ui.estimate_ui import LiveEstimate
+
+        width, height = typical_size(chunk)
+        self.live = LiveEstimate(
+            "enhance", lambda: enhance.estimate_seconds(self.settings(), chunk.photo_count, width, height,
+                                                        self.check.isChecked()),
+            form, note=lambda: f"for {chunk.photo_count} photos")
+        self.live.per_item(*self.combos.values()).watch(
+            self.illumination, self.low_light, self.work_size, self.check)
+        self.branch_group.buttonToggled.connect(self.live.update)
+        self.live.update()
 
         preview_row = QHBoxLayout()
         self.photo_box = QComboBox(self)
@@ -220,8 +232,9 @@ class BenchmarkDialog(QDialog):
         self.work_size.setToolTip("Every variant (the control too) starts from photos of this longest side")
         form.addRow("Work size:", self.work_size)
         self.accuracy = QComboBox(self)
-        self.accuracy.addItems(["Highest", "High", "Medium", "Low"])
-        self.accuracy.setCurrentText("High")
+        for name in ("Highest", "High", "Medium", "Low"):
+            self.accuracy.addItem(name, name)
+        self.accuracy.setCurrentIndex(self.accuracy.findData("High"))
         form.addRow("Alignment accuracy:", self.accuracy)
         self.repeats = QSpinBox(self)
         self.repeats.setRange(1, 10)
@@ -242,6 +255,14 @@ class BenchmarkDialog(QDialog):
         reference_row.addWidget(self.reference, 1)
         reference_row.addWidget(pick)
         form.addRow("Reference:", reference_row)
+        from hylomorph.ui.dialogs import seconds_per_unit
+        from hylomorph.ui.estimate_ui import LiveEstimate
+
+        per_unit = seconds_per_unit()[0]
+        self.live = LiveEstimate("benchmark", lambda: bench.estimate_parts(chunk, self.settings(), per_unit), form,
+                                 note=lambda: f"for {len(self.settings().variants)} variants")
+        self.live.per_item(self.accuracy, self.dense).watch(self.work_size, self.repeats, *self.boxes.values())
+        self.live.update()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -261,7 +282,7 @@ class BenchmarkDialog(QDialog):
         return bench.BenchmarkSettings(
             variants=tuple(k for k, box in self.boxes.items() if box.isChecked()),
             work_size=self.work_size.value(),
-            accuracy=self.accuracy.currentText(),
+            accuracy=self.accuracy.currentData(),
             dense_quality=str(self.dense.currentData()),
             reference=str(self.reference.property("path") or ""),
             repeats=self.repeats.value(),

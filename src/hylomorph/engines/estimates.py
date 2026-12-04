@@ -102,8 +102,18 @@ def align_parts(
     return parts
 
 
-def mesh_seconds(points: int) -> float:
-    return 3.0 + MESH_S_PER_POINT * points
+#: Poisson time per face-count preset, relative to High (octree one and
+#: two levels coarser; measured on 325k points: High 35 s, Low 10 s).
+MESH_FACE_FACTOR = {"High": 1.0, "Medium": 0.55, "Low": 0.3, "Custom": 1.0}
+#: Delaunay (visibility) relative to Poisson High: a tetrahedralisation of
+#: every point plus a graph cut (not yet measured here; learned from runs).
+MESH_DELAUNAY_FACTOR = 1.5
+
+
+def mesh_seconds(points: int, method: str = "Poisson", face_count: str = "High") -> float:
+    if method.startswith("Delaunay"):
+        return 3.0 + MESH_S_PER_POINT * points * MESH_DELAUNAY_FACTOR
+    return 3.0 + MESH_S_PER_POINT * points * MESH_FACE_FACTOR.get(face_count, 1.0)
 
 
 #: Texturing, measured (148 photos, 44k faces): photo choice ~0.05 s per
@@ -146,3 +156,66 @@ LOAD_S_PER_POINT = 2.5e-7
 
 def open_seconds(previews_to_decode: int, previews_cached: int, points: int) -> float:
     return 0.4 + THUMB_DECODE_S * previews_to_decode + THUMB_DISK_S * previews_cached + LOAD_S_PER_POINT * points
+
+
+#: Gaussian splats (gsplat, RTX 4080; 7,000 steps at 1600 px, 31 photos,
+#: 193k Gaussians: 296 s). A step renders one photo: its cost grows with
+#: the photo's pixels and the Gaussians on screen.
+SPLAT_STEP_S = 0.008
+SPLAT_STEP_S_PER_MEGAPIXEL = 0.012
+SPLAT_STEP_S_PER_MILLION_GAUSSIANS = 0.006
+SPLAT_SETUP_S = 15.0
+SPLAT_SETUP_S_PER_PHOTO = 0.15
+
+
+def splat_seconds(steps: int, image_size: int, max_gaussians: int, photos: int, aspect: float = 0.75) -> float:
+    """`image_size`: the training photos' longest side; on average the
+    model holds about half its final Gaussians, and grows towards the cap
+    on big scenes."""
+    megapixels = image_size * image_size * aspect / 1e6
+    gaussians = 0.6 * min(max_gaussians, 3_000_000) / 1e6
+    per_step = SPLAT_STEP_S + SPLAT_STEP_S_PER_MEGAPIXEL * megapixels + SPLAT_STEP_S_PER_MILLION_GAUSSIANS * gaussians
+    return SPLAT_SETUP_S + SPLAT_SETUP_S_PER_PHOTO * photos + steps * per_step
+
+
+# Smaller tools: rough models, corrected by each PC's runs.
+
+#: Masks, per photo: rendering the model or region per photo, reading a file.
+MASK_S_PER_PHOTO = {"From Model": 0.4, "From Region": 0.25, "From File": 0.08, "From Alpha": 0.08}
+
+
+def mask_seconds(method: str, photos: int) -> float:
+    return 2.0 + MASK_S_PER_PHOTO.get(method, 0.4) * photos
+
+
+def refine_mesh_seconds(faces: int, photos: int, rounds: int) -> float:
+    """Each round: photo-consistency along the normal of every vertex
+    (after subdividing long edges), in the best photo and its neighbours."""
+    return 10.0 + rounds * (4e-5 * faces + 0.3 * photos)
+
+
+def panorama_seconds(photos: int, megapixels: float) -> float:
+    """Features, matching and blending at the working size."""
+    return 3.0 + photos * (0.3 + 0.8 * megapixels)
+
+
+def photometric_seconds(photos: int, megapixels: float, height_map: bool) -> float:
+    return 2.0 + photos * (0.2 + 0.05 * megapixels) + 0.3 * megapixels + (2.0 * megapixels if height_map else 0.0)
+
+
+def video_seconds(total_frames: int, kept: int, megapixels: float) -> float:
+    """Sharpness of every frame (decoded once), the kept ones written."""
+    return 2.0 + total_frames * (0.003 + 0.002 * megapixels) + kept * (0.05 + 0.02 * megapixels)
+
+
+def lens_calibration_seconds(photos: int) -> float:
+    return 2.0 + 0.6 * photos
+
+
+def targets_seconds(photos: int) -> float:
+    return 2.0 + 0.25 * photos
+
+
+def scaled_megapixels(width: int, height: int, max_size: int) -> float:
+    """Megapixels of a width x height photo brought to `max_size` (≤ 0: as is)."""
+    return _megapixels(width, height, max_size)

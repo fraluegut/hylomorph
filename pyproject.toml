@@ -19,6 +19,7 @@ dependencies = [
     "scipy>=1.11",
     "tifffile>=2024.1",
     "laspy[lazrs]>=2.5",
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]
