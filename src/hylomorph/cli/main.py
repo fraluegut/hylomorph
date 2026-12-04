@@ -123,20 +123,22 @@ def _value(text: str, current):
 def jobs_from(steps: str | None, batch_file: Path | None, settings: list[str], save: bool = True) -> list:
     """The batch jobs for the command line: from a batch file or a list of
     steps, with settings given as STEP.SETTING=VALUE."""
-    from hylomorph.core import batch
+    from hylomorph.core import batch, plugins
 
+    # Custom nodes by name too: "thin-dense-cloud" for "Thin Dense Cloud".
+    known = STEPS | {name.lower().replace(" ", "-"): name for name in plugins.PLUGINS}
     if batch_file is not None:
         jobs = batch.load_jobs(batch_file)
     else:
         names = [s.strip().lower() for s in (steps or DEFAULT_STEPS).split(",") if s.strip()]
-        unknown = [n for n in names if n not in STEPS]
+        unknown = [n for n in names if n not in known]
         if unknown:
-            raise SystemExit(f"hylomorph: unknown step(s): {', '.join(unknown)} (known: {', '.join(STEPS)})")
-        jobs = [batch.BatchJob(STEPS[n]) for n in names]
+            raise SystemExit(f"hylomorph: unknown step(s): {', '.join(unknown)} (known: {', '.join(known)})")
+        jobs = [batch.BatchJob(known[n]) for n in names]
     for item in settings:
         key, sep, text = item.partition("=")
         step, dot, name = key.partition(".")
-        kind = STEPS.get(step.lower(), step)
+        kind = known.get(step.lower(), step)
         targets = [j for j in jobs if j.kind == kind]
         if not sep or not dot or not targets:
             raise SystemExit(f"hylomorph: --set {item}: expected STEP.SETTING=VALUE for a step being run")
@@ -153,8 +155,18 @@ def jobs_from(steps: str | None, batch_file: Path | None, settings: list[str], s
     return jobs
 
 
+def _plugins() -> None:
+    from hylomorph.core import plugins
+
+    for path, error in plugins.load_once():
+        if error:
+            print(f"Plugin {path} not loaded: {error}", file=sys.stderr)
+
+
 def _list_jobs() -> int:
     from hylomorph.core import batch
+
+    _plugins()
 
     reverse = {v: k for k, v in STEPS.items()}
     for kind, job_type in batch.JOB_TYPES.items():
@@ -176,6 +188,7 @@ def headless(args: argparse.Namespace) -> int:
     from hylomorph.core.project import Project
     from hylomorph.ui.main_window import MainWindow
 
+    _plugins()
     jobs = jobs_from(args.steps, args.batch, args.set)
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("Hylomorph Studio")

@@ -33,6 +33,10 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 - Optional `vision` extra: OpenCV and ffmpeg.
 - Command line without a window: `hylomorph process` (a new project from
   photos), `hylomorph run` (a batch on a saved project), `hylomorph jobs`.
+- Custom nodes: Python plugins add steps to the graph, the batch and the
+  command line.
+- Graph templates of your own (Save as Template…).
+- Submit a batch to a render farm: Deadline, SLURM or a shell script.
 
 ## [0.1.0b1] - 2026-12-04
 

@@ -538,9 +538,21 @@ a batch.
   - drone map (DEM, orthomosaic and precision);
   - quick orthomosaic (onto a plane, right after aligning).
 - *From what was done* builds the graph from the processing record.
+- *Save as Template…* adds the current graph to *New Graph* (kept in
+  `~/.config/hylomorph/templates`).
 
 Graphs are kept with the chunk, and can be saved and loaded as
 `.hylgraph` files.
+
+**Custom nodes.** A Python file in `~/.config/hylomorph/plugins`
+(`%APPDATA%\hylomorph\plugins` on Windows, or a folder in
+`HYLOMORPH_PLUGINS`) adds a step to the graph, *Batch Process* and the
+command line. It defines a `NODE` dict (name, input and output types,
+settings with their defaults) and `run(context, settings, progress)`,
+which reads the chunk's files from `context` and returns the dense cloud
+or model it wrote. *Workflow > Custom Nodes* opens the folder and writes
+an example (*Thin Dense Cloud*). A plugin is ordinary Python running with
+your rights: only install files you trust.
 
 A chunk keeps one result per stage, so each stage appears once in a graph:
 no parallel branches such as two dense clouds.
@@ -895,11 +907,18 @@ uv run hylomorph run site.hyl --batch jobs.json --json results.json
 uv run hylomorph jobs        # every job kind and setting, with the allowed values
 ```
 
-Steps: `align`, `dense`, `model`, `clean`, `texture`, `dem`, `ortho`,
-`precision`. The project is saved at the end and opens in the
+Steps: `align`, `dense`, `model`, `clean`, `refine`, `texture`, `dem`,
+`ortho`, `precision`, `cameras`, and custom nodes by name
+(`thin-dense-cloud`). The project is saved at the end and opens in the
 application with everything in it. `-q` prints only the summary,
 `--native-log` adds COLMAP's own log. Exit status 0 when every step was
 done, 1 when one failed.
+
+**Render farm.** *Workflow > Submit Batch to Render Farm…* writes the batch
+and the farm's files next to the project: Deadline (CommandLine job,
+submitted with `deadlinecommand`), SLURM (`submit.sbatch`, submitted with
+`sbatch`) or a plain `run.sh` / `run.bat`. The farm machines need
+Hylomorph installed and the project at the same path.
 
 ## Development
 

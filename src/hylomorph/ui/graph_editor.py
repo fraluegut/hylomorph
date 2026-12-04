@@ -281,17 +281,13 @@ class GraphEditor(QWidget):
         add.setMenu(add_menu)
         toolbar.addWidget(add)
         template_menu = QMenu(self)
-        for name in G.TEMPLATES:
-            template_menu.addAction(name, lambda n=name: self.set_graph(G.from_template(n)))
-        template_menu.addSeparator()
-        template_menu.addAction("From what was done (the processing record)", self.from_record)
+        template_menu.aboutToShow.connect(lambda: self._fill_templates(template_menu))
         templates = QPushButton("New Graph")
         templates.setMenu(template_menu)
         toolbar.addWidget(templates)
         toolbar.addSeparator()
         for text, slot in (("Layout", self.auto_layout), ("Fit", self.fit), ("Delete", self.delete_selected),
-                           ("Save…", self.save),
-                           ("Load…", self.load)):
+                           ("Save…", self.save), ("Load…", self.load), ("Save as Template…", self.save_template)):
             action = QAction(text, self)
             action.triggered.connect(slot)
             toolbar.addAction(action)
@@ -474,6 +470,26 @@ class GraphEditor(QWidget):
     def from_record(self) -> None:
         steps, _count = self.get_state()
         self.set_graph(G.from_steps(steps))
+
+    def _fill_templates(self, menu: QMenu) -> None:
+        menu.clear()
+        for name in G.TEMPLATES:
+            menu.addAction(name, lambda n=name: self.set_graph(G.from_template(n)))
+        mine = G.user_templates()
+        if mine:
+            menu.addSeparator()
+            for name in mine:
+                menu.addAction(f"{name} (mine)", lambda n=name: self.set_graph(G.from_template(n)))
+        menu.addSeparator()
+        menu.addAction("From what was done (the processing record)", self.from_record)
+
+    def save_template(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+
+        name, ok = QInputDialog.getText(self, "Save as Template", "Template name:")
+        if ok and name.strip():
+            path = G.save_template(self.graph, name.strip())
+            QMessageBox.information(self, "Save as Template", f"Saved to {path}: it is now under New Graph.")
 
     def save(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save Graph", "graph.hylgraph", "Graph (*.hylgraph)")

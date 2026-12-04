@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
 import time
 from pathlib import Path
 from typing import ClassVar
@@ -104,6 +105,13 @@ from hylomorph.ui.workers import StageWorker
 
 logger = logging.getLogger(__name__)
 
+def load_plugins() -> list:
+    """Custom nodes from the plugins folders, loaded once per process."""
+    from hylomorph.core import plugins
+
+    return plugins.load_once()
+
+
 AUTHOR = "Francisco Javier Luengo Gutiérrez (fraluegut)"
 REPOSITORY_URL = "https://github.com/fraluegut/hylomorph"
 
@@ -189,6 +197,11 @@ class MainWindow(QMainWindow):
         self._precision_vertex_cache: tuple | None = None
         self.console_panel.install_as_root_handler()
 
+        for path, error in load_plugins():
+            if error:
+                logger.warning("Plugin %s not loaded: %s", path, error)
+            else:
+                logger.info("Plugin loaded: %s", path.name)
         self._build_docks()
         self._build_actions()
         self._build_menus()
@@ -474,6 +487,9 @@ class MainWindow(QMainWindow):
                 "printed size, the model's real size")
         self.act_print_targets = make("Save Printable Targets…", self._print_targets,
                                       tip="PNG targets to print (AprilTag 36h11 by default)")
+        self.act_farm = make("Submit Batch to Render Farm…", self._submit_to_farm,
+                             tip="Run the batch on a render farm (Deadline, SLURM) or another machine: the "
+                                 "command line with the saved project and batch")
         self.act_import_video = make(
             "Import Video…", self._import_video,
             tip="Photos from a video: the sharpest frame of each stretch, skipping where the camera stands still "
@@ -744,7 +760,9 @@ class MainWindow(QMainWindow):
         workflow_menu.addSeparator()
         workflow_menu.addActions(self.unimplemented_chunks)
         workflow_menu.addSeparator()
-        workflow_menu.addActions([self.act_batch, self.act_graph])
+        workflow_menu.addActions([self.act_batch, self.act_graph, self.act_farm])
+        self.plugins_menu = workflow_menu.addMenu("Custom Nodes")
+        self._rebuild_plugins_menu()
 
         model_menu = menubar.addMenu("&Model")
         model_menu.addActions(
@@ -3089,6 +3107,11 @@ class MainWindow(QMainWindow):
                 ok = self._batch_export(job)
             elif job.kind == "Export Cameras":
                 ok = self._batch_export_cameras(job)
+            elif job.kind in self._plugin_names():
+                self._run_plugin(job.kind, job.values)
+                if self._stage_thread is not None:
+                    return
+                ok = False
             elif job.kind == "Save Project":
                 if self.project.manifest_path is None:
                     run["error"] = "the project has never been saved: use Save Project As first"
@@ -3943,6 +3966,140 @@ class MainWindow(QMainWindow):
         for tag in range(12):
             cv2.imwrite(str(folder / f"apriltag36h11_{tag:02d}.png"), coded_targets.render_tag(tag, size_px=800))
         self.statusBar().showMessage(f"12 AprilTag 36h11 targets (ids 0-11) saved to {folder}", 15000)
+
+    # -- custom nodes and render farm -------------------------------------------
+
+    @staticmethod
+    def _plugin_names() -> set[str]:
+        from hylomorph.core import plugins
+
+        return set(plugins.PLUGINS)
+
+    def _rebuild_plugins_menu(self) -> None:
+        from hylomorph.core import plugins
+
+        menu = self.plugins_menu
+        menu.clear()
+        for name in sorted(plugins.PLUGINS):
+            menu.addAction(name, lambda n=name: self._run_plugin(n, dict(batch.default_values(n))))
+        if plugins.PLUGINS:
+            menu.addSeparator()
+        menu.addAction("Open Plugins Folder", self._open_plugins_folder)
+        menu.addAction("Write Example Plugin", self._write_example_plugin)
+
+    def _open_plugins_folder(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        from hylomorph.core import plugins
+
+        folder = plugins.plugin_dirs()[0]
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _write_example_plugin(self) -> None:
+        from hylomorph.core import plugins
+
+        folder = plugins.plugin_dirs()[0]
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "thin_dense_cloud.py"
+        if not path.exists():
+            path.write_text(plugins.EXAMPLE)
+        QMessageBox.information(self, "Custom Nodes", f"Example written to {path}.\n\nPlugins are Python files you "
+                                "write or trust: they run with your rights. Restart Hylomorph to load it (it then "
+                                "appears in Add Node, Batch Process and the command line).")
+
+    def _run_plugin(self, name: str, values: dict) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        from hylomorph.core import plugins
+
+        context = plugins.PluginContext(
+            chunk_name=chunk.name,
+            output_dir=self.project.processing_dir / "plugins" / chunk.id / self._version_name(
+                "".join(c if c.isalnum() else "_" for c in name).lower()),
+            photos={i: img.path for i, img in chunk.images.items()},
+            sparse_model_dir=Path(chunk.sparse_model_dir) if chunk.sparse_model_dir else None,
+            image_dir=Path(chunk.alignment_image_dir) if chunk.alignment_image_dir else None,
+            dense_cloud_path=Path(chunk.dense_cloud_path) if chunk.dense_cloud_path else None,
+            mesh_path=Path(chunk.mesh_path) if chunk.mesh_path else None,
+            texture_dir=Path(chunk.texture_dir) if chunk.texture_dir else None,
+            metres_per_unit=chunk.metres_per_unit,
+        )
+
+        def done(result: dict) -> None:
+            if "dense_cloud_path" in result:
+                chunk.dense_cloud_path = result["dense_cloud_path"]
+                chunk.dense_cloud_status = ReconstructionStatus.BUILT
+            if "mesh_path" in result:
+                chunk.mesh_path = result["mesh_path"]
+                chunk.mesh_status = ReconstructionStatus.BUILT
+                chunk.texture_status = ReconstructionStatus.NOT_BUILT
+                chunk.texture_dir = chunk.mesh_detail_path = None
+            self._load_saved_results()
+            if chunk.id in self._dense_clouds:
+                chunk.dense_point_count = len(self._dense_clouds[chunk.id])
+            self._commit(name)
+            self._refresh_all()
+
+        self._run_stage(name, plugins.run, (name, context, values), done, step=(name, dict(values), None))
+
+    def _submit_to_farm(self) -> None:
+        if self.project is None:
+            return
+        from hylomorph.core import farm
+
+        if self.project.manifest_path is None:
+            self._notice("Render Farm", "Save the project first, on a drive the farm machines can reach.")
+            return
+        jobs = self._batch_jobs or [batch.BatchJob(kind) for kind in (
+            "Align Photos", "Build Dense Cloud", "Build Model", "Build Texture", "Save Project")]
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Submit Batch to Render Farm")
+        form = QFormLayout(dialog)
+        intro = QLabel(f"Runs the batch ({', '.join(j.kind for j in jobs if j.enabled)}) on the project "
+                       f"{self.project.manifest_path} with the command line on a farm machine: Hylomorph must "
+                       "be installed there and the project's folder reachable at the same path. Edit the jobs "
+                       "in Batch Process first.")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        kind = QComboBox(dialog)
+        kind.addItems(list(farm.FARMS))
+        form.addRow("Farm:", kind)
+        name = QLineEdit(f"Hylomorph {self.project.name}", dialog)
+        form.addRow("Job name:", name)
+        pool = QLineEdit(dialog)
+        pool.setPlaceholderText("pool (Deadline) / partition (SLURM), optional")
+        form.addRow("Pool:", pool)
+        gpus = QSpinBox(dialog)
+        gpus.setRange(0, 8)
+        gpus.setValue(1)
+        form.addRow("GPUs:", gpus)
+        exe = QLineEdit(dialog)
+        exe.setPlaceholderText(" ".join(farm.executable()))
+        exe.setToolTip("The command that starts Hylomorph on the farm machines, if not the same as here")
+        form.addRow("Command:", exe)
+        submit = QCheckBox("Submit now (deadlinecommand / sbatch on this machine); otherwise only write the files")
+        submit.setChecked(True)
+        form.addRow(submit)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.project.save()
+        settings = farm.FarmSettings(farm=kind.currentText(), name=name.text() or "Hylomorph", pool=pool.text(),
+                                     gpus=gpus.value(), executable=exe.text(), submit=submit.isChecked())
+        try:
+            job = farm.prepare(self.project.manifest_path, jobs, settings)
+        except (OSError, subprocess.SubprocessError) as exc:
+            QMessageBox.warning(self, "Render Farm", str(exc))
+            return
+        state = "Submitted." if job.submitted else "Files written (not submitted)."
+        QMessageBox.information(self, "Render Farm", f"{state}\n\n{job.output}\n\nFolder: {job.folder}\n"
+                                f"Command: {' '.join(job.command)}")
 
     def _add_chunk(self) -> None:
         if self.project is None or self._chunk_busy("Add Chunk"):

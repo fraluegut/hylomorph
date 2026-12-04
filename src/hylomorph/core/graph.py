@@ -323,7 +323,29 @@ TEMPLATES: dict[str, list[tuple[str, str | None, dict[str, Any]]]] = {
 }
 
 
+def templates_dir() -> Path:
+    from hylomorph.core.plugins import config_dir
+
+    return config_dir() / "templates"
+
+
+def user_templates() -> dict[str, Path]:
+    """Graphs saved as templates by the user: name -> file."""
+    folder = templates_dir()
+    return {p.stem.replace("_", " "): p for p in sorted(folder.glob("*.json"))} if folder.is_dir() else {}
+
+
+def save_template(graph: Graph, name: str) -> Path:
+    safe = "_".join("".join(c if c.isalnum() or c == "-" else " " for c in name).split()) or "template"
+    path = templates_dir() / f"{safe}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    graph.save(path)
+    return path
+
+
 def from_template(name: str) -> Graph:
+    if name not in TEMPLATES and name in user_templates():
+        return Graph.load(user_templates()[name])
     graph = Graph()
     ids: dict[str, str] = {}
     for kind, upstream, values in TEMPLATES[name]:
