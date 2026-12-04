@@ -65,6 +65,7 @@ MEASURES = {
     "angle": ("View angle spread", "degrees", True),
     "noise": ("Local noise", "length", False),
     "model_distance": ("Distance to the cloud (model)", "length", False),
+    "zones": ("Zones: what to do (architecture)", "zone", False),
 }
 
 

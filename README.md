@@ -255,6 +255,18 @@ around it:
   measured point was invented by the reconstruction (filled holes,
   extrapolation).
 
+- **Zones: what to do (architecture)**: the cloud in half-metre cubes,
+  each judged against a target (default ±2 cm, a 1:100 drawing; set it
+  in the box beside). Vegetation and open ground are left out: walls,
+  roofs, openings and floors next to walls count, classed by shape, or by
+  *Recognise elements* where it has run. A zone over the target is
+  *refine* when enough photos see it from well-spread directions and
+  matching at full resolution should bring it within the target (more
+  computing helps), and *needs more photos* when not (too few views, too
+  narrow an angle, or already matched at full detail). *Select To
+  Refine* highlights the refine zones that gain most. This is the map a
+  progressive reconstruction will spend its computing by.
+
 *Colour the view* paints the cloud or the model from green (good) to
 red (poor). The table gives the share of the cloud in each band, in mm
 once the scale is known. *Select Worse* highlights the points past a

@@ -212,6 +212,9 @@ class MainWindow(QMainWindow):
         #: (precision.npz path, map) of the active chunk's dense cloud.
         self._precision: tuple[str, precision.PrecisionMap] | None = None
         self._precision_vertex_cache: tuple | None = None
+        #: (key, ZoneMap) of the active chunk's architecture zones.
+        self._zones_cache: tuple | None = None
+        self._zone_target: float | None = None
         self.console_panel.install_as_root_handler()
 
         for path, error in load_plugins():
@@ -682,6 +685,8 @@ class MainWindow(QMainWindow):
         self.precision_panel.measure_changed.connect(lambda _m: self._update_precision_view())
         self.precision_panel.colour_toggled.connect(self._toggle_precision_colours)
         self.precision_panel.select_requested.connect(self._select_imprecise)
+        self.precision_panel.threshold.editingFinished.connect(
+            lambda: self._zone_target_changed(self.precision_panel.threshold.value()))
         # What the viewport shows (Metashape's view buttons); exclusive.
         self.display_actions = {
             mode: make(label, lambda checked=False, m=mode: self._set_display_mode(m), icon_name,
@@ -2688,9 +2693,113 @@ class MainWindow(QMainWindow):
             self._precision_vertex_cache = (key, values)
         return self._precision_vertex_cache[1], "model"
 
+    def _zones(self):
+        """The active chunk's zone map (architecture zones and what each
+        needs), or None without a precision analysis."""
+        from hylomorph.reconstruction import elements, zones
+
+        map_ = self._current_precision()
+        chunk = self.project.active_chunk if self.project else None
+        if map_ is None or chunk is None:
+            return None
+        has_elements = bool(chunk.elements_path) and chunk.elements_cloud_path == chunk.dense_cloud_path \
+            and Path(chunk.elements_path).is_file()
+        key = (id(map_), self._zone_target, chunk.elements_path if has_elements else None)
+        if self._zones_cache is not None and self._zones_cache[0] == key:
+            return self._zones_cache[1]
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            dense = self._dense_clouds[chunk.id]
+            frame = self._map_frame(chunk)
+            linear = np.asarray(frame.linear, np.float64)
+            scale = abs(np.linalg.det(linear)) ** (1 / 3)
+            xyz = frame.to_plane(np.asarray(dense.xyz, np.float64))
+            normals = None
+            if dense.normals is not None:
+                normals = np.asarray(dense.normals, np.float64) @ linear.T
+                normals /= np.maximum(np.linalg.norm(normals, axis=1), 1e-12)[:, None]
+            scaled = precision.PrecisionMap(map_.views, map_.gsd * scale, map_.gsd_best * scale, map_.angle,
+                                            map_.noise * scale, map_.precision * scale, map_.sigma_px)
+            labels = None
+            if has_elements:
+                labels = elements.SectionStyler(elements.ElementMap.load(Path(chunk.elements_path))).labels_at(xyz)
+            metres = frame.units == "m"
+            target = None if self._zone_target is None else self._zone_target
+            zmap = zones.for_cloud(xyz, normals, dense.rgb, scaled, metres, target,
+                                   self._full_resolution_gain(chunk), labels)
+            self._zone_target = zmap.target
+            key = (id(map_), self._zone_target, chunk.elements_path if has_elements else None)
+            self._zones_cache = (key, zmap, "m" if metres else "units")
+        finally:
+            QApplication.restoreOverrideCursor()
+        return zmap
+
+    def _full_resolution_gain(self, chunk) -> float:
+        """How much finer full-resolution matching is than the dense
+        cloud's: aligned photo size over the matching size."""
+        preset = mvs.QUALITY_PRESETS.get(chunk.dense_quality or "")
+        if preset is None or preset.max_image_size <= 0 or not chunk.sparse_model_dir:
+            return 1.0
+        try:
+            import pycolmap
+
+            cameras = pycolmap.Reconstruction(chunk.sparse_model_dir).cameras.values()
+            longest = max(max(c.width, c.height) for c in cameras)
+        except Exception:  # noqa: BLE001 - no model on disk
+            return 1.0
+        return max(longest / preset.max_image_size, 1.0)
+
+    def _update_zones_view(self) -> None:
+        from hylomorph.reconstruction import zones
+
+        zmap = self._zones()
+        panel = self.precision_panel
+        if zmap is None:
+            panel.set_data(None)
+            return
+        units = self._zones_cache[2]
+        factor, unit = (1000.0, "mm") if units == "m" else (1.0, "units")
+        areas = zmap.areas()
+        arch = sum(v for k, v in areas.items() if k != "ignored") or 1.0
+        rows = []
+        for k in zones.STATES:
+            if areas[k] <= 0:
+                continue
+            share = areas[k] / (arch if k != "ignored" else sum(areas.values()))
+            area = f"{areas[k]:,.0f} m²" if units == "m" else f"{areas[k]:.3g} units²"
+            rows.append((f"{zones.STATE_LABELS[k]} ({area})", share, zones.STATE_COLOURS[k]))
+        refine = areas["refine"] / arch
+        photos = (areas["photos"] + areas["unseen"]) / arch
+        gain = self._full_resolution_gain(self.project.active_chunk)
+        panel.set_data(
+            f"<b>Architecture zones</b> ({zmap.size * factor / 1000 if units == 'm' else zmap.size:.3g} "
+            f"{'m' if units == 'm' else 'units'} cubes): target ±{zmap.target * factor:.3g} {unit}. "
+            f"{100 * (1 - refine - photos):.0f}% within it; {100 * refine:.0f}% would reach it matched at full "
+            f"resolution ({gain:.1f}× finer pixel; <i>Select To Refine</i> shows them); "
+            f"{100 * photos:.0f}% need more photos (closer, or from other sides). Vegetation and open ground "
+            "are left out (shares of the architecture; 'not architecture' of all).",
+            rows,
+        )
+        panel.threshold.setDecimals(0 if unit == "mm" else 4)
+        panel.set_threshold_unit(f"{unit} target", round(zmap.target * factor, 0 if unit == "mm" else 4))
+        if panel.colour.isChecked():
+            self._apply_precision_colours()
+
+    def _zone_target_changed(self, value: float) -> None:
+        if self.precision_panel.current_measure() != "zones" or self._zones_cache is None:
+            return
+        factor = 1000.0 if self._zones_cache[2] == "m" else 1.0
+        if value > 0:
+            self._zone_target = value / factor
+            self._update_zones_view()
+
     def _update_precision_view(self) -> None:
         measure = self.precision_panel.current_measure()
+        self.precision_panel.select_button.setText("Select To Refine" if measure == "zones" else "Select Worse")
         chunk = self.project.active_chunk if self.project else None
+        if measure == "zones" and self._current_precision() is not None:
+            self._update_zones_view()
+            return
         if chunk is not None and chunk.precision_path and self._current_precision() is None:
             self.precision_panel.set_data(None)
             self.precision_panel.summary.setText(
@@ -2742,6 +2851,24 @@ class MainWindow(QMainWindow):
 
     def _apply_precision_colours(self) -> None:
         measure = self.precision_panel.current_measure()
+        if measure == "zones":
+            zmap = self._zones()
+            if zmap is None:
+                return
+            rgba = zmap.colours()
+            chunk = self.project.active_chunk
+            on_model = self.viewport.displayed_cloud_kind is None and chunk.mesh_path and \
+                chunk.mesh_status == ReconstructionStatus.BUILT
+            if not on_model:
+                self.viewport.set_point_overlay(rgba)
+                return
+            mesh = self.viewport._load_mesh(chunk.mesh_path)
+            if mesh is not None:
+                from scipy.spatial import cKDTree
+
+                _, nearest = cKDTree(np.asarray(self._dense_clouds[chunk.id].xyz)).query(mesh[0], k=1, workers=-1)
+                self.viewport.set_mesh_colors(rgba[nearest, :3])
+            return
         got = self._precision_values(measure)
         if got is None:
             return
@@ -2772,6 +2899,21 @@ class MainWindow(QMainWindow):
         measure = self.precision_panel.current_measure()
         if measure == "model_distance":
             QMessageBox.information(self, "Select Worse", "Selection works on the cloud: pick another measure.")
+            return
+        if measure == "zones":
+            zmap = self._zones()
+            if zmap is None or self._ensure_cloud_view() is None:
+                return
+            chosen = np.zeros(len(zmap.count), bool)
+            chosen[zmap.worst(0.8)] = True
+            mask = chosen[zmap.point_zone]
+            shown = self.viewport.highlight_points(mask, (1.0, 0.1, 0.9, 1.0))
+            area = float(zmap.area[chosen].sum())
+            self.statusBar().showMessage(
+                f"{int(chosen.sum()):,} zones to refine ({area:,.0f} of "
+                f"{zmap.areas()['refine']:,.0f} to refine, the 80% that gains most; {shown:,} points on "
+                "screen). Refine Picked Surface (S on one of them) rebuilds a surface at full detail.", 15000
+            )
             return
         if self._ensure_cloud_view() is None:
             return

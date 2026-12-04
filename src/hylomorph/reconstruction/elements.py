@@ -143,8 +143,12 @@ class ElementMap:
 
 
 def ground_heights(xyz: np.ndarray, cell: float, window: float) -> Callable[[np.ndarray], np.ndarray]:
-    """Ground under any x, y: the lowest points per cell, opened over
-    `window` (wider than a building) so roofs drop out, then smoothed."""
+    """Ground under any x, y. Progressive morphological filter (Zhang et
+    al. 2003): the lowest point per cell, opened with growing windows up
+    to `window` (wider than a building); a cell that a window lowers by
+    more than the terrain's slope allows is not ground (roof, tree, car).
+    The ground left is filled in under what was taken out, and smoothed.
+    Unlike one wide opening, sloping and terraced ground stays ground."""
     from scipy import ndimage
 
     lo = xyz[:, :2].min(axis=0)
@@ -152,14 +156,33 @@ def ground_heights(xyz: np.ndarray, cell: float, window: float) -> Callable[[np.
     shape = tuple(ij.max(axis=0) + 1)
     grid = np.full(shape, np.inf)
     np.minimum.at(grid, (ij[:, 0], ij[:, 1]), xyz[:, 2])
-    filled = np.where(np.isinf(grid), np.nan, grid)
-    if np.isnan(filled).all():
+    seen = np.isfinite(grid)
+    if not seen.any():
         base = float(np.percentile(xyz[:, 2], 1))
         return lambda q: np.full(len(q), base)
-    fill = np.nanpercentile(filled, 5)
-    size = max(3, int(window / cell) | 1)
-    opened = ndimage.grey_opening(np.where(np.isnan(filled), fill, filled), size=(size, size))
-    smooth = ndimage.uniform_filter(opened, size=3)
+    # empty cells take their nearest seen cell's height
+    _, (ni, nj) = ndimage.distance_transform_edt(~seen, return_indices=True)
+    surface = grid[ni, nj]
+    # stray points far below their neighbours (matching errors) are not ground
+    median = ndimage.median_filter(surface, size=5)
+    surface = np.where(surface < median - 4 * cell, median, surface)
+    ground = np.ones(shape, bool)
+    slope, dh0, dh_max = 0.3, 0.6 * cell, 6.0 * cell
+    previous, size = 1, 3
+    top = max(3, int(window / cell) | 1)
+    while True:
+        opened = ndimage.grey_opening(surface, size=(size, size))
+        dh = min(dh0 + slope * (size - previous) * cell, dh_max)
+        ground &= surface - opened <= dh
+        surface = opened
+        if size >= top:
+            break
+        previous, size = size, min(2 * size - 1, top)
+    keep = ground & seen
+    if not keep.any():
+        keep = seen
+    _, (gi, gj) = ndimage.distance_transform_edt(~keep, return_indices=True)
+    smooth = ndimage.uniform_filter(np.where(keep, grid, grid[gi, gj]), size=3)
 
     def at(q: np.ndarray) -> np.ndarray:
         k = np.clip(((np.asarray(q)[:, :2] - lo) / cell).astype(np.int64), 0, np.array(shape) - 1)

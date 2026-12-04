@@ -13,6 +13,9 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ### Added
 
+- Precision: *Zones: what to do (architecture)*. Half-metre zones of
+  walls, roofs and floors by walls judged against a target: within it,
+  refine (full-resolution matching would reach it) or needs more photos.
 - Sections: cut coloured by element from the shape alone (wall, floor,
   roof, vegetation), *Hide vegetation*, and the *Stacked plan*: many
   parallel cuts laid on one drawing, keeping what most of them cross as a
@@ -78,6 +81,12 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ### Removed
 - Floor Plan (walls fitted to the cloud): replaced by Sections.
+
+### Fixed
+
+- Ground under sloping or terraced sites (sections, elements): a
+  progressive morphological filter instead of one wide opening, which
+  sank the ground on slopes and called flat ground "roof".
 
 ## [0.1.0b1] - 2026-12-04
 
