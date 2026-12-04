@@ -87,6 +87,8 @@ JOB_TYPES: dict[str, JobType] = {
         JobType("Set Scale", None, extra={"metres_per_unit": 1.0}, help="Metres per model unit"),
         JobType("Export DEM", None, extra=_export_folder(), help="Copy the DEM GeoTIFF to a folder"),
         JobType("Export Orthomosaic", None, extra=_export_folder(), help="Copy the last orthomosaic (and its layers) to a folder"),
+        JobType("Export Cameras", None, extra=_export_folder() | {"undistort": False},
+                help="The aligned cameras as USD, a Blender script and a Nuke .chan (matchmoving)"),
         JobType("Save Project", None, help="Save the project"),
     )
 }

@@ -422,7 +422,6 @@ class MainWindow(QMainWindow):
                 "stay where they are, so the region, scale and markers stay valid")
         self.act_build_dense = make("Build Dense Cloud…", self._build_dense_cloud, "point_cloud")
         self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
-        not_yet = "Not implemented yet"
         self.act_build_texture = make("Build Texture…", self._build_texture, "build_texture")
         self.act_clean_model = make("Clean Model…", self._clean_model, "clean_model",
                                     tip="A light model: flat walls, ground and roofs become a few flat "
@@ -460,9 +459,23 @@ class MainWindow(QMainWindow):
         self.act_export_tiles = make("Export Tiled Model…", self._export_tiles,
                                      tip="The textured model as Cesium 3D Tiles (levels of detail, georeferenced): "
                                          "for CesiumJS, Cesium ion, QGIS, Unreal / Unity")
-        self.unimplemented_workflow = [
-            self.act_export_tiles, make("Build Panorama…", tip=not_yet, enabled=False)
-        ]
+        self.act_build_panorama = make(
+            "Build Panorama…", self._build_panorama,
+            tip="Stitch photos taken turning on the spot into one image (spherical, cylindrical or flat); "
+                "needs no alignment")
+        self.unimplemented_workflow = [self.act_export_tiles, self.act_build_panorama]
+        self.act_import_video = make(
+            "Import Video…", self._import_video,
+            tip="Photos from a video: the sharpest frame of each stretch, skipping where the camera stands still "
+                "(as Meshroom's keyframe selection)")
+        self.act_export_cameras = make(
+            "Export Cameras…", self._export_cameras,
+            tip="The aligned cameras for 3D and compositing programs (matchmoving): USD, a Blender script, a "
+                "Nuke .chan; optionally the photos undistorted")
+        self.act_merge_brackets = make(
+            "Merge Exposure Brackets…", self._merge_brackets,
+            tip="Fuse each bracket of exposures (found from the EXIF) into one photo with detail in shadows "
+                "and highlights: a new chunk with the fused photos")
         self.act_add_chunk = make("Add Chunk", self._add_chunk, tip="A new, empty chunk (made active)")
         self.act_align_chunks = make("Align Chunks…", self._align_chunks,
                                      tip="Put chunks in one frame: by shared photos, markers or georeference")
@@ -650,9 +663,9 @@ class MainWindow(QMainWindow):
         file_menu = menubar.addMenu("&File")
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
-        file_menu.addActions([self.act_import_photos, self.act_add_folder])
+        file_menu.addActions([self.act_import_photos, self.act_add_folder, self.act_import_video])
         file_menu.addSeparator()
-        file_menu.addAction(self.act_export_blender)
+        file_menu.addActions([self.act_export_blender, self.act_export_cameras])
         file_menu.addActions([self.act_export_points, self.act_export_tiles, self.act_export_dem,
                               self.act_export_ortho, self.act_report])
         file_menu.addSeparator()
@@ -710,7 +723,7 @@ class MainWindow(QMainWindow):
             panes.addAction(dock.toggleViewAction())
 
         workflow_menu = menubar.addMenu("&Workflow")
-        workflow_menu.addActions([self.act_import_photos, self.act_add_folder])
+        workflow_menu.addActions([self.act_import_photos, self.act_add_folder, self.act_import_video])
         workflow_menu.addSeparator()
         # Processing order: tie points -> dense cloud -> model -> texture.
         workflow_menu.addActions([self.act_align, self.act_extend_alignment, self.act_build_dense,
@@ -751,7 +764,7 @@ class MainWindow(QMainWindow):
         masks_menu = tools_menu.addMenu("Masks")
         masks_menu.addActions([self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks])
         tools_menu.addSeparator()
-        tools_menu.addActions([self.act_photo_copies, self.act_free_space])
+        tools_menu.addActions([self.act_photo_copies, self.act_merge_brackets, self.act_free_space])
         tools_menu.addSeparator()
         tools_menu.addAction(self.act_compare_flows)
         tools_menu.addSeparator()
@@ -3051,6 +3064,8 @@ class MainWindow(QMainWindow):
                 self._refresh_all()
             elif job.kind in ("Export DEM", "Export Orthomosaic"):
                 ok = self._batch_export(job)
+            elif job.kind == "Export Cameras":
+                ok = self._batch_export_cameras(job)
             elif job.kind == "Save Project":
                 if self.project.manifest_path is None:
                     run["error"] = "the project has never been saved: use Save Project As first"
@@ -3080,6 +3095,25 @@ class MainWindow(QMainWindow):
             self._batch["error"] = str(exc)
             return False
         self.console_panel.append_stage(f"Exported {', '.join(p.name for p in written)}")
+        return True
+
+    def _batch_export_cameras(self, job: batch.BatchJob) -> bool:
+        from hylomorph.reconstruction import camera_export
+
+        chunk = self.project.active_chunk
+        if not chunk.sparse_model_dir or not chunk.alignment_image_dir:
+            self._batch["error"] = "not aligned"
+            return False
+        frame = self._map_frame(chunk)
+        transform = np.eye(4)
+        transform[:3, :3], transform[:3, 3] = frame.linear, frame.offset
+        folder = Path(job.values["folder"] or self.project.processing_dir / "exports") / (
+            f"{chunk.name.replace(' ', '_')}_cameras")
+        files = camera_export.export_cameras(
+            Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), folder,
+            camera_export.ExportCamerasSettings(undistort=bool(job.values.get("undistort")), transform=transform.tolist(),
+                                                metres_per_unit=1.0 if frame.units == "m" else None))
+        self.console_panel.append_stage(f"Exported {', '.join(p.name for p in files)} to {folder}")
         return True
 
     def _batch_step_done(self, ok: bool) -> None:
@@ -3583,6 +3617,196 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, title, "Wait for the running stage to finish.")
             return True
         return False
+
+    # -- video, cameras, brackets, panoramas ---------------------------------
+
+    def _import_video(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        from hylomorph.reconstruction import video
+
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, "Import Video", "", "Video (" + " ".join(f"*{x}" for x in sorted(video.VIDEO_SUFFIXES)) + ")")
+        if not path_str:
+            return
+        path = Path(path_str)
+        try:
+            info = video.probe(path)
+        except Exception as exc:  # noqa: BLE001 — any decoder problem is reported
+            QMessageBox.warning(self, "Import Video", f"Could not read {path.name}: {exc}")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Import Video")
+        form = QFormLayout(dialog)
+        form.addRow(QLabel(f"{path.name}: {info.width}×{info.height}, {info.fps:.1f} fps, "
+                           f"{info.frames / max(info.fps, 1):.0f} s ({info.frames:,} frames)"))
+        frames = QSpinBox(dialog)
+        frames.setRange(10, 5000)
+        frames.setValue(min(150, max(10, info.frames // 10)))
+        frames.setToolTip("At most this many frames: the sharpest of each stretch of the video")
+        form.addRow("Frames:", frames)
+        focal = QDoubleSpinBox(dialog)
+        focal.setRange(0, 400)
+        focal.setDecimals(1)
+        focal.setSpecialValueText("unknown")
+        focal.setSuffix(" mm")
+        focal.setToolTip("The lens in 35 mm terms, if known (phones: ~26 mm main camera); written to the frames' "
+                         "EXIF so the alignment starts from it")
+        form.addRow("Focal (35 mm):", focal)
+        size = QSpinBox(dialog)
+        size.setRange(-1, 8192)
+        size.setValue(-1)
+        size.setSpecialValueText("video size")
+        form.addRow("Longest side:", size)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        settings = video.VideoSettings(max_frames=frames.value(), focal_35mm=focal.value(), max_size=size.value())
+        out = self.project.processing_dir / "video" / chunk.id / self._version_name(path.stem.replace(" ", "_"))
+        self._run_stage(f"Importing video {path.name}", video.extract_keyframes, (path, out),
+                        self._on_video_imported, kwargs={"settings": settings})
+
+    def _on_video_imported(self, frames: list) -> None:
+        self._import_photo_paths([Path(p) for p in frames])
+        logger.info("Video frames imported: align them with pair preselection Sequential (frames in order) "
+                    "or Vocabulary tree.")
+
+    def _export_cameras(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.sparse_model_dir or not chunk.alignment_image_dir:
+            self._notice("Export Cameras", "Align photos first.")
+            return
+        from hylomorph.reconstruction import camera_export
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Export Cameras")
+        form = QFormLayout(dialog)
+        boxes = {}
+        notes = {"USD": "cameras.usda — Blender, Houdini, Maya, Nuke, Unreal (cameras, animated camera, tie points)",
+                 "Blender": "cameras_blender.py — run in Blender's Scripting tab (photos as backgrounds)",
+                 "Nuke": "camera.chan — import on a Camera node (rotation order ZXY)"}
+        for name in camera_export.FORMATS:
+            box = QCheckBox(f"{name}: {notes[name]}", dialog)
+            box.setChecked(True)
+            boxes[name] = box
+            form.addRow(box)
+        undistort = QCheckBox("Also undistort the photos (and write the cameras for them)", dialog)
+        undistort.setToolTip("3D programs use pinhole cameras: with the lens distortion removed from the photos, "
+                             "a render lines up with them exactly")
+        form.addRow(undistort)
+        frame = self._map_frame(chunk)
+        form.addRow(QLabel("Frame: " + (f"{frame.crs_name}, metres" if frame.units == "m"
+                                         else "the alignment's (no real size)")))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        folder = pick_folder(self, "Export cameras to folder")
+        if folder is None:
+            return
+        transform = np.eye(4)
+        transform[:3, :3] = frame.linear
+        transform[:3, 3] = frame.offset
+        poses = self._camera_poses.get(chunk.id) or []
+        if poses:  # far from the origin (map coordinates): shift next to it, 3D programs lose precision out there
+            centre = frame.to_plane(np.array([p.center for p in poses])).mean(axis=0)
+            if np.abs(centre).max() > 1e4:
+                origin = np.round(centre / 100) * 100
+                transform[:3, 3] -= origin
+                logger.info("Cameras exported relative to %s (map coordinates minus this origin)", origin.tolist())
+        settings = camera_export.ExportCamerasSettings(
+            formats=[n for n, b in boxes.items() if b.isChecked()], undistort=undistort.isChecked(),
+            transform=transform.tolist(), metres_per_unit=1.0 if frame.units == "m" else None)
+        out = folder / f"{chunk.name.replace(' ', '_')}_cameras"
+        self._run_stage("Export Cameras", camera_export.export_cameras,
+                        (Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), out),
+                        lambda files: self.statusBar().showMessage(f"Cameras exported to {out}", 20000),
+                        kwargs={"settings": settings})
+
+    def _merge_brackets(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.photo_count < 2:
+            return
+        from hylomorph.reconstruction import hdr
+
+        shots = [hdr.Shot(img.path, hdr.exposure_seconds(img.exif.exposure_time),
+                          hdr._taken(img.exif.datetime_original)) for img in chunk.images.values()]
+        groups = hdr.group_brackets(shots)
+        brackets = [g for g in groups if len(g) > 1]
+        if not brackets:
+            self._notice("Merge Exposure Brackets", "No brackets found: no consecutive photos with different "
+                         "exposure times.")
+            return
+        answer = QMessageBox.question(
+            self, "Merge Exposure Brackets",
+            f"{len(brackets)} bracket(s) found ({sum(len(g) for g in brackets)} photos), "
+            f"{len(groups) - len(brackets)} single photo(s).\n\nFuse each bracket into one photo, in a new chunk?")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        out = self.project.processing_dir / "hdr" / chunk.id / self._version_name("brackets")
+        name = f"{chunk.name} (merged exposures)"
+        self._run_stage("Merging exposure brackets", hdr.merge_brackets, (shots, out),
+                        lambda paths: self._new_chunk_with_photos(name, paths))
+
+    def _new_chunk_with_photos(self, name: str, paths: list) -> None:
+        from hylomorph.core.chunk import Chunk
+
+        chunk = Chunk(name=name)
+        chunk.add_photos([Path(p) for p in paths])
+        self.project.manifest.chunks[chunk.id] = chunk
+        self.project.manifest.active_chunk_id = chunk.id
+        self._commit(f"Add {chunk.name}")
+        self._refresh_all()
+
+    def _build_panorama(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.photo_count < 2:
+            self._notice("Build Panorama", "Add the photos of the panorama first (at least two).")
+            return
+        from hylomorph.reconstruction import panorama
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Build Panorama")
+        form = QFormLayout(dialog)
+        intro = QLabel(f"Stitch the chunk's {chunk.photo_count} photos, taken turning on the spot, into one image.")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        projection = QComboBox(dialog)
+        projection.addItems(list(panorama.PROJECTIONS))
+        projection.setToolTip("Spherical: wide and full-turn panoramas. Cylindrical: a horizontal sweep. "
+                              "Plane: a few photos of a flat scene")
+        form.addRow("Projection:", projection)
+        size = QSpinBox(dialog)
+        size.setRange(500, 10000)
+        size.setValue(2000)
+        size.setToolTip("Photos are scaled to this longest side first (bigger: sharper, slower)")
+        form.addRow("Photo size:", size)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        photos = sorted((img.path for img in chunk.images.values()), key=lambda p: p.name)
+        out = self.project.processing_dir / "panoramas" / chunk.id / f"{self._version_name('panorama')}.jpg"
+        settings = panorama.PanoramaSettings(projection=projection.currentText(), work_size=size.value())
+        self._run_stage("Building panorama", panorama.build_panorama, (photos, out), self._on_panorama_built,
+                        kwargs={"settings": settings})
+
+    def _on_panorama_built(self, path) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        logger.info("Panorama written to %s", path)
+        self.statusBar().showMessage(f"Panorama: {path}", 30000)
+        if not self.headless:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _add_chunk(self) -> None:
         if self.project is None or self._chunk_busy("Add Chunk"):

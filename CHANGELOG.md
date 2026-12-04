@@ -22,6 +22,12 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   sight (as in Meshroom / OpenMVS), next to Poisson.
 - Refine Mesh: photo-consistency refinement of the model (normalised
   cross correlation along each vertex's normal), with subdivision.
+- Import Video (keyframes: sharpest per stretch, standing still skipped),
+  also from the command line.
+- Export Cameras: USD, Blender script, Nuke .chan, optionally undistorted
+  photos (matchmoving); batch job "Export Cameras".
+- Merge Exposure Brackets (exposure fusion) and Build Panorama (stitching).
+- Optional `vision` extra: OpenCV and ffmpeg.
 - Command line without a window: `hylomorph process` (a new project from
   photos), `hylomorph run` (a batch on a saved project), `hylomorph jobs`.
 

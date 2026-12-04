@@ -69,8 +69,28 @@ Main features:
   first. On the demo object the photos' agreement rises from 0.33 to
   0.49.
 
+- **Video and VFX** (needs the `vision` extra):
+  - *Import Video* — the sharpest frame of each stretch of the video
+    (variance of the Laplacian), skipping stretches where the camera
+    stands still; frames get the focal length (35 mm) in their EXIF.
+    The command line takes videos too: `hylomorph process clip.mp4 -o p.hyl`.
+  - *Export Cameras* — the aligned cameras as USD (`cameras.usda`: one
+    camera per photo, an animated camera through them, the tie points),
+    a Blender script (cameras, animated camera, photos as backgrounds)
+    and a Nuke `.chan`; optionally the photos undistorted with pinhole
+    cameras to match. Alembic is not written (no library for it here):
+    USD carries the same and every program named reads it.
+  - *Merge Exposure Brackets* (Tools) — brackets found from the EXIF
+    (consecutive photos with different exposure times, seconds apart),
+    aligned (median threshold bitmaps) and fused (Mertens exposure
+    fusion) into one photo each, in a new chunk.
+  - *Build Panorama* — photos taken turning on the spot stitched
+    (OpenCV: features, rotation model with bundle adjustment, spherical /
+    cylindrical / plane projection, seams, multi-band blending); needs
+    no alignment.
+
 Not implemented yet, and their menu entries say so (visible, disabled,
-never faked): panoramas, simulation.
+never faked): simulation.
 
 On first launch the app opens with a bundled demo project (110 photos of a
 handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
@@ -840,6 +860,8 @@ uv sync --extra colmap-cuda   # also Build Point Cloud (needs an NVIDIA GPU;
                                # conflicts with the colmap extra — pick one)
 uv sync --extra mesh          # also Build Model (Open3D, CPU, any platform)
 uv sync --extra ai            # also Detect Materials (PyTorch CUDA + transformers, ~3 GB)
+uv sync --extra vision        # video import, exposure brackets, panoramas, calibration,
+                              # markers (OpenCV + its own ffmpeg)
 ```
 
 `colmap` and `colmap-cuda` both provide the `pycolmap` import but are

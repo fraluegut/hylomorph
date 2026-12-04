@@ -33,6 +33,7 @@ STEPS = {
     "dem": "Build DEM",
     "ortho": "Build Orthomosaic",
     "precision": "Analyse Precision",
+    "cameras": "Export Cameras",
 }
 DEFAULT_STEPS = "align,dense,model,texture"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
@@ -61,7 +62,10 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     process = sub.add_parser("process", help="new project from photos, processed without a window")
-    process.add_argument("photos", nargs="+", type=Path, help="photo files or folders (searched recursively)")
+    process.add_argument("photos", nargs="+", type=Path,
+                         help="photo files, folders (searched recursively) or videos (keyframes are taken)")
+    process.add_argument("--video-frames", type=int, default=150, help="keyframes per video (default 150)")
+    process.add_argument("--focal35", type=float, default=0.0, help="the video's focal length in 35 mm terms")
     process.add_argument("-o", "--output", type=Path, required=True, help="the project file to write (.hyl)")
     process.add_argument("--steps", default=DEFAULT_STEPS,
                          help=f"comma-separated, in order: {', '.join(STEPS)} (default: {DEFAULT_STEPS})")
@@ -87,10 +91,17 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--native-log", action="store_true", help="also COLMAP's own log lines")
 
 
-def _photos(paths: list[Path]) -> list[Path]:
+def _photos(paths: list[Path], frames_dir: Path | None = None, frames: int = 150, focal35: float = 0.0) -> list[Path]:
+    from hylomorph.reconstruction import video
+
     found: list[Path] = []
     for path in paths:
-        if path.is_dir():
+        if path.is_file() and path.suffix.lower() in video.VIDEO_SUFFIXES:
+            folder = (frames_dir or path.parent) / f"{path.stem}_frames"
+            found.extend(video.extract_keyframes(path, folder, video.VideoSettings(max_frames=frames,
+                                                                                   focal_35mm=focal35),
+                                                 progress=lambda m: print(m, flush=True)))
+        elif path.is_dir():
             found.extend(sorted(p for p in path.rglob("*") if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file()))
         elif path.is_file():
             found.append(path)
@@ -206,10 +217,11 @@ def headless(args: argparse.Namespace) -> int:
     window.batch_finished.connect(finished)
 
     if args.command == "process":
-        photos = _photos(args.photos)
+        output = args.output if args.output.suffix == ".hyl" else args.output.with_suffix(".hyl")
+        photos = _photos(args.photos, output.parent / f"{output.stem}_data" / "video", args.video_frames,
+                         args.focal35)
         if not photos:
             raise SystemExit("hylomorph: no photos found")
-        output = args.output if args.output.suffix == ".hyl" else args.output.with_suffix(".hyl")
         project = Project.new(output.stem)
         added = project.active_chunk.add_photos(photos)
         print(f"{len(added)} photo(s) in a new project {output}", flush=True)

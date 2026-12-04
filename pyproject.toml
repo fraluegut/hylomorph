@@ -40,6 +40,10 @@ dev = [
     "ruff>=0.5",
     "mypy>=1.10",
 ]
+vision = [
+    "imageio-ffmpeg>=0.5",
+    "opencv-python-headless>=4.8",
+]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu128", extra = "ai" }]
