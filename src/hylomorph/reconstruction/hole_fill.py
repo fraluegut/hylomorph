@@ -22,7 +22,8 @@ though the surface around it is plainly continuous.
    farther away (an open doorway, a window, the sky between two walls)
    is dropped.
 5. Colour: the median of the photos that see it, with nothing nearer in
-   front.
+   front, each first brought to the average exposure (reconstruction.
+   exposure: a video's frames are not equally bright).
 
 Off by default: it adds surface that was not measured. The points added
 are written apart (filled.ply) as well, so they can be told from the
@@ -39,6 +40,7 @@ from pathlib import Path
 import numpy as np
 
 from hylomorph.engines.cancel import CancelToken, check
+from hylomorph.reconstruction import exposure
 
 #: Largest hole filled, in point spacings of the cloud (its radius).
 MAX_GAP_POINTS = 150
@@ -184,7 +186,7 @@ def hole_candidates(
     cand_n = np.asarray(sampled.normals)
     tree = cKDTree(xyz)
     reach = max_gap_points * spacing
-    dist, near = tree.query(cand, k=HOLE_K, distance_upper_bound=reach)
+    dist, _ = tree.query(cand, k=HOLE_K, distance_upper_bound=reach)
     far = dist[:, -1]
     within = np.isfinite(dist[:, 0])  # some real point not too far
     if debug is not None:
@@ -278,9 +280,12 @@ def fill_holes(
                           time.monotonic() - start)
     say("Checking the photos do not see through the holes…")
     views = _views(model_dir, image_dir)
+    gains = exposure.photo_gains(views, image_dir, say)
     through = np.zeros(len(cand), dtype=np.int32)
     seen = np.zeros(len(cand), dtype=np.int32)
-    colours: list[list[np.ndarray]] = [[] for _ in range(len(cand))]
+    # up to COLOUR_VIEWS samples per point, linear light at the average exposure
+    samples = np.full((len(cand), COLOUR_VIEWS, 3), np.nan, dtype=np.float32)
+    taken = np.zeros(len(cand), dtype=np.int32)
     order = np.random.default_rng(0).permutation(len(views))
     for k, vi in enumerate(order, start=1):
         check(cancel_token)
@@ -302,24 +307,25 @@ def fill_holes(
         # seen, and the nearest real thing on that line of sight lies behind it: empty space
         through[idx[visible & np.isfinite(nearest) & (nearest > cdepth[idx] * (1 + SEE_THROUGH))]] += 1
         sel = idx[visible]
+        sel = sel[taken[sel] < COLOUR_VIEWS]
         if len(sel):
-            have = np.array([len(colours[i]) < COLOUR_VIEWS for i in sel])
-            sel = sel[have]
-            if len(sel):
-                with Image.open(image_dir / image.name) as im:
-                    photo = np.asarray(im.convert("RGB"))
-                h, w = photo.shape[:2]
-                x = np.clip(cpx[sel, 0] * w / image.camera.width, 0, w - 1).astype(int)
-                y = np.clip(cpx[sel, 1] * h / image.camera.height, 0, h - 1).astype(int)
-                for i, c in zip(sel, photo[y, x], strict=True):
-                    colours[i].append(c)
+            with Image.open(image_dir / image.name) as im:
+                photo = np.asarray(im.convert("RGB"))
+            h, w = photo.shape[:2]
+            x = np.clip(cpx[sel, 0] * w / image.camera.width, 0, w - 1).astype(int)
+            y = np.clip(cpx[sel, 1] * h / image.camera.height, 0, h - 1).astype(int)
+            linear = exposure.to_linear(photo[y, x].astype(np.float32) / 255.0)
+            samples[sel, taken[sel]] = linear / gains.get(image.image_id, np.ones(3)).astype(np.float32)
+            taken[sel] += 1
     keep = (seen > 0) & (through <= np.maximum(1, seen // 4))
     if debug is not None:
         debug["unseen"] = cand[seen == 0].copy()
         debug["through"] = cand[(seen > 0) & ~keep].copy()
     cand, cand_n = cand[keep], cand_n[keep]
-    cols = np.array([np.median(np.array(colours[i]), axis=0) if colours[i] else (128, 128, 128)
-                     for i in np.flatnonzero(keep)], dtype=np.uint8).reshape(-1, 3)
+    with np.errstate(all="ignore"):
+        median = np.nanmedian(samples[keep], axis=1)
+    median = np.where(np.isfinite(median), median, exposure.to_linear(np.float32(0.5)))
+    cols = (exposure.to_srgb(median) * 255.0 + 0.5).astype(np.uint8).reshape(-1, 3)
     say(f"{len(cand):,} points added to fill holes ({time.monotonic() - start:.0f}s).")
     base_n = normals if normals is not None else np.zeros_like(xyz)
     return FillResult(

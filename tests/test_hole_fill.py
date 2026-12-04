@@ -57,3 +57,21 @@ def test_dense_settings_offer_fill_holes_off_by_default():
     assert mvs.DenseSettings().fill_holes is False
     job = batch.BatchJob("Build Dense Cloud")
     assert job.settings().fill_holes is False
+
+
+def test_exposure_gains_from_tie_points():
+    """A photo twice as bright as the others gets gain 2; the colours of
+    a point then agree once divided by their photo's gain."""
+    from hylomorph.reconstruction import exposure
+
+    rng = np.random.default_rng(0)
+    truth = rng.uniform(0.05, 0.5, size=(200, 3))
+    exposures = {1: np.array([1.0, 1.0, 1.0]), 2: np.array([2.0, 2.0, 2.0]), 3: np.array([1.0, 0.8, 1.2])}
+    samples = {photo: {pid: truth[pid] * e for pid in range(200)} for photo, e in exposures.items()}
+    gains = exposure.gains_from_samples(samples)
+    mean = np.exp(np.mean([np.log(e) for e in exposures.values()], axis=0))
+    for photo, e in exposures.items():
+        assert np.allclose(gains[photo], e / mean, rtol=1e-6)
+    a = samples[2][7] / gains[2]
+    b = samples[3][7] / gains[3]
+    assert np.allclose(a, b)
