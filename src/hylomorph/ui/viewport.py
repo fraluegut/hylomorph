@@ -39,6 +39,25 @@ from hylomorph.ui.textured_mesh_item import GLTexturedMeshItem
 
 #: Most points drawn at once; bigger clouds are evenly subsampled for display.
 MAX_DISPLAYED_POINTS = 3_000_000
+#: Adaptive point size: each point as wide as the distance to its
+#: POINT_SIZE_K-th neighbour (times POINT_SIZE_FILL), capped at
+#: POINT_SIZE_CAP times the typical size (a stray point is not a blot).
+POINT_SIZE_K = 6
+POINT_SIZE_FILL = 1.3
+POINT_SIZE_CAP = 3.0
+
+
+def adaptive_point_sizes(xyz: np.ndarray) -> np.ndarray:
+    """World-space size per point: about the gap to its neighbours, so a
+    thin part of the cloud reads as surface, not as scattered dots."""
+    from scipy.spatial import cKDTree
+
+    if len(xyz) <= POINT_SIZE_K:
+        return np.full(len(xyz), 1e-3, dtype=np.float32)
+    dist = cKDTree(xyz).query(xyz, k=POINT_SIZE_K + 1, workers=-1)[0][:, -1]
+    typical = float(np.median(dist))
+    return (np.clip(dist, typical / POINT_SIZE_CAP, typical * POINT_SIZE_CAP) * POINT_SIZE_FILL).astype(np.float32)
+
 
 #: What the viewport shows, like Metashape's toolbar view buttons:
 #: tie points (sparse cloud), dense cloud, model (solid) or model (textured),
@@ -234,6 +253,9 @@ class Viewport(QWidget):
         # GL items. "Model items" get the object transform; the grid,
         # gimbal and region stay in display space.
         self._scatter: gl.GLScatterPlotItem | None = None
+        #: Points sized to the gaps between them (View > Adaptive Point Size).
+        self.adaptive_point_size = True
+        self._point_size_cache: tuple | None = None
         self._mesh_item: gl.GLMeshItem | None = None
         #: One textured mesh item per texture page.
         self._tex_items: list[GLTexturedMeshItem] = []
@@ -887,16 +909,30 @@ class Viewport(QWidget):
         self._displayed_original_indices = original_indices
         self._selected_mask = np.zeros(xyz.shape[0], dtype=bool)
 
-        # Dense clouds need small points or they merge into a blob.
-        size = 4.0 if xyz.shape[0] < 200_000 else 2.0
+        if self.adaptive_point_size and xyz.shape[0] > POINT_SIZE_K:
+            # World-sized points as wide as the gaps between them: thin parts
+            # of the cloud read as surface at any zoom. Measured once on the
+            # whole cloud (a few seconds for millions of points), then picked
+            # for what is shown; a thinned display gets wider points.
+            key = (id(point_cloud), len(point_cloud))
+            if self._point_size_cache is None or self._point_size_cache[0] != key:
+                self._point_size_cache = (key, adaptive_point_sizes(
+                    self._to_model(np.asarray(point_cloud.xyz, dtype=np.float32))))
+            thinning = len(point_cloud) / max(len(original_indices), 1) if mask is None else (
+                int(mask.sum()) / max(len(original_indices), 1))
+            size = self._point_size_cache[1][original_indices] * np.float32(max(thinning, 1.0) ** 0.5)
+            px_mode = False
+        else:
+            # Dense clouds need small points or they merge into a blob.
+            size, px_mode = (4.0 if xyz.shape[0] < 200_000 else 2.0), True
         if self._scatter is None:
-            self._scatter = gl.GLScatterPlotItem(pos=xyz, color=rgba, size=size, pxMode=True)
+            self._scatter = gl.GLScatterPlotItem(pos=xyz, color=rgba, size=size, pxMode=px_mode)
             # pyqtgraph's default is additive blending: overlapping points
             # add up to pure white, hiding the real colours.
             self._scatter.setGLOptions("opaque")
             self.gl_view.addItem(self._scatter)
         else:
-            self._scatter.setData(pos=xyz, color=rgba, size=size)
+            self._scatter.setData(pos=xyz, color=rgba, size=size, pxMode=px_mode)
         self._scatter.show()
         for item in (self._mesh_item, *self._tex_items):
             if item is not None:
@@ -956,6 +992,15 @@ class Viewport(QWidget):
         for item in (self._scatter, *self._tex_items):
             if item is not None:
                 item.hide()
+
+    def set_adaptive_point_size(self, on: bool) -> None:
+        """Points as wide as the gaps between them (world size), or a fixed
+        size on screen."""
+        if on == self.adaptive_point_size:
+            return
+        self.adaptive_point_size = on
+        if self._last_refresh is not None:
+            self.refresh(*self._last_refresh)
 
     def set_show_colors(self, on: bool) -> None:
         """Photo colours on points, model and texture, or plain grey

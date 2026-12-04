@@ -141,3 +141,36 @@ def test_region_removed_stays_removed_and_fits_to_everything(qtbot):
     window.act_reset_region.trigger()
     assert max(chunk.region_size) < 20
 
+
+
+def test_adaptive_point_size_follows_the_gaps(qtbot):
+    """World-sized points as wide as the gaps between them: wider where
+    the cloud is thin; off gives a fixed size on screen."""
+    from pathlib import Path
+
+    import numpy as np
+
+    from hylomorph.core.chunk import ReconstructionStatus
+    from hylomorph.engines.colmap.sfm import SparsePointCloud
+    from hylomorph.ui.viewport import adaptive_point_sizes
+
+    rng = np.random.default_rng(0)
+    dense = rng.uniform(0, 1, size=(4000, 3)) * (1, 1, 0)
+    thin = rng.uniform(0, 1, size=(250, 3)) * (1, 1, 0) + (2, 0, 0)
+    sizes = adaptive_point_sizes(np.concatenate([dense, thin]).astype(np.float32))
+    assert np.median(sizes[4000:]) > 2.5 * np.median(sizes[:4000])
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    chunk = window.project.active_chunk
+    samples = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+    chunk.add_photos(samples[:2])
+    chunk.sparse_cloud_status = ReconstructionStatus.BUILT
+    xyz = np.concatenate([dense, thin])
+    cloud = SparsePointCloud(xyz=xyz, rgb=np.full((len(xyz), 3), 128, np.uint8))
+    window.act_adaptive_points.setChecked(True)
+    window.viewport.refresh(chunk, cloud, None, [])
+    scatter = window.viewport._scatter
+    assert scatter.pxMode is False and isinstance(scatter.size, np.ndarray) and len(scatter.size) == len(scatter.pos)
+    window.act_adaptive_points.setChecked(False)
+    assert window.viewport._scatter.pxMode is True

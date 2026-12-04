@@ -679,6 +679,16 @@ class MainWindow(QMainWindow):
                                         "to judge the shape alone")
         self.act_show_colors.setChecked(True)
         self.act_show_colors.toggled.connect(self.viewport.set_show_colors)
+        self.act_adaptive_points = make(
+            "Adaptive Point Size", checkable=True,
+            tip="Points as wide as the gaps between them, so thin parts of a cloud read as surface at any "
+                "zoom; off: a fixed size on screen")
+        adaptive = QSettings("Hylomorph", "Hylomorph Studio").value("view/adaptive_point_size", True, type=bool)
+        self.act_adaptive_points.setChecked(adaptive)
+        self.viewport.set_adaptive_point_size(adaptive)
+        self.act_adaptive_points.toggled.connect(self.viewport.set_adaptive_point_size)
+        self.act_adaptive_points.toggled.connect(lambda on: QSettings("Hylomorph", "Hylomorph Studio").setValue(
+            "view/adaptive_point_size", bool(on)))
         self.act_fly = make("Fly Mode", shortcut="F", checkable=True,
                             tip="Fly through the scene: W/S forward and back, A/D sideways, Q/E down and up, "
                                 "Shift faster, wheel sets the speed, left-drag looks around; Esc leaves")
@@ -818,7 +828,8 @@ class MainWindow(QMainWindow):
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
         view_menu.addActions(list(self.display_actions.values()))
-        view_menu.addActions([self.act_show_colors, self.act_wireframe, self.act_show_detail])
+        view_menu.addActions([self.act_show_colors, self.act_adaptive_points, self.act_wireframe,
+                              self.act_show_detail])
         view_menu.addSeparator()
         view_menu.addActions([self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
         view_menu.addAction(self.act_show_map)
