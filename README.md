@@ -451,6 +451,12 @@ and markers on top. **Fly Mode** (*View*, F) moves through it: W/S
 forward and back, A/D sideways, Q/E down and up, Shift faster, the wheel
 sets the speed, left-drag looks around, Esc leaves.
 
+With **Show while building** (on by default) the 3D view draws the
+splats as they train, about once a second: a blur at first, then
+sharper as Gaussians grow and settle. The view can be turned and flown
+meanwhile; when training ends the finished splats replace the picture
+(on failure or cancel, the view goes back to what it showed).
+
 Splats give photographic views (thin parts, foliage, reflections) but no
 surface: measure on the dense cloud or the model. *File > Export Gaussian
 Splats…* writes the standard `.ply` (SuperSplat, Postshot, Blender

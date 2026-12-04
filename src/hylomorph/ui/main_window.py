@@ -1355,6 +1355,7 @@ class MainWindow(QMainWindow):
         estimate: tuple[str, float] | None = None,
         log_dir: Path | None = None,
         step: tuple[str, object, dict | None] | None = None,
+        live=None,
     ) -> None:
         """Run an engine stage off the GUI thread, with a progress dialog
         (overall bar from the time estimate, step bar from real counts),
@@ -1362,7 +1363,9 @@ class MainWindow(QMainWindow):
 
         `estimate` is (calibration key, model seconds): the dialog shows the
         model times this PC's learned factor, and a successful run updates
-        that factor.
+        that factor. `live`: a GUI-side handler for what the stage sends
+        to its `preview` callback (the model as it forms); the viewport's
+        live picture is let go when the stage ends.
         """
         if self._stage_thread is not None:
             QMessageBox.information(self, label, "Another stage is already running.")
@@ -1409,6 +1412,8 @@ class MainWindow(QMainWindow):
         self._stage_worker = StageWorker(fn, *args, **(kwargs or {}))
         self._stage_worker.moveToThread(self._stage_thread)
         self._stage_label = label
+        if live is not None:
+            self._stage_worker.show_live(live)
 
         self._progress = StageProgressDialog(label, shown, self._stage_worker.cancellable, self)
         self._progress.cancel_requested.connect(self._cancel_stage)
@@ -1545,6 +1550,7 @@ class MainWindow(QMainWindow):
             self._stage_thread.deleteLater()
         self._stage_thread = None
         self._stage_worker = None
+        self.viewport.end_live()
         self._update_action_states()
         self._update_history_actions()
         after, self._after_stage = self._after_stage, None
@@ -2363,6 +2369,8 @@ class MainWindow(QMainWindow):
                 chunk, splats_module.QUALITY_ITERATIONS[quality.currentData()], size.value(), cap.value()), form)
             live.label.setMinimumWidth(380)
             live.per_item(quality).watch(cap, size).update()
+            watch = self._show_while_building_box(dialog, "the splats sharpen in the 3D view as they train")
+            form.addRow("", watch)
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
             buttons.accepted.connect(dialog.accept)
             buttons.rejected.connect(dialog.reject)
@@ -2381,7 +2389,22 @@ class MainWindow(QMainWindow):
             kwargs={"settings": settings},
             estimate=("splats", self._splat_model_seconds(chunk, settings.steps(), settings.max_image_size,
                                                           settings.max_gaussians)),
+            live=self.viewport.show_live_splats if self._show_while_building() else None,
         )
+
+    @staticmethod
+    def _show_while_building() -> bool:
+        """Draw the model as it forms (splats, alignment…)? One setting
+        for every stage that can."""
+        return QSettings("Hylomorph", "Hylomorph Studio").value("live/show_while_building", True, type=bool)
+
+    def _show_while_building_box(self, parent, what: str) -> QCheckBox:
+        box = QCheckBox("Show while building", parent)
+        box.setToolTip(f"Watch the result form: {what}. Costs a little time.")
+        box.setChecked(self._show_while_building())
+        box.toggled.connect(lambda on: QSettings("Hylomorph", "Hylomorph Studio").setValue(
+            "live/show_while_building", bool(on)))
+        return box
 
     @staticmethod
     def _splat_model_seconds(chunk, steps: int, image_size: int, max_gaussians: int) -> float:

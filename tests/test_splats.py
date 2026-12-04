@@ -60,7 +60,7 @@ def test_renders_a_gaussian_where_the_camera_sees_it(tmp_path):
 
 
 @pytest.mark.skipif(not AVAILABLE or len(SAMPLES) < 100, reason=WHY or "needs the sample photos")
-def test_short_training_on_aligned_photos(tmp_path):
+def test_short_training_on_aligned_photos(tmp_path, monkeypatch):
     from hylomorph.core.chunk import Chunk
     from hylomorph.engines.colmap import sfm
 
@@ -71,13 +71,27 @@ def test_short_training_on_aligned_photos(tmp_path):
     assert result.model_dir is not None
     chunk.sparse_model_dir, chunk.alignment_image_dir = str(result.model_dir), str(result.image_dir)
     messages: list[str] = []
+    live: list[splats.LiveSplats] = []
+    monkeypatch.setattr(splats, "PREVIEW_EVERY", 0.0)
     out = splats.train_chunk(chunk, tmp_path / "splats",
                              splats.SplatSettings(iterations=600, max_gaussians=60_000, max_image_size=400),
-                             progress=messages.append)
+                             progress=messages.append, preview=live.append)
     assert out.ply_path.exists() and out.gaussian_count > 100
     assert out.psnr > 12
     assert any("600/600 iterations" in m for m in messages)
     assert len(splats.read_ply(out.ply_path)) == out.gaussian_count
+    # the training was drawn as it went: from a photo's camera, the last
+    # picture looks like the scene, not like the background
+    assert len(live) == 600 and [p.step for p in live[:2]] == [1, 2]
+    assert live[-1].count == out.gaussian_count
+    import pycolmap
+
+    del live[:-1]
+    image = next(iter(pycolmap.Reconstruction(str(chunk.sparse_model_dir)).images.values()))
+    viewmat = np.eye(4)
+    viewmat[:3] = image.cam_from_world().matrix()
+    picture = live[0].render(viewmat, 300, 300, 200, 150, 400, 300, background=(0, 0, 0))
+    assert picture.shape == (300, 400, 3) and (picture.max(axis=2) > 20).mean() > 0.5
 
 
 def test_fly_mode_moves_and_turns(qtbot):
@@ -107,3 +121,36 @@ def test_fly_mode_moves_and_turns(qtbot):
     view._fly_event(QEvent.Type.KeyPress, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape,
                                                     Qt.KeyboardModifier.NoModifier))
     assert not view.fly_mode
+
+
+def test_viewport_draws_a_training_live_then_lets_it_go(qtbot):
+    """Each preview replaces the picture's splats (one item, newest
+    renderer); when the stage ends the chunk is shown as before."""
+    from hylomorph.core.chunk import Chunk, ReconstructionStatus
+    from hylomorph.engines.colmap.sfm import SparsePointCloud
+    from hylomorph.ui.viewport import Viewport
+
+    class Fake:
+        def __init__(self, step):
+            self.step, self.count, self.sh_degree = step, 10, 0
+
+        def render(self, viewmat, fx, fy, cx, cy, width, height, background=(0, 0, 0)):
+            return np.zeros((height, width, 3), np.uint8)
+
+    view = Viewport()
+    qtbot.addWidget(view)
+    view.show_live_splats(Fake(1))  # nothing shown yet: ignored
+    assert view._splat_item is None
+    chunk = Chunk(name="c")
+    chunk.add_photos(SAMPLES[:2] or [Path("a.jpg"), Path("b.jpg")])
+    chunk.sparse_cloud_status = ReconstructionStatus.BUILT
+    cloud = SparsePointCloud(xyz=np.random.default_rng(0).normal(size=(50, 3)), rgb=np.full((50, 3), 128, np.uint8))
+    view.refresh(chunk, cloud, None, [])
+    view.show_live_splats(Fake(1))
+    item = view._splat_item
+    view.show_live_splats(Fake(2))
+    assert view._splat_item is item and item.renderer.step == 2 and view._splat_path == view.LIVE
+    assert view._splats_active
+    view.end_live()
+    assert view._splat_item is None and view._splat_path is None and not view._splats_active
+    view.end_live()  # nothing live: no-op

@@ -50,6 +50,13 @@ class SplatItem(GLImageItem):
         self._settle.timeout.connect(self._full_resolution)
         self.setDepthValue(-1_000_000)
 
+    def set_renderer(self, renderer) -> None:
+        """Draw these splats from now on (a training's newer state)."""
+        self.renderer = renderer
+        self._key = None
+        if self.view() is not None:
+            self.view().update()
+
     def set_background(self, rgb) -> None:
         self.background = tuple(rgb)
         self._key = None

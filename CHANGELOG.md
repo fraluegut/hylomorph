@@ -13,6 +13,9 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ### Added
 
+- Watch Gaussian splats form: with *Show while building* (on by default)
+  the 3D view draws the splats while they train, once a second, from any
+  angle.
 - Time estimates while choosing, in every processing dialog: each item of
   the quality, method and model boxes shows what picking it would take,
   and a live total with its parts. New time models for Gaussian splats,

@@ -318,10 +318,13 @@ def train(
     progress: Callable[[str], None] | None = None,
     cancel_token: CancelToken | None = None,
     seed_points: tuple[np.ndarray, np.ndarray] | None = None,
+    preview: Callable[[LiveSplats], None] | None = None,
 ) -> SplatResult:
     """Fit Gaussians to the aligned photos; write `splats.ply`.
     `seed_points`: (xyz, rgb 0–255) to start from instead of the tie
-    points (a dense cloud)."""
+    points (a dense cloud). `preview`: called about every
+    PREVIEW_EVERY seconds with the splats as they are (a LiveSplats
+    over the training tensors, to draw while training goes on)."""
     ok, why = is_available()
     if not ok:
         raise RuntimeError(f"Gaussian splatting {why}")
@@ -354,6 +357,7 @@ def train(
     decay = 0.01 ** (1.0 / steps)  # the means' learning rate falls 100× over the run
     order: list[int] = []
     recent: list[float] = []
+    last_preview = 0.0
     for step in range(steps):
         if step % 50 == 0:
             check(cancel_token)
@@ -381,6 +385,9 @@ def train(
         mse = float(((image.detach() - target) ** 2).mean())
         recent.append(-10 * math.log10(max(mse, 1e-10)))
         recent = recent[-100:]
+        if preview is not None and time.monotonic() - last_preview >= PREVIEW_EVERY:
+            last_preview = time.monotonic()
+            preview(LiveSplats({k: splats[k].detach() for k in LiveSplats.KEYS}, degree, step + 1, steps))
         if (step + 1) % REPORT_EVERY == 0 or step + 1 == steps:
             say(f"Training: {step + 1}/{steps} iterations, {len(splats['means']):,} Gaussians, "
                 f"PSNR {np.mean(recent):.1f} dB")
@@ -409,7 +416,7 @@ def train(
 
 
 def train_chunk(chunk, output_dir: Path, settings: SplatSettings | None = None, progress=None,
-                cancel_token: CancelToken | None = None) -> SplatResult:
+                cancel_token: CancelToken | None = None, preview=None) -> SplatResult:
     if not chunk.sparse_model_dir or not chunk.alignment_image_dir:
         raise ValueError("Align the photos first")
     seed = None
@@ -419,7 +426,7 @@ def train_chunk(chunk, output_dir: Path, settings: SplatSettings | None = None, 
         cloud = read_ply_points(Path(chunk.dense_cloud_path))
         seed = (cloud.xyz, cloud.rgb)
     return train(Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), output_dir, settings, progress,
-                 cancel_token, seed_points=seed)
+                 cancel_token, seed_points=seed, preview=preview)
 
 
 def export(source: Path, target: Path) -> Path:
@@ -487,6 +494,43 @@ class SplatRenderer:
             bg = torch.tensor(background, dtype=torch.float32, device="cuda")
             image, alpha, _info = rasterization(
                 self.means, self.quats, self.scales, self.opacities, self.sh, V[None], K[None], width, height,
+                sh_degree=self.sh_degree, packed=True)
+            image = image[0] + (1 - alpha[0]) * bg
+            return (image.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
+
+
+#: Seconds between the pictures of a training in progress.
+PREVIEW_EVERY = 1.0
+
+
+class LiveSplats:
+    """Splats still training: the training's own GPU tensors (raw, as
+    optimised: log scales, logit opacities), drawn as they are. The
+    training changes them in place between frames; growth replaces them
+    and the next preview brings the new ones. Renders like SplatRenderer."""
+
+    KEYS = ("means", "quats", "scales", "opacities", "sh0", "shN")
+
+    def __init__(self, tensors: dict, sh_degree: int, step: int, steps: int) -> None:
+        self.tensors = tensors
+        self.sh_degree = int(sh_degree)
+        self.step, self.steps = int(step), int(steps)
+        self.count = len(tensors["means"])
+        self.path = None
+
+    def render(self, viewmat: np.ndarray, fx: float, fy: float, cx: float, cy: float, width: int, height: int,
+               background: tuple[float, float, float] = (0.08, 0.09, 0.11)) -> np.ndarray:
+        import torch
+        from gsplat import rasterization
+
+        t = self.tensors
+        with torch.no_grad():
+            K = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device="cuda")
+            V = torch.tensor(viewmat, dtype=torch.float32, device="cuda")
+            bg = torch.tensor(background, dtype=torch.float32, device="cuda")
+            image, alpha, _info = rasterization(
+                t["means"], torch.nn.functional.normalize(t["quats"], dim=-1), t["scales"].exp(),
+                t["opacities"].sigmoid(), torch.cat([t["sh0"], t["shN"]], 1), V[None], K[None], width, height,
                 sh_degree=self.sh_degree, packed=True)
             image = image[0] + (1 - alpha[0]) * bg
             return (image.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()

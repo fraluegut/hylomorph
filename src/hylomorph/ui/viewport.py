@@ -614,6 +614,47 @@ class Viewport(QWidget):
         self._apply_model_transform()
         self.gl_view.update()
 
+    #: _splat_path while a training is drawn live: never a file's.
+    LIVE = "<live>"
+
+    def show_live_splats(self, live) -> None:
+        """Draw splats still training (splats.LiveSplats), replacing the
+        previous picture of them; the cameras and region stay on top."""
+        if self._last_refresh is None or self._last_refresh[0] is None:
+            return
+        from hylomorph.ui.splat_item import SplatItem
+
+        background = np.array([int(self._background[k:k + 2], 16) for k in (1, 3, 5)]) / 255.0
+        if self._splat_path != self.LIVE or self._splat_item is None:
+            if self._splat_item is not None:
+                self.gl_view.removeItem(self._splat_item)
+            self._splat_path, self._splat_renderer = self.LIVE, live
+            self._splat_item = SplatItem(live, self._cloud_to_model(), tuple(background))
+            self.gl_view.addItem(self._splat_item)
+        else:
+            self._splat_renderer = live
+            self._splat_item.set_renderer(live)
+        self._stack.setCurrentWidget(self.gl_view)
+        self._splats_active = True
+        self._splat_item.show()
+        self._hide_geometry_for_splats()
+        self._apply_model_transform()
+        self.gl_view.update()
+
+    def end_live(self) -> None:
+        """A live training is over: let go of its tensors and show the
+        chunk as it is again."""
+        if self._splat_path != self.LIVE:
+            return
+        if self._splat_item is not None:
+            self.gl_view.removeItem(self._splat_item)
+            self._splat_item = None
+        self._splat_path, self._splat_renderer, self._splats_active = None, None, False
+        if self._grid is not None:
+            self._grid.show()
+        if self._last_refresh is not None:
+            self.refresh(*self._last_refresh)
+
     def _hide_splats(self) -> None:
         if not self._splats_active and self._splat_item is None:
             return

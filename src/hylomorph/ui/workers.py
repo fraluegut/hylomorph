@@ -32,16 +32,25 @@ class StageWorker(QObject):
     failed = Signal(str)
     cancelled = Signal()
     finished = Signal()
+    #: The result as it forms (a stage given `preview=`): see show_live().
+    preview = Signal(object)
 
     def __init__(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
         super().__init__()
         self._fn = fn
         self._args = args
         self._kwargs = kwargs
+
         self.token = CancelToken()
         self.cancellable = "cancel_token" in inspect.signature(fn).parameters
         if self.cancellable:
             self._kwargs["cancel_token"] = self.token
+
+    def show_live(self, handler: Callable[[Any], None]) -> None:
+        """Pass the stage a `preview` callback; what it sends reaches
+        `handler` on the GUI thread."""
+        self._kwargs["preview"] = self.preview.emit
+        self.preview.connect(handler)
 
     def cancel(self) -> None:
         """Ask the stage to stop (called from the GUI thread)."""
