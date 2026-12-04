@@ -684,6 +684,7 @@ class MainWindow(QMainWindow):
             tip="Light the textured model as materials, like Blender's Eevee: gloss and metal respond to "
                 "the angle of view under a sky and a sun. Off: the photos' own lighting, unlit")
         self.act_material_shading.toggled.connect(self.viewport.set_material_shading)
+        self.viewport.set_material_source(self._vertex_materials)
         self.act_adaptive_points = make(
             "Adaptive Point Size", checkable=True,
             tip="Points as wide as the gaps between them, so thin parts of a cloud read as surface at any "
@@ -6348,6 +6349,14 @@ class MainWindow(QMainWindow):
             if self.viewport.tool_mode == "paint":
                 self.act_navigate.trigger()
         self.materials_panel.set_map(self._mat_map)
+        self.viewport.set_material_source(self._vertex_materials)
+
+    def _vertex_materials(self, xyz: np.ndarray) -> np.ndarray | None:
+        """Roughness and metallic of the model's vertices, from the
+        detected materials (Material Shading)."""
+        if self._mat_sites is None or self._mat_map is None:
+            return None
+        return materials.vertex_materials(self._mat_sites, self._mat_map, xyz)
 
     def _material_point_site(self, cloud) -> np.ndarray | None:
         if cloud is None or self._mat_sites is None:
@@ -6471,6 +6480,7 @@ class MainWindow(QMainWindow):
         self.project.mark_dirty()
         self._commit("Detect Materials")
         self.materials_panel.set_map(self._mat_map)
+        self.viewport.set_material_source(self._vertex_materials)
         self._update_action_states()
         self._after_stage = self._show_materials
         names = ", ".join(m.name for m in result.map.materials)
@@ -6495,6 +6505,7 @@ class MainWindow(QMainWindow):
     def _material_edited(self, label: str) -> None:
         self._save_material_map(label)
         self.materials_panel.set_map(self._mat_map)
+        self.viewport.set_material_source(self._vertex_materials)
         self._recolor_materials()
 
     def _recolor_materials(self) -> None:

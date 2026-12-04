@@ -111,3 +111,20 @@ def test_make_sites_caps_count():
     xyz = rng.uniform(0, 10, size=(20000, 3))
     centres, inverse, voxel = M.make_sites(xyz, max_sites=500)
     assert len(centres) <= 500 and len(inverse) == len(xyz) and voxel > 0
+
+
+def test_vertex_materials_follow_the_kind_and_its_confidence():
+    """Metal shines, wood is rough; unsure labels and points far from any
+    site fall back to a plain rough surface."""
+    sites, truth = _sites(10)
+    m = _empty_map(len(sites))
+    m.label[:] = truth
+    m.confidence[:] = 1
+    m.confidence[truth == 1] = 0.5
+    pts = np.array([[0.1, 0.2, 0.0], [9.0, 9.0, 0.1], [100.0, 0.0, 0.0]])
+    rm = M.vertex_materials(sites, m, pts)
+    metal, wood, other = (M.KIND_BY_KEY[k] for k in ("metal", "wood", "other"))
+    assert rm.shape == (3, 2) and rm.dtype == np.float32
+    assert np.allclose(rm[0], [metal.roughness, metal.metallic])
+    assert np.allclose(rm[1], [(wood.roughness + other.roughness) / 2, 0.0])
+    assert np.allclose(rm[2], [other.roughness, other.metallic])

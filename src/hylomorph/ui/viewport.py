@@ -273,6 +273,10 @@ class Viewport(QWidget):
         self._tex_items: list[GLTexturedMeshItem] = []
         #: View > Material Shading: the textured model lit as materials.
         self.material_shading = False
+        #: Roughness and metallic per model vertex (cloud coordinates in,
+        #: (n, 2) or None out), e.g. from the detected materials.
+        self._material_source = None
+        self._vertex_material: tuple | None = None
         self._light_strength = 1.0
         self._grid: gl.GLGridItem | None = None
         self._frustum_lines: gl.GLLinePlotItem | None = None
@@ -1048,6 +1052,23 @@ class Viewport(QWidget):
             item.set_shading(self.material_shading, self._light_strength)
         self.gl_view.update()
 
+    def set_material_source(self, source) -> None:
+        """`source(vertices) -> (n, 2) roughness, metallic | None`; call
+        again (same or new) whenever the materials change."""
+        self._material_source = source
+        self._vertex_material = None
+        if self.material_shading and self._last_refresh is not None and self._tex_items:
+            self.refresh(*self._last_refresh)
+
+    def _materials_of(self, directory, vertices: np.ndarray) -> np.ndarray | None:
+        if self._material_source is None:
+            return None
+        if self._vertex_material is None or self._vertex_material[0] != directory:
+            values = self._material_source(vertices)
+            ok = values is not None and len(values) == len(vertices)
+            self._vertex_material = (directory, np.asarray(values, np.float32) if ok else None)
+        return self._vertex_material[1]
+
     def set_material_shading(self, on: bool) -> None:
         """Textured model lit as materials (metallic/roughness, sky and
         sun, like Eevee), or unlit with the photos' own lighting."""
@@ -1113,12 +1134,15 @@ class Viewport(QWidget):
             self._uploaded_texture_dir = (directory, self.show_colors)
             self._apply_model_transform()
         vertex_normals = smooth_normals(vertices, faces) if self.material_shading else None
+        vertex_material = (self._materials_of(directory, self._texture_cache[1])
+                           if self.material_shading else None)
         for page, item in enumerate(self._tex_items):
             sel = face_page == page
             corner_uvs = uvs[sel].reshape(-1, 2).copy()
             corner_uvs[:, 1] = 1.0 - corner_uvs[:, 1]  # OBJ v-up -> image rows
             corner_normals = vertex_normals[faces[sel]].reshape(-1, 3) if vertex_normals is not None else None
-            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs, corner_normals)
+            corner_material = vertex_material[faces[sel]].reshape(-1, 2) if vertex_material is not None else None
+            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs, corner_normals, corner_material)
             item.set_shading(self.material_shading, self._light_strength)
             item.show()
         for item in (self._scatter, self._mesh_item):

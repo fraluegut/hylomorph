@@ -213,3 +213,12 @@ def test_material_shading_layout_and_toggle(qtbot):
     window.act_material_shading.setChecked(False)
     assert not item.shading
     window.viewport._tex_items.remove(item)
+
+    # Roughness and metallic of the model come from the detected materials.
+    calls = []
+    window.viewport.set_material_source(lambda xyz: calls.append(len(xyz)) or np.tile(np.float32([0.2, 1.0]), (len(xyz), 1)))
+    assert np.allclose(window.viewport._materials_of("t", vertices), [[0.2, 1.0]] * 4)
+    window.viewport._materials_of("t", vertices)
+    assert calls == [4]  # cached until the materials or the texture change
+    window.viewport.set_material_source(lambda xyz: None)
+    assert window.viewport._materials_of("t", vertices) is None
