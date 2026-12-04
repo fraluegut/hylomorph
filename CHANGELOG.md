@@ -11,6 +11,14 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ## [Unreleased]
 
+### Added
+- Vocabulary tree pair preselection (image retrieval) for big unordered
+  photo sets; Auto uses it above 250 photos without GPS.
+- Lens models: fisheye and spherical (360°), detected from the photos or
+  forced.
+- Add Photos to Alignment: new photos aligned into an existing alignment,
+  the cameras already aligned held fixed.
+
 ## [0.1.0b1] - 2026-12-04
 
 First beta. The whole pipeline works end to end on real photos; expect

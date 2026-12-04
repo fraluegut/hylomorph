@@ -44,7 +44,7 @@ JOB_TYPES: dict[str, JobType] = {
             "Align Photos",
             sfm.AlignmentSettings,
             {"accuracy": tuple(sfm.ACCURACY_PRESETS), "pair_preselection": sfm.PAIR_PRESELECTION,
-             "mapper": sfm.MAPPERS},
+             "mapper": sfm.MAPPERS, "camera_model": sfm.CAMERA_MODELS},
             help="Feature matching and camera alignment (sparse cloud)",
         ),
         JobType("Build Dense Cloud", mvs.DenseSettings, {"quality": tuple(mvs.QUALITY_PRESETS)},

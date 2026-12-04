@@ -53,7 +53,7 @@ def planned_pairing(chunk: Chunk, choice: str) -> str:
     if chunk.photo_count > 30 and gps >= AUTO_GPS_FRACTION * chunk.photo_count:
         return "Reference (GPS)"
     if chunk.photo_count > AUTO_EXHAUSTIVE_LIMIT:
-        return "Sequential"
+        return "Vocabulary tree"
     return "Exhaustive"
 
 
@@ -64,6 +64,8 @@ def pair_count(n: int, pairing: str) -> int:
         return n * min(50, n - 1) // 2
     if pairing == "Sequential":
         return n * min(25 + int(math.log2(n)), n - 1)
+    if pairing == "Vocabulary tree":
+        return n * min(50, n - 1)
     return n * (n - 1) // 2
 
 

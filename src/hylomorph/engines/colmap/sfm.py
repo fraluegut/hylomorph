@@ -39,9 +39,26 @@ ACCURACY_PRESETS: dict[str, int] = {
 
 #: Pair preselection (Metashape's term): which image pairs get matched.
 #: Exhaustive is O(n²) — every pair; fine up to a couple of hundred photos.
-PAIR_PRESELECTION = ("Auto", "Exhaustive", "Sequential", "Reference (GPS)")
-#: Auto picks exhaustive below this many photos (when there is no GPS).
+#: Vocabulary tree: each photo is matched with the photos that look most
+#: like it (image retrieval, as Meshroom does), for big unordered sets.
+PAIR_PRESELECTION = ("Auto", "Exhaustive", "Sequential", "Reference (GPS)", "Vocabulary tree")
+#: Auto picks exhaustive below this many photos (when there is no GPS),
+#: the vocabulary tree above it.
 AUTO_EXHAUSTIVE_LIMIT = 250
+#: Photos each photo is matched with by the vocabulary tree.
+VOCAB_TREE_NEIGHBOURS = 50
+#: COLMAP's vocabulary tree (Flickr 100K images, 32K words: up to ~10 000 photos),
+#: downloaded once into the user's cache.
+VOCAB_TREE_URL = (
+    "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
+)
+
+#: Lens model per camera group. Auto reads it from the photos (EXIF focal
+#: length in 35 mm terms, image shape); the others force it.
+CAMERA_MODELS = ("Auto", "Standard", "Fisheye", "Spherical (360°)")
+#: A 35 mm-equivalent focal length under this is a fisheye (an ultra-wide
+#: rectilinear lens is rarely under 14 mm).
+FISHEYE_35MM = 13.0
 #: Auto uses GPS-based (spatial) matching when at least this share of
 #: photos carry GPS coordinates.
 AUTO_GPS_FRACTION = 0.8
@@ -71,6 +88,7 @@ class AlignmentSettings:
     max_num_features: int = 8192
     pair_preselection: str = "Auto"
     mapper: str = "Incremental"
+    camera_model: str = "Auto"
 
 
 @dataclass
@@ -199,6 +217,42 @@ def _camera_poses(reconstruction) -> list[CameraPose]:
     return poses
 
 
+def lens_model(images: list[Image], choice: str = "Auto") -> str:
+    """COLMAP camera model for one camera group.
+
+    Fisheye lenses get a fisheye model (equidistant projection with
+    distortion); spherical 360° photos (2:1 equirectangular images) the
+    spherical model; other lenses the standard pinhole with radial and
+    tangential distortion, simplified for small groups (extra terms
+    overfit with few photos).
+    """
+    first = images[0]
+    w, h = first.width or (first.exif.width or 0), first.height or (first.exif.height or 0)
+    if choice == "Spherical (360°)" or (choice == "Auto" and w and h and abs(w / h - 2.0) < 0.01 and w >= 2000):
+        return "EQUIRECTANGULAR"
+    f35 = first.exif.focal_length_35mm
+    if choice == "Fisheye" or (choice == "Auto" and f35 and f35 < FISHEYE_35MM):
+        return "OPENCV_FISHEYE" if len(images) >= MIN_PHOTOS_FOR_FULL_LENS_MODEL else "SIMPLE_RADIAL_FISHEYE"
+    return "OPENCV" if len(images) >= MIN_PHOTOS_FOR_FULL_LENS_MODEL else "SIMPLE_RADIAL"
+
+
+def vocab_tree(report: ProgressCallback, cache_dir: Path | None = None) -> Path:
+    """COLMAP's vocabulary tree file, downloaded once into the cache."""
+    import urllib.request
+
+    folder = cache_dir or Path.home() / ".cache" / "hylomorph"
+    path = folder / VOCAB_TREE_URL.rsplit("/", 1)[1]
+    if path.exists() and path.stat().st_size > 0:
+        return path
+    folder.mkdir(parents=True, exist_ok=True)
+    report("Downloading COLMAP's vocabulary tree (once, about 10 MB)…")
+    partial = path.with_suffix(".part")
+    with urllib.request.urlopen(VOCAB_TREE_URL, timeout=60) as response, partial.open("wb") as out:
+        shutil.copyfileobj(response, out, length=1 << 20)
+    partial.replace(path)
+    return path
+
+
 def _camera_groups(chunk: Chunk, names: dict[str, str]) -> list[list[str]]:
     """Staged names grouped by physical camera + lens setting, so each
     group shares one set of intrinsics (focal, distortion). Estimating
@@ -275,7 +329,7 @@ def _choose_pairing(chunk: Chunk, settings: AlignmentSettings, database_path: Pa
         if chunk.photo_count > 30 and gps_photos >= AUTO_GPS_FRACTION * chunk.photo_count:
             choice = "Reference (GPS)"
         elif chunk.photo_count > AUTO_EXHAUSTIVE_LIMIT:
-            choice = "Sequential"
+            choice = "Vocabulary tree"
         else:
             choice = "Exhaustive"
     if choice == "Reference (GPS)" and _pose_prior_count(database_path) == 0:
@@ -291,8 +345,16 @@ def align_photos(
     settings: AlignmentSettings | None = None,
     photo_set: PhotoSet | None = None,
     cancel_token: CancelToken | None = None,
+    extend: Path | None = None,
 ) -> AlignmentResult:
     """Run COLMAP feature extraction, matching and SfM.
+
+    With `extend` (an earlier alignment's workspace), photos are added to
+    that alignment instead of starting again: its database is copied, so
+    features are extracted and pairs matched only for what is new, and
+    the mapper starts from its model, registering the new photos into it
+    (Meshroom's "augment reconstruction"). The cameras already aligned
+    are held fixed, so the frame, region, scale and markers stay valid.
 
     `workspace_dir` is a new, versioned folder for this alignment (database
     and model); earlier alignments stay untouched for undo. The photos come
@@ -327,6 +389,14 @@ def align_photos(
     for stale_dir in (sparse_path, workspace_dir / "dense"):
         shutil.rmtree(stale_dir, ignore_errors=True)
     sparse_path.mkdir()
+    previous_model = None
+    if extend is not None:
+        previous_model = Path(extend) / "sparse" / "0"
+        if not (Path(extend) / "database.db").exists() or not previous_model.is_dir():
+            raise ValueError(f"No alignment to add photos to in {extend}")
+        shutil.copyfile(Path(extend) / "database.db", database_path)
+        if settings.mapper == "Global":
+            report("Adding photos uses the incremental method (the global one always starts from scratch).")
 
     if photo_set is not None:
         names = dict(photo_set.files)
@@ -364,24 +434,40 @@ def align_photos(
     extraction_options.sift.max_num_features = settings.max_num_features
 
     groups = _camera_groups(chunk, names)
+    by_name = {names[img.id]: img for img in chunk.images.values()}
+    existing = _existing_images(database_path)
+    todo = [[n for n in group if n not in existing] for group in groups]
+    new_count = sum(len(g) for g in todo)
+    if extend is not None:
+        if new_count == 0:
+            raise ValueError("No new photos to add: every photo of the chunk is already in the alignment.")
+        report(f"Adding {new_count} photo(s) to the alignment of {total - new_count}.")
     report(
-        f"Extracting SIFT features from {total} photos "
+        f"Extracting SIFT features from {new_count} photos "
         f"({len(groups)} camera group(s), shared lens calibration per group)…"
     )
     start = time.monotonic()
     with _DatabaseProgress(database_path, "keypoints", total, "Extracting SIFT features", report):
-        for group in groups:
+        for group, new in zip(groups, todo, strict=True):
+            if not new:
+                continue
             reader_options = pycolmap.ImageReaderOptions()
-            reader_options.camera_model = (
-                "OPENCV" if len(group) >= MIN_PHOTOS_FOR_FULL_LENS_MODEL else "SIMPLE_RADIAL"
-            )
+            model = lens_model([by_name[n] for n in group], settings.camera_model)
+            reader_options.camera_model = model
+            camera_mode = pycolmap.CameraMode.SINGLE
+            known = [existing[n] for n in group if n in existing]
+            if known:  # photos of a camera already calibrated in the alignment: the same camera
+                reader_options.existing_camera_id = known[0]
+                camera_mode = pycolmap.CameraMode.AUTO
+            if model != "OPENCV" and model != "SIMPLE_RADIAL":
+                report(f"{len(group)} photo(s) with a {model.replace('_', ' ').lower()} lens model.")
             if mask_dir is not None:
                 reader_options.mask_path = str(mask_dir)
             pycolmap.extract_features(
                 database_path,
                 image_dir,
-                image_names=group,
-                camera_mode=pycolmap.CameraMode.SINGLE,
+                image_names=new,
+                camera_mode=camera_mode,
                 reader_options=reader_options,
                 extraction_options=extraction_options,
                 cancellation_token=colmap_token(cancel_token),
@@ -399,14 +485,28 @@ def align_photos(
         pycolmap.match_spatial(
             database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
         )
-    elif pairing == "Sequential":
+    elif pairing == "Vocabulary tree":
+        try:
+            tree = vocab_tree(report)
+        except OSError as exc:
+            report(f"The vocabulary tree could not be downloaded ({exc}); matching sequentially instead.")
+            pairing = "Sequential"
+        else:
+            report(f"Matching each photo with the {VOCAB_TREE_NEIGHBOURS} that look most like it (vocabulary tree)…")
+            pairing_options = pycolmap.VocabTreePairingOptions()
+            pairing_options.vocab_tree_path = str(tree)
+            pairing_options.num_images = min(VOCAB_TREE_NEIGHBOURS, max(total - 1, 1))
+            pycolmap.match_vocabtree(
+                database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
+            )
+    if pairing == "Sequential":
         report(f"Matching each photo with the next {SEQUENTIAL_OVERLAP} in file-name order (sequential)…")
         pairing_options = pycolmap.SequentialPairingOptions()
         pairing_options.overlap = SEQUENTIAL_OVERLAP
         pycolmap.match_sequential(
             database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
         )
-    else:
+    elif pairing not in ("Reference (GPS)", "Vocabulary tree"):
         report(f"Matching all {total * (total - 1) // 2:,} photo pairs (exhaustive) — no per-pair progress…")
         pycolmap.match_exhaustive(database_path, cancellation_token=colmap_token(cancel_token))
     check(cancel_token)
@@ -414,7 +514,7 @@ def align_photos(
 
     # -- mapping
     map_start = time.monotonic()
-    if settings.mapper == "Global":
+    if settings.mapper == "Global" and previous_model is None:
         report("Running global Structure-from-Motion (GLOMAP) — no percentage available…")
         reconstructions = pycolmap.global_mapping(database_path, image_dir, sparse_path)
     else:
@@ -422,8 +522,14 @@ def align_photos(
             "Running incremental Structure-from-Motion — the slow step; COLMAP gives no "
             "percentage here…"
         )
+        mapper_options = pycolmap.IncrementalPipelineOptions()
+        if previous_model is not None:
+            # the cameras already aligned stay where they are: the frame,
+            # region, scale and markers of the alignment stay valid
+            mapper_options.fix_existing_frames = True
         reconstructions = pycolmap.incremental_mapping(
-            database_path, image_dir, sparse_path, cancellation_token=colmap_token(cancel_token)
+            database_path, image_dir, sparse_path, options=mapper_options, input_path=previous_model or "",
+            cancellation_token=colmap_token(cancel_token)
         )
     check(cancel_token)
     report(f"Structure-from-Motion done ({time.monotonic() - map_start:.0f}s elapsed).")
@@ -491,6 +597,21 @@ def align_photos(
         point_cloud=point_cloud,
         camera_poses=_camera_poses(best),
     )
+
+
+def _existing_images(database_path: Path) -> dict[str, int]:
+    """Photo name -> camera id of the photos already in a database (with
+    features), for adding photos to an alignment."""
+    if not database_path.exists():
+        return {}
+    try:
+        with sqlite3.connect(f"file:{database_path}?mode=ro", uri=True) as db:
+            rows = db.execute(
+                "SELECT images.name, images.camera_id FROM images JOIN keypoints ON keypoints.image_id = images.image_id"
+            ).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {name: int(camera) for name, camera in rows}
 
 
 def _stage_images(

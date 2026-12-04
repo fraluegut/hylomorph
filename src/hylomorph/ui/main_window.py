@@ -54,6 +54,7 @@ from hylomorph.core import batch, flow_report, gcp, georef, photo_sets, provenan
 from hylomorph.core import graph as processing_graph
 from hylomorph.core.chunk import ORIGINAL_PHOTO_SET, ReconstructionStatus, staged_names
 from hylomorph.core.exceptions import ImageImportError, ProjectError
+from hylomorph.core.image import AlignmentStatus
 from hylomorph.core.project import Project
 from hylomorph.engines import estimates
 from hylomorph.engines.colmap import mvs, refine, sfm
@@ -406,6 +407,10 @@ class MainWindow(QMainWindow):
         self.act_import_photos = make("Add Photos…", self._import_photos, "add_photos")
         self.act_add_folder = make("Add Folder…", self._import_folder, "add_folder")
         self.act_align = make("Align Photos…", self._align_photos, "align_photos")
+        self.act_extend_alignment = make(
+            "Add Photos to Alignment…", self._extend_alignment,
+            tip="Align only the photos added since the last alignment, into it: the cameras already aligned "
+                "stay where they are, so the region, scale and markers stay valid")
         self.act_build_dense = make("Build Dense Cloud…", self._build_dense_cloud, "point_cloud")
         self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
         not_yet = "Not implemented yet"
@@ -697,8 +702,8 @@ class MainWindow(QMainWindow):
         workflow_menu.addActions([self.act_import_photos, self.act_add_folder])
         workflow_menu.addSeparator()
         # Processing order: tie points -> dense cloud -> model -> texture.
-        workflow_menu.addActions([self.act_align, self.act_build_dense, self.act_build_mesh, self.act_clean_model,
-                                  self.act_build_texture])
+        workflow_menu.addActions([self.act_align, self.act_extend_alignment, self.act_build_dense,
+                                  self.act_build_mesh, self.act_clean_model, self.act_build_texture])
         workflow_menu.addAction(self.unimplemented_workflow[0])  # Tiled Model
         workflow_menu.addActions([self.act_build_dem, self.act_build_ortho, self.act_orthomosaics])
         workflow_menu.addAction(self.unimplemented_workflow[1])  # Panorama
@@ -1365,6 +1370,33 @@ class MainWindow(QMainWindow):
             estimate=("align", sum(self._align_estimate_parts(chunk, settings, chunk.active_photo_set).values())),
         )
 
+    def _extend_alignment(self) -> None:
+        """Add the photos imported since the last alignment to it."""
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        new = [img for img in chunk.images.values() if img.alignment_status == AlignmentStatus.PENDING]
+        if not chunk.alignment_dir or not new:
+            self._notice("Add Photos to Alignment", "Align photos first, then add photos to the chunk.")
+            return
+        if chunk.active_photo_set != chunk.alignment_photo_set:
+            chunk.active_photo_set = chunk.alignment_photo_set or ORIGINAL_PHOTO_SET
+        settings = self._preset("Align Photos") or self._ask_alignment_settings(chunk)
+        if settings is None:
+            return
+        root = self.project.processing_dir
+        workspace = root / "sparse" / chunk.id / self._version_name("align_add")
+        staging = root / "images" / chunk.id / "original"
+        photo_set = chunk.photo_sets.get(chunk.active_photo_set)
+        self._run_stage(
+            f"Adding {len(new)} photo(s) to the alignment of {chunk.name}",
+            sfm.align_photos,
+            (chunk, workspace, staging),
+            lambda result: self._on_align_succeeded(result, extended=True),
+            step=("Add Photos to Alignment", settings, {"photos": len(new)}),
+            kwargs={"settings": settings, "photo_set": photo_set, "extend": Path(chunk.alignment_dir)},
+        )
+
     def _align_estimate_parts(self, chunk, settings: sfm.AlignmentSettings, photo_set_id: str) -> dict[str, float]:
         photo_set = chunk.photo_sets.get(photo_set_id)
         staging = self.project.processing_dir / "images" / chunk.id / "original"
@@ -1412,10 +1444,20 @@ class MainWindow(QMainWindow):
         pairing_box.addItems(list(sfm.PAIR_PRESELECTION))
         pairing_box.setToolTip(
             "Which photo pairs are matched. Auto: GPS neighbours when the photos have GPS "
-            f"(drones), every pair up to {sfm.AUTO_EXHAUSTIVE_LIMIT} photos, otherwise "
-            "neighbours in file-name order. Exhaustive is the most thorough and the slowest."
+            f"(drones), every pair up to {sfm.AUTO_EXHAUSTIVE_LIMIT} photos, otherwise the vocabulary tree "
+            "(each photo with those that look most like it, downloaded once). Sequential: neighbours in "
+            "file-name order (video, walks). Exhaustive is the most thorough and the slowest."
         )
         form.addRow("Pair preselection:", pairing_box)
+
+        lens_box = QComboBox(dialog)
+        lens_box.addItems(list(sfm.CAMERA_MODELS))
+        lens_box.setToolTip(
+            "Lens model per camera. Auto: fisheye when the 35 mm focal length is under "
+            f"{sfm.FISHEYE_35MM:.0f} mm, spherical for 2:1 360° photos, otherwise standard "
+            "(pinhole with distortion). Spherical photos align, but dense clouds need standard or fisheye."
+        )
+        form.addRow("Lens:", lens_box)
 
         mapper_box = QComboBox(dialog)
         mapper_box.addItems(list(sfm.MAPPERS))
@@ -1449,6 +1491,7 @@ class MainWindow(QMainWindow):
                 max_num_features=features_box.value(),
                 pair_preselection=pairing_box.currentText(),
                 mapper=mapper_box.currentText(),
+                camera_model=lens_box.currentText(),
             )
 
         def update_estimate() -> None:
@@ -1473,14 +1516,9 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
         chunk.active_photo_set = photos_box.currentData()
-        return sfm.AlignmentSettings(
-            accuracy=accuracy_box.currentText(),
-            max_num_features=features_box.value(),
-            pair_preselection=pairing_box.currentText(),
-            mapper=mapper_box.currentText(),
-        )
+        return current_settings()
 
-    def _on_align_succeeded(self, result: AlignmentResult) -> None:
+    def _on_align_succeeded(self, result: AlignmentResult, extended: bool = False) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
@@ -1490,6 +1528,16 @@ class MainWindow(QMainWindow):
         chunk.alignment_photo_set = chunk.active_photo_set
         if result.model_dir is not None:
             self._result_cache[("sparse", str(result.model_dir))] = (result.point_cloud, result.camera_poses)
+        if extended:
+            # Same frame: the region, orientation, scale, markers and what was
+            # built from the old cameras all stay valid (rebuild them to use
+            # the new photos too).
+            logger.info("Alignment extended: %d/%d cameras, %d sparse points",
+                        result.cameras_aligned, result.cameras_total, result.sparse_point_count)
+            self._commit("Add Photos to Alignment")
+            self._refresh_all()
+            self._set_display_mode("tie_points")
+            return
         # Dense cloud, model and texture were in the old alignment's frame
         # (they stay on disk: undo brings them back).
         chunk.dense_cloud_status = ReconstructionStatus.NOT_BUILT
@@ -2696,6 +2744,9 @@ class MainWindow(QMainWindow):
         )
 
         sparse_built = chunk is not None and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+        self.act_extend_alignment.setEnabled(
+            sfm.is_available() and sparse_built and bool(chunk.alignment_dir)
+            and any(img.alignment_status == AlignmentStatus.PENDING for img in chunk.images.values()))
         self.act_build_dense.setEnabled(mvs.is_available() and sparse_built)
         if not mvs.is_available():
             self.act_build_dense.setToolTip(

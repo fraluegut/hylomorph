@@ -24,10 +24,19 @@ Main features:
 - **Align Photos** — COLMAP feature extraction, matching and SfM (sparse
   cloud). Photos from the same camera and lens share one calibration.
   Pair preselection is Auto (GPS neighbours for drone sets, every pair up
-  to 250 photos, otherwise sequential), Exhaustive, Sequential or
-  Reference (GPS). The method is Incremental (most robust) or Global
-  (GLOMAP, faster on big sets). Each run starts from a clean database.
+  to 250 photos, otherwise the vocabulary tree), Exhaustive, Sequential,
+  Reference (GPS) or Vocabulary tree (each photo with the 50 that look
+  most like it; COLMAP's tree, about 10 MB, is downloaded once into
+  `~/.cache/hylomorph`). The method is Incremental (most robust) or
+  Global (GLOMAP, faster on big sets). The lens model is Auto (fisheye
+  under 13 mm in 35 mm terms, spherical for 2:1 360° photos, otherwise
+  standard), or forced. Each run starts from a clean database.
   Needs the `colmap` extra.
+- **Add Photos to Alignment** — photos imported after aligning are
+  aligned into the existing alignment: features and matches only for
+  what is new, the mapper starts from the old model, and the cameras
+  already aligned are held fixed, so the region, scale, markers and
+  everything built stay valid.
 - **Build Point Cloud** — COLMAP patch-match stereo + fusion on the GPU.
   Needs a CUDA-enabled PyCOLMAP build (the `colmap-cuda` extra) and an
   NVIDIA GPU — the plain `pycolmap` wheel has no dense-stereo support at

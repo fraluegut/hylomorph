@@ -41,6 +41,7 @@ SEED = 0
 #: stage -> (engine, python package whose version identifies it)
 ENGINES: dict[str, tuple[str, str | None]] = {
     "Align Photos": ("COLMAP feature matching + SfM", "pycolmap"),
+    "Add Photos to Alignment": ("COLMAP feature matching + SfM", "pycolmap"),
     "Build Dense Cloud": ("COLMAP PatchMatch stereo + fusion", "pycolmap"),
     "Build Model": ("Open3D screened Poisson", "open3d"),
     "Clean Model": ("Hylomorph adaptive retopology", None),
