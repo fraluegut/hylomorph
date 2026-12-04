@@ -18,6 +18,8 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   forced.
 - Add Photos to Alignment: new photos aligned into an existing alignment,
   the cameras already aligned held fixed.
+- Build Model: Delaunay meshing with a graph cut on the cameras' lines of
+  sight (as in Meshroom / OpenMVS), next to Poisson.
 - Command line without a window: `hylomorph process` (a new project from
   photos), `hylomorph run` (a batch on a saved project), `hylomorph jobs`.
 

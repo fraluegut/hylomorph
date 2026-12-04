@@ -52,10 +52,10 @@ JOB_TYPES: dict[str, JobType] = {
         JobType(
             "Build Model",
             meshing.MeshSettings,
-            {"source": ("Dense cloud", "Sparse cloud"), "face_count": ("High", "Medium", "Low", "Custom"),
-             "interpolation": meshing.INTERPOLATION_MODES},
+            {"method": meshing.METHODS, "source": ("Dense cloud", "Sparse cloud"),
+             "face_count": ("High", "Medium", "Low", "Custom"), "interpolation": meshing.INTERPOLATION_MODES},
             hidden=("limited_to_region",),
-            help="Poisson surface from the cloud",
+            help="Surface from the cloud: Poisson, or Delaunay on the lines of sight",
         ),
         JobType(
             "Clean Model",

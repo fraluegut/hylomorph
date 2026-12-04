@@ -1892,6 +1892,24 @@ class MainWindow(QMainWindow):
             source_box.addItem(f"Sparse cloud / tie points ({len(sparse):,} points)", "Sparse cloud")
         form.addRow("Source data:", source_box)
 
+        method_box = QComboBox(dialog)
+        method_box.addItems(list(meshing.METHODS))
+        method_box.setToolTip(
+            "Poisson: a smooth closed surface fitted to the points (objects shot all round).\n"
+            "Delaunay (visibility): the space each photo saw through is empty, the surface is where the "
+            "lines of sight stop: sharp edges and flat faces, open where nothing was seen (buildings, "
+            "facades, terrain, rooms). Dense cloud only; as in Meshroom.")
+        form.addRow("Method:", method_box)
+
+        def method_needs_dense() -> None:
+            delaunay_chosen = method_box.currentText().startswith("Delaunay")
+            if delaunay_chosen and source_box.findData("Dense cloud") >= 0:
+                source_box.setCurrentIndex(source_box.findData("Dense cloud"))
+            source_box.setEnabled(not delaunay_chosen)
+
+        method_box.currentIndexChanged.connect(method_needs_dense)
+        method_box.setEnabled(dense is not None)
+
         surface_box = QComboBox(dialog)
         surface_box.addItem("Arbitrary (3D)")
         surface_box.setEnabled(False)
@@ -1920,7 +1938,7 @@ class MainWindow(QMainWindow):
         source_box.currentIndexChanged.connect(refresh_face_labels)
         face_box.currentIndexChanged.connect(lambda: custom_spin.setEnabled(face_box.currentData() == "Custom"))
         custom_spin.setEnabled(False)
-        face_box.setToolTip("Maximum number of faces; the Poisson surface is decimated down to it")
+        face_box.setToolTip("Maximum number of faces; the surface is decimated down to it")
         form.addRow("Face count:", face_box)
         form.addRow("Custom face count:", custom_spin)
 
@@ -1968,6 +1986,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
         settings = meshing.MeshSettings(
+            method=method_box.currentText(),
             source=source_box.currentData(),
             face_count=face_box.currentData(),
             custom_face_count=custom_spin.value(),

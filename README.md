@@ -41,7 +41,13 @@ Main features:
   Needs a CUDA-enabled PyCOLMAP build (the `colmap-cuda` extra) and an
   NVIDIA GPU — the plain `pycolmap` wheel has no dense-stereo support at
   all, not just a slower one.
-- **Build Model** — screened Poisson surface reconstruction via Open3D,
+- **Build Model** — two methods. *Delaunay (visibility)*, as in Meshroom
+  and OpenMVS (Labatut et al. 2009): the dense points are
+  tetrahedralized, the space each photo saw through (from fused.ply.vis)
+  is empty, a graph cut puts the surface where the lines of sight stop:
+  sharp edges and flat faces, open where nothing was seen (buildings,
+  terrain, rooms), large triangles over unseen space dropped. Or
+  screened Poisson surface reconstruction via Open3D,
   with Metashape-style options: source (dense or sparse cloud), face count
   (High/Medium/Low = points/5, /15, /45, or Custom), interpolation
   (Disabled / Enabled / Extrapolated), vertex colours, and building only

@@ -44,8 +44,18 @@ DISABLED_DISTANCE_FACTOR = 3.0
 NORMAL_NEIGHBOURS = 30
 
 
+#: Surface methods: Poisson (smooth, closed; objects) or Delaunay with a
+#: graph cut on the cameras' lines of sight (sharp, open where nothing was
+#: seen; scenes, facades, terrain; dense cloud only) — see delaunay.py.
+METHODS = ("Poisson", "Delaunay (visibility)")
+#: Delaunay: triangles with an edge longer than this many times the median
+#: edge bridge what no photo saw, and are dropped (as Meshroom does).
+LARGE_TRIANGLE_FACTOR = 10.0
+
+
 @dataclass
 class MeshSettings:
+    method: str = "Poisson"
     source: str = "Dense cloud"  # or "Sparse cloud"
     face_count: str = "Medium"  # High / Medium / Low / Custom
     custom_face_count: int = 200_000
@@ -109,7 +119,10 @@ def build_mesh(
 
     chunk.mesh_status = ReconstructionStatus.BUILDING
     target = target_face_count(point_cloud.xyz.shape[0], settings)
-    mesh = poisson_surface(point_cloud, settings, report, camera_centers, cancel_token)
+    if settings.method.startswith("Delaunay"):
+        mesh = _delaunay_surface(chunk, point_cloud, settings, report, cancel_token)
+    else:
+        mesh = poisson_surface(point_cloud, settings, report, camera_centers, cancel_token)
 
     if len(mesh.triangles) > target:
         report(f"Decimating {len(mesh.triangles):,} faces to {target:,}…")
@@ -133,6 +146,36 @@ def build_mesh(
     report(f"Done: {vertex_count:,} vertices, {face_count:,} faces.")
 
     return MeshResult(vertex_count=vertex_count, face_count=face_count, mesh_path=output_path)
+
+
+def _delaunay_surface(chunk: Chunk, point_cloud: SparsePointCloud, settings: MeshSettings, report,
+                      cancel_token: CancelToken | None):
+    import numpy as np
+
+    from hylomorph.engines.colmap.mvs import read_ply_points
+    from hylomorph.reconstruction import delaunay
+
+    fused = Path(chunk.dense_cloud_path or "")
+    vis_path = fused.with_name(fused.name + ".vis")
+    if settings.source != "Dense cloud" or not vis_path.exists():
+        raise ValueError("Delaunay meshing needs the dense cloud and the photos that saw each point "
+                         "(fused.ply.vis): build the dense cloud again, or use Poisson.")
+    report("Reading which photos saw each dense point…")
+    original = read_ply_points(fused)
+    visibility = delaunay.visibility_for(point_cloud.xyz, original.xyz, delaunay.read_visibility(vis_path))
+    cameras = delaunay.dense_cameras(fused.parent)
+    mesh = delaunay.visibility_surface(point_cloud.xyz, point_cloud.rgb, visibility, cameras, report,
+                                       cancel_token)
+    v, f = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+    if len(f):
+        edges = np.stack([np.linalg.norm(v[f[:, a]] - v[f[:, b]], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))], 1)
+        longest = edges.max(axis=1)
+        large = longest > LARGE_TRIANGLE_FACTOR * np.median(longest)
+        if large.any() and settings.interpolation != "Extrapolated":
+            report(f"Dropping {int(large.sum()):,} large triangles over what no photo saw.")
+            mesh.remove_triangles_by_mask(large)
+            mesh.remove_unreferenced_vertices()
+    return mesh
 
 
 def poisson_surface(
