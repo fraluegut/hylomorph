@@ -133,3 +133,6 @@ class ConsolePanel(QWidget):
         root = logging.getLogger()
         root.setLevel(level)
         root.addHandler(self.handler)
+        # a panel gone (its window closed) must not keep receiving messages
+        handler = self.handler
+        self.destroyed.connect(lambda: root.removeHandler(handler))

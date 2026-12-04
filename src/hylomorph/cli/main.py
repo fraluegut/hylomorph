@@ -41,6 +41,42 @@ DEFAULT_STEPS = "align,dense,model,texture"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
 
+#: The window's log: messages, warnings and the traceback of a crash,
+#: so a window that vanished can be explained afterwards.
+SESSION_LOG = Path.home() / ".local" / "state" / "hylomorph" / "session.log"
+
+
+def _log_session() -> None:
+    """Messages (INFO and up) to SESSION_LOG, and a crash's traceback,
+    Python's or a native one (faulthandler), to the same file. The file
+    holds the last session; the one before is kept as session.log.1."""
+    import faulthandler
+    import logging
+
+    SESSION_LOG.parent.mkdir(parents=True, exist_ok=True)
+    if SESSION_LOG.exists():
+        SESSION_LOG.replace(SESSION_LOG.with_suffix(".log.1"))
+    stream = SESSION_LOG.open("a", encoding="utf-8", buffering=1)
+    faulthandler.enable(stream, all_threads=True)
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    terminal = logging.StreamHandler()  # warnings still reach the terminal, as before
+    terminal.setLevel(logging.WARNING)
+    root.addHandler(terminal)
+    if root.level > logging.INFO or root.level == logging.NOTSET:
+        root.setLevel(logging.INFO)
+    previous = sys.excepthook
+
+    def log_uncaught(kind, value, trace) -> None:
+        logging.getLogger("hylomorph").critical("Uncaught exception", exc_info=(kind, value, trace))
+        previous(kind, value, trace)
+
+    sys.excepthook = log_uncaught
+    logging.getLogger("hylomorph").info("Hylomorph Studio %s started", __version__)
+
+
 def gui() -> int:
     from PySide6.QtWidgets import QApplication
 
@@ -48,6 +84,7 @@ def gui() -> int:
     from hylomorph.ui.main_window import MainWindow
     from hylomorph.ui.theme import STYLESHEET
 
+    _log_session()
     app = QApplication(sys.argv)
     app.setApplicationName("Hylomorph Studio")
     app.setApplicationVersion(__version__)
