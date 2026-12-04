@@ -65,6 +65,12 @@ class SectionScene:
     title: str = ""
     #: Main wall direction, degrees (from the model's normals), or None.
     main_direction: float | None = None
+    #: Element (sections.CLASS_KEYS index) of each face, vertex and point; None: unknown.
+    face_class: np.ndarray | None = None
+    vertex_class: np.ndarray | None = None
+    point_class: np.ndarray | None = None
+    #: Where the classes come from: "shape" (normals, height, colour) or "photos" (Recognise elements).
+    classes_from: str = "shape"
 
     @property
     def unit(self) -> str:
@@ -300,21 +306,75 @@ class SectionsPanel(QWidget):
         self.source.currentIndexChanged.connect(lambda _i: self._update(full=True))
         options.addWidget(QLabel("Cut:"))
         options.addWidget(self.source)
-        self.photo_colours = QCheckBox("Colours")
-        self.photo_colours.setToolTip("Beyond the cut in the photos' colours (else grey)")
-        self.photo_colours.toggled.connect(lambda _c: self._update(full=True))
-        options.addWidget(self.photo_colours)
-        self.elements = QCheckBox("Elements")
-        self.elements.setToolTip("Colour by building element (wall, door, window, floor, roof…) when recognised")
+        self.beyond_style = QComboBox()
+        self.beyond_style.addItem("Grey", "grey")
+        self.beyond_style.addItem("Photo colours", "photo")
+        self.beyond_style.addItem("Elements", "elements")
+        self.beyond_style.setToolTip("How what lies beyond the cut is drawn")
+        self.beyond_style.currentIndexChanged.connect(lambda _i: self._update(full=True))
+        options.addWidget(QLabel("Seen:"))
+        options.addWidget(self.beyond_style)
+        self.elements = QCheckBox("Colour by element")
+        self.elements.setToolTip("The cut in the colour of what it cuts: wall, roof, floor, vegetation, door, "
+                                 "window (from the shape, or from Recognise elements when done)")
         self.elements.setChecked(True)
         self.elements.toggled.connect(lambda _c: self._update(full=True))
         options.addWidget(self.elements)
+        self.no_vegetation = QCheckBox("Hide vegetation")
+        self.no_vegetation.setToolTip("Leave trees and bushes out of the cut and of what is seen beyond")
+        self.no_vegetation.setChecked(True)
+        self.no_vegetation.toggled.connect(lambda _c: self._update(full=True))
+        options.addWidget(self.no_vegetation)
         self.clip = QCheckBox("Hide near side in 3D")
         self.clip.setChecked(True)
         self.clip.toggled.connect(lambda _c: self._emit_overlay(settled=True))
         options.addWidget(self.clip)
         options.addStretch(1)
         form.addRow(options)
+
+        stack_row = QHBoxLayout()
+        self.mode = QComboBox()
+        self.mode.addItem("Section", "section")
+        self.mode.addItem("Stacked plan", "stack")
+        self.mode.setToolTip("Stacked plan: many parallel cuts on one drawing; what most of them cut (walls) "
+                             "is kept, what few cut (clutter, noise, slopes) fades: a simplified plan")
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        stack_row.addWidget(self.mode)
+        self.stack_from = QDoubleSpinBox()
+        self.stack_to = QDoubleSpinBox()
+        self.stack_step = QDoubleSpinBox()
+        for box, value, tip in ((self.stack_from, 0.3, "Lowest cut (plans: over the ground; vertical: in front)"),
+                                (self.stack_to, 2.4, "Highest cut (plans: over the ground; vertical: behind)"),
+                                (self.stack_step, 0.1, "Distance between cuts")):
+            box.setDecimals(2)
+            box.setRange(-1e4, 1e4)
+            box.setSingleStep(0.1)
+            box.setValue(value)
+            box.setToolTip(tip)
+            box.valueChanged.connect(lambda _v: self._stack_changed())
+        self.stack_step.setRange(0.01, 100)
+        self.stack_label = QLabel("From")
+        stack_row.addWidget(self.stack_label)
+        stack_row.addWidget(self.stack_from)
+        stack_row.addWidget(QLabel("to"))
+        stack_row.addWidget(self.stack_to)
+        stack_row.addWidget(QLabel("every"))
+        stack_row.addWidget(self.stack_step)
+        self.keep = QSlider(Qt.Orientation.Horizontal)
+        self.keep.setRange(5, 100)
+        self.keep.setValue(50)
+        self.keep.setToolTip("Keep what at least this share of the cuts pass through")
+        self.keep.valueChanged.connect(self._keep_changed)
+        self.keep_label = QLabel("50%")
+        stack_row.addWidget(QLabel("keep ≥"))
+        stack_row.addWidget(self.keep, 1)
+        stack_row.addWidget(self.keep_label)
+        self.stack_widgets = [self.stack_label, self.stack_from, self.stack_to, self.stack_step, self.keep,
+                              self.keep_label] + [stack_row.itemAt(i).widget() for i in (3, 5, 7)]
+        form.addRow(stack_row)
+        self._stack: sc.Stack | None = None
+        self._stack_key = None
+        self._polygons: list[np.ndarray] = []
 
         bottom = QHBoxLayout()
         self.status = QLabel("")
@@ -357,14 +417,16 @@ class SectionsPanel(QWidget):
         self._settle_timer.setInterval(350)
         self._settle_timer.timeout.connect(self._settle)
         self._set_enabled(False)
+        for w in self.stack_widgets:
+            w.setVisible(False)
 
     # -- data ---------------------------------------------------------------------------
 
     def set_elements(self, classify: Callable | None, summary: str) -> None:
         """How to colour by element (None: not recognised yet) and what was found."""
         self.classify = classify
-        self.elements.setEnabled(classify is not None)
-        self.elements_info.setText(summary or "Not recognised yet: the cut is drawn in black.")
+        self.elements_info.setText(summary or "Not recognised yet: cut coloured from the shape alone "
+                                              "(upright: wall, high and flat: roof, green: vegetation).")
         self._update(full=True)
 
     def set_scene(self, scene: SectionScene | None, saved: list[dict] | None = None) -> None:
@@ -436,6 +498,7 @@ class SectionsPanel(QWidget):
         self.current = index
         self._fit_pending = True
         self._sync_controls()
+        self._sync_stack_labels()
         self._update(full=True)
 
     def _rename(self) -> None:
@@ -622,6 +685,29 @@ class SectionsPanel(QWidget):
 
     # -- drawing --------------------------------------------------------------------------
 
+    def _classes(self, cut: sc.Cut, source: str) -> np.ndarray:
+        scene = self.scene_data
+        table = scene.face_class if source == "mesh" else scene.point_class
+        return sc.segment_classes(cut, table)
+
+    def _shown(self) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+        """Points drawn beyond the cut, their photo colours and classes, vegetation left out if asked."""
+        scene = self.scene_data
+        if scene.points is not None:
+            pts, colours, classes = scene.points, scene.colours, scene.point_class
+        else:
+            pts, colours, classes = scene.vertices, None, scene.vertex_class
+        if pts is None:
+            return None, None, None
+        if classes is not None and self.no_vegetation.isChecked():
+            keep = classes != sc.CLASS_INDEX["vegetation"]
+            cache = getattr(self, "_shown_cache", None)
+            if cache is None or cache[0] is not pts or cache[1] is not classes:
+                cache = (pts, classes, pts[keep], None if colours is None else colours[keep], classes[keep])
+                self._shown_cache = cache
+            return cache[2], cache[3], cache[4]
+        return pts, colours, classes
+
     def _update(self, full: bool) -> None:
         s, scene = self.section, self.scene_data
         for item in self._cut_items + self._mark_items:
@@ -635,35 +721,149 @@ class SectionsPanel(QWidget):
             return
         source = self.source.currentData()
         if source == "mesh":
-            self.cut = sc.cut_mesh(scene.vertices, scene.faces, s)
+            cut = sc.cut_mesh(scene.vertices, scene.faces, s)
         else:
             band = s.band or max(scene.spacing * 1.5, 1e-6)
-            self.cut = sc.cut_cloud(scene.points, s, band)
-        styled = symbols = labels_rgb = None
-        if full:
-            if self.classify is not None and self.elements.isChecked():
-                styled, symbols, labels_rgb = self.classify(self.cut, s, source)
-            if scene.points is not None or scene.vertices is not None:
-                shown = scene.points if scene.points is not None else scene.vertices
-                extent = sc.extent_of(shown, s, self.cut)
-                colours = scene.colours if (self.photo_colours.isChecked() and scene.points is not None) else None
-                self.view_beyond = sc.beyond(shown, s, extent, colours, labels_rgb)
-                self._draw_beyond(self.view_beyond)
-            self._styled, self._symbols = styled, symbols
+            cut = sc.cut_cloud(scene.points, s, band)
+        classes = self._classes(cut, source)
+        if self.no_vegetation.isChecked() and len(classes):
+            keep = classes != "vegetation"
+            cut, classes = sc.without(cut, keep), classes[keep]
+        self.cut = cut
+        styled = symbols = None
+        if self.elements.isChecked():
+            if self.classify is not None and full:
+                classes, symbols = self.classify(cut, s, source, classes.copy())
+            seg = classes if len(cut.segments) else np.zeros(0, dtype=object)
+            styled = sc.Styled(np.asarray(seg, dtype=str), sc.loop_classes(cut, seg) if len(seg) else [])
+            self._point_classes = None if len(cut.segments) else np.asarray(classes, dtype=str)
         else:
-            styled, symbols = getattr(self, "_styled", None), getattr(self, "_symbols", None)
-            if styled is not None and len(styled.classes) != len(self.cut.segments):
-                styled = symbols = None
-        self._draw_cut(self.cut, styled, symbols)
+            self._point_classes = None
+        if not full:
+            symbols = getattr(self, "_symbols", None) if getattr(self, "_symbols_for", None) == id(s) else None
+        stacked = self.mode.currentData() == "stack"
+        if full:
+            shown, colours, shown_classes = self._shown()
+            if shown is not None:
+                extent = sc.extent_of(shown, s, cut)
+                style = self.beyond_style.currentData()
+                tint = None
+                if style == "elements" and shown_classes is not None:
+                    palette = np.array([QColor(sc.STYLES[k][0]).getRgbF()[:3] for k in sc.CLASS_KEYS], np.float32)
+                    tint = 0.6 * palette[shown_classes] + 0.4 * 0.45
+                self.view_beyond = sc.beyond(shown, s, extent, colours if style == "photo" else None, tint)
+                self._extent = extent
+                if not stacked:
+                    self._draw_beyond(self.view_beyond)
+            self._styled, self._symbols, self._symbols_for = styled, symbols, id(s)
+        if stacked:
+            if full:
+                self._draw_stack()
+        else:
+            self._draw_cut(cut, styled, symbols)
         self._draw_marks(s)
-        n_seg = len(self.cut.segments) or len(self.cut.points)
-        self._summary = (f"{s.name}: {n_seg:,} {'segments' if len(self.cut.segments) else 'points'} cut"
-                         + (f", {len(self.cut.loops)} closed" if self.cut.loops else ""))
+        n_seg = len(cut.segments) or len(cut.points)
+        what = self._stack_summary() if stacked else (
+            f"{n_seg:,} {'segments' if len(cut.segments) else 'points'} cut"
+            + (f", {len(cut.loops)} closed" if cut.loops else ""))
+        self._summary = f"{s.name}: {what}  ·  classes from {scene.classes_from}"
         self.status.setText(self._summary)
         if self._fit_pending and full:
             self.fit()
             self._fit_pending = False
         self._emit_overlay(settled=full)
+
+    # -- stacked plan ---------------------------------------------------------------------
+
+    def _mode_changed(self, _index: int) -> None:
+        stacked = self.mode.currentData() == "stack"
+        for w in self.stack_widgets:
+            w.setVisible(stacked)
+        self._sync_stack_labels()
+        self._update(full=True)
+
+    def _sync_stack_labels(self) -> None:
+        s = self.section
+        horizontal = s is None or s.kind == "horizontal"
+        self.stack_label.setText("Cuts over the ground from" if horizontal else "Cuts from")
+        if not horizontal and self.stack_from.value() >= 0 and self.stack_to.value() > 0 and \
+                self.stack_from.value() == 0.3 and self.stack_to.value() == 2.4:
+            self.stack_from.setValue(-1.0)
+            self.stack_to.setValue(1.0)
+
+    def _stack_changed(self) -> None:
+        if self.mode.currentData() == "stack":
+            self._settle_timer.start()
+
+    def _keep_changed(self, value: int) -> None:
+        self.keep_label.setText(f"{value}%")
+        if self._stack is not None and self.mode.currentData() == "stack":
+            self._draw_stack(rebuild=False)
+
+    def _offsets(self) -> np.ndarray:
+        s, scene = self.section, self.scene_data
+        a, b = sorted((self.stack_from.value(), self.stack_to.value()))
+        step = max(self.stack_step.value(), 1e-3)
+        values = np.arange(a, b + step / 2, step)[:400]
+        if s.kind == "horizontal":
+            return s.height - (scene.floor + values)  # offset t moves a plan down by t
+        return values
+
+    def _stack_summary(self) -> str:
+        st = self._stack
+        if st is None:
+            return "stacked plan: nothing to cut"
+        return (f"stacked plan of {len(st.offsets)} cuts, {len(self._polygons)} outlines kept where "
+                f"{self.keep.value()}% or more pass")
+
+    def _draw_stack(self, rebuild: bool = True) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        s, scene = self.section, self.scene_data
+        extent = getattr(self, "_extent", None)
+        if s is None or scene is None or extent is None:
+            return
+        source = self.source.currentData()
+        offsets = self._offsets()
+        key = (id(s), s.kind, s.height, s.x, s.y, s.angle, s.flip, tuple(np.round(offsets, 4)), extent, source,
+               self.no_vegetation.isChecked(), id(scene))
+        if rebuild and key != self._stack_key:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                veg = sc.CLASS_INDEX["vegetation"]
+                if source == "mesh":
+                    keep = None
+                    if self.no_vegetation.isChecked() and scene.face_class is not None:
+                        keep = scene.face_class != veg
+                    self._stack = sc.stack(scene.vertices, scene.faces, s, offsets, extent, keep)
+                else:
+                    pts = scene.points
+                    if self.no_vegetation.isChecked() and scene.point_class is not None:
+                        pts = pts[scene.point_class != veg]
+                    self._stack = sc.stack_points(pts, s, offsets, extent, max(scene.spacing * 1.5, 1e-6))
+            finally:
+                QApplication.restoreOverrideCursor()
+            self._stack_key = key
+        st = self._stack
+        if st is None:
+            return
+        threshold = self.keep.value() / 100
+        self._polygons = sc.simplify(st, threshold, min_area=(0.05 if scene.units == "m" else 0.0))
+        grey = (255 - np.clip(st.persistence, 0, 1) * 170).astype(np.uint8)
+        self._beyond_item.setPixmap(QPixmap.fromImage(_qimage(np.dstack([grey] * 3))))
+        u0, _v0, u1, v1 = st.extent
+        self._beyond_item.setScale((u1 - u0) / grey.shape[1])
+        self._beyond_item.setPos(u0, -v1)
+        self._points_item.setPixmap(QPixmap())
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.OddEvenFill)
+        for poly in self._polygons:
+            path.moveTo(poly[0, 0], -poly[0, 1])
+            for x, y in poly[1:]:
+                path.lineTo(x, -y)
+            path.closeSubpath()
+        self._poche_item.setPath(path)
+        self.status.setText(f"{s.name}: {self._stack_summary()}")
 
     def _draw_beyond(self, view: sc.Beyond) -> None:
         u0, _v0, u1, v1 = view.extent
@@ -674,17 +874,22 @@ class SectionsPanel(QWidget):
         self._extent = view.extent
 
     def _draw_cut(self, cut: sc.Cut, styled, symbols) -> None:
-        poche = QPainterPath()
-        poche.setFillRule(Qt.FillRule.OddEvenFill)
+        fills: dict[str, QPainterPath] = {}
         for n, loop in enumerate(cut.loops):
             cls = styled.loop_classes[n] if styled is not None and n < len(styled.loop_classes) else "cut"
             if not sc.STYLES.get(cls, sc.STYLES["cut"])[2]:
                 continue
+            poche = fills.setdefault(cls, QPainterPath())
+            poche.setFillRule(Qt.FillRule.OddEvenFill)
             poche.moveTo(loop[0, 0], -loop[0, 1])
             for x, y in loop[1:]:
                 poche.lineTo(x, -y)
             poche.closeSubpath()
-        self._poche_item.setPath(poche)
+        self._poche_item.setPath(QPainterPath())
+        for cls, poche in fills.items():
+            item = self.graphics.addPath(poche, QPen(Qt.PenStyle.NoPen), QBrush(QColor(sc.STYLES[cls][2])))
+            item.setZValue(2)
+            self._cut_items.append(item)
         classes = styled.classes if styled is not None else np.full(len(cut.segments), "cut")
         for cls in dict.fromkeys(classes.tolist()):
             path = QPainterPath()
@@ -711,10 +916,16 @@ class SectionsPanel(QWidget):
             py = ((v1 - cut.points[:, 1]) * scale).astype(int)
             ok = (px >= 0) & (px < w) & (py >= 0) & (py < h)
             rgba = np.zeros((h, w, 4), np.uint8)
+            classes = getattr(self, "_point_classes", None)
+            if classes is not None and len(classes) == len(cut.points):
+                colour = np.array([QColor(sc.STYLES.get(c, sc.STYLES["other"])[0]).getRgb() for c in classes[ok]],
+                                  np.uint8)
+            else:
+                colour = np.tile(np.array([17, 17, 17, 255], np.uint8), (int(ok.sum()), 1))
             for dx in (0, 1):
                 for dy in (0, 1):
                     xx, yy = np.clip(px[ok] + dx, 0, w - 1), np.clip(py[ok] + dy, 0, h - 1)
-                    rgba[yy, xx] = (17, 17, 17, 255)
+                    rgba[yy, xx] = colour
             self._points_item.setPixmap(QPixmap.fromImage(_qimage(rgba)))
             self._points_item.setScale((u1 - u0) / w)
             self._points_item.setPos(u0, -v1)
@@ -802,6 +1013,15 @@ class SectionsPanel(QWidget):
             return
         styled = getattr(self, "_styled", None)
         symbols = getattr(self, "_symbols", None)
+        if self.mode.currentData() == "stack" and self._stack is not None:
+            if kind == "svg":
+                sc.export_stack_svg(Path(path), s, self._stack, self._polygons, scene.units,
+                                    int(self.scale_box.currentData()), f"{scene.title} — {s.name}",
+                                    self.keep.value() / 100)
+            else:
+                sc.export_stack_dxf(Path(path), self._polygons)
+            self.status.setText(f"Exported {path}")
+            return
         if kind == "svg":
             sc.export_svg(Path(path), s, self.cut, self.view_beyond, scene.units, int(self.scale_box.currentData()),
                           title=f"{scene.title} — {s.name}", styled=styled, symbols=symbols)

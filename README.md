@@ -533,6 +533,18 @@ it moves:
   element, and doors (leaf and swing) and windows (panes) that the plane
   crosses are drawn with their symbols; in a vertical section openings
   cut show head and sill, openings beyond show in elevation.
+- **Coloured by what is cut** even before the AI: from the shape alone
+  an upright face is wall, flat and low floor, flat and high roof,
+  green vegetation. *Hide vegetation* (on by default) leaves trees and
+  bushes out of the cut and the beyond. After *Recognise elements* the
+  photos' labels replace the shape's where they are known.
+- **Stacked plan.** Many parallel plans (by default every 0.10 m from
+  0.30 m to 2.40 m over the ground; for a vertical section, as many
+  slices along its looking direction) are laid on one drawing: grey shows
+  how many of the cuts pass each place, and what at least *keep* of them
+  cross (walls, which go all the way up) is drawn as straightened, filled
+  outlines, a simplified architectural plan. Furniture, clutter, slopes
+  and noise cross few cuts and drop out. Exported as SVG and DXF too.
 - Export: SVG to a paper scale (1:20 to 1:1000), with the beyond as a
   picture, and DXF (R12, a layer per element: CUT_WALL, CUT_DOOR…,
   SYMBOL_DOOR…), in metres when the scale is known.

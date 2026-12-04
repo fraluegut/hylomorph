@@ -5021,19 +5021,20 @@ class MainWindow(QMainWindow):
 
         frame = self._map_frame(chunk)
         dense = self._dense_clouds.get(chunk.id)
-        vertices = faces = points = colours = None
+        vertices = faces = points = colours = mesh = keep_points = None
         if chunk.mesh_status == ReconstructionStatus.BUILT and chunk.mesh_path and Path(chunk.mesh_path).is_file():
             mesh = self.viewport._load_mesh(str(chunk.mesh_path))
             if mesh is not None:
                 vertices, faces = frame.to_plane(mesh[0]), mesh[1]
         if dense is not None and len(dense.xyz):
             xyz, rgb = np.asarray(dense.xyz), np.asarray(dense.rgb)
+            keep_points = np.arange(len(xyz))
             region = self.viewport.points_in_region(xyz)
             if region is not None and region.any():
-                xyz, rgb = xyz[region], rgb[region]
-            if len(xyz) > 4_000_000:
-                keep = np.random.default_rng(0).choice(len(xyz), 4_000_000, replace=False)
-                xyz, rgb = xyz[keep], rgb[keep]
+                keep_points = keep_points[region]
+            if len(keep_points) > 4_000_000:
+                keep_points = np.sort(np.random.default_rng(0).choice(keep_points, 4_000_000, replace=False))
+            xyz, rgb = xyz[keep_points], rgb[keep_points]
             points, colours = frame.to_plane(xyz), rgb
         if vertices is None and points is None:
             return None
@@ -5042,9 +5043,40 @@ class MainWindow(QMainWindow):
         spacing = float(np.median(cKDTree(sample).query(sample, k=2)[0][:, 1])) * \
             math.sqrt(len(sample) / max(len(shown), 1)) if len(sample) > 2 else 0.01
         lo, hi = np.percentile(shown, 0.5, axis=0), np.percentile(shown, 99.5, axis=0)
-        return SectionScene(vertices, faces, points, colours, max(spacing, 1e-6), frame.units,
-                            float(np.percentile(shown[:, 2], 1)), lo, hi, chunk.name,
-                            self._main_direction(vertices, faces) if vertices is not None else None)
+        scene = SectionScene(vertices, faces, points, colours, max(spacing, 1e-6), frame.units,
+                             float(np.percentile(shown[:, 2], 1)), lo, hi, chunk.name,
+                             self._main_direction(vertices, faces) if vertices is not None else None)
+        self._shape_classes(scene, mesh[2] if vertices is not None else None,
+                            dense.normals if dense is not None else None, frame, keep_points)
+        return scene
+
+    @staticmethod
+    def _shape_classes(scene, vertex_colours, cloud_normals, frame, keep_points) -> None:
+        """What each face and point is from its shape alone: upright wall,
+        flat low floor, high roof, green vegetation."""
+        from hylomorph.reconstruction import elements
+        from hylomorph.reconstruction import sections as sc
+
+        unit = 1.0 if scene.units == "m" else scene.spacing / 0.02
+        shown = scene.points if scene.points is not None else scene.vertices
+        ground = elements.ground_heights(shown, 0.5 * unit, 30.0 * unit)
+        if scene.vertices is not None:
+            tri = scene.vertices[scene.faces]
+            centre = tri.mean(axis=1)
+            normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+            normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-12)[:, None]
+            colour = np.asarray(vertex_colours)[scene.faces].mean(axis=1) if vertex_colours is not None else None
+            scene.face_class = sc.geometric_classes(normal, colour, centre[:, 2] - ground(centre), unit)
+            vertex_class = np.full(len(scene.vertices), sc.CLASS_INDEX["other"], np.int8)
+            vertex_class[scene.faces.ravel()] = np.repeat(scene.face_class, 3)
+            scene.vertex_class = vertex_class
+        if scene.points is not None:
+            normals = None
+            if cloud_normals is not None and keep_points is not None:
+                normals = np.asarray(cloud_normals)[keep_points] @ np.asarray(frame.linear, np.float64).T
+                normals /= np.maximum(np.linalg.norm(normals, axis=1), 1e-12)[:, None]
+            scene.point_class = sc.geometric_classes(normals, scene.colours,
+                                                     scene.points[:, 2] - ground(scene.points), unit)
 
     @staticmethod
     def _main_direction(vertices: np.ndarray, faces: np.ndarray) -> float | None:
@@ -5104,12 +5136,30 @@ class MainWindow(QMainWindow):
             self._elements_cache = cached
         styler = cached[1]
         panel = self.sections_panel
+        scene = panel.scene_data
+        if scene is not None and scene.classes_from != "photos":
+            # The photos' elements replace the shape's, where a site is near.
+            from hylomorph.reconstruction import sections as sc
 
-        def classify(cut, section, _source):
-            styled, symbols, _ = styler.style(cut, section)
-            scene = panel.scene_data
-            shown = scene.points if scene.points is not None else scene.vertices
-            return styled, symbols, styler.beyond_colours(shown)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                if scene.vertices is not None:
+                    tri = scene.vertices[scene.faces]
+                    found = styler.labels_at(tri.mean(axis=1))
+                    scene.face_class = np.where(found >= 0, found, scene.face_class).astype(np.int8)
+                    vertex_class = scene.vertex_class.copy()
+                    vertex_class[scene.faces.ravel()] = np.repeat(scene.face_class, 3)
+                    scene.vertex_class = vertex_class
+                if scene.points is not None:
+                    found = styler.labels_at(scene.points)
+                    scene.point_class = np.where(found >= 0, found, scene.point_class).astype(np.int8)
+                scene.classes_from = "photos"
+                assert sc.CLASS_KEYS == tuple(elements.KEYS)
+            finally:
+                QApplication.restoreOverrideCursor()
+
+        def classify(cut, section, _source, classes):
+            return styler.mark(cut, section, classes)
 
         panel.set_elements(classify, styler.emap.summary())
 

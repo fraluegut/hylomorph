@@ -539,28 +539,20 @@ class SectionStyler:
         self._beyond_cache = (id(points), rgb)
         return rgb
 
-    def style(self, cut, s, vertices=None, faces=None):
-        """(Styled, symbols, None): classes per cut segment, the closed
-        outlines' classes, door and window symbols in paper coordinates."""
+    def classes_of(self, cut, s) -> np.ndarray:
+        """Element of each cut segment (or cut point) from the sites around it."""
         from hylomorph.reconstruction import sections as sc
 
-        if len(cut.segments):
-            mids = cut.segments.mean(axis=1)
-        elif len(cut.points):
-            mids = cut.points
-        else:
-            mids = np.zeros((0, 2))
-        mids3 = sc.from_paper(mids, s) if len(mids) else np.zeros((0, 3))
-        label = self.labels_at(mids3)
-        classes = np.array([KEYS[k] if k >= 0 else "cut" for k in label], dtype=object)
-        if len(cut.segments) == 0:
-            classes = np.zeros(0, dtype=object)
-        loop_classes = []
-        for loop in cut.loops:
-            lab = self.labels_at(sc.from_paper(loop, s))
-            lab = lab[lab >= 0]
-            key = KEYS[int(np.bincount(lab).argmax())] if len(lab) else "cut"
-            loop_classes.append(key if key in ("wall", "roof", "floor") else "cut")
+        mids = cut.segments.mean(axis=1) if len(cut.segments) else cut.points
+        if len(mids) == 0:
+            return np.zeros(0, dtype=object)
+        label = self.labels_at(sc.from_paper(mids, s))
+        return np.array([KEYS[k] if k >= 0 else "cut" for k in label], dtype=object)
+
+    def mark(self, cut, s, classes: np.ndarray) -> tuple[np.ndarray, list[tuple[str, np.ndarray]]]:
+        """Doors and windows the section crosses: their cut pieces take
+        their class, and their symbols (paper coordinates) are drawn."""
+        classes = np.asarray(classes, dtype=object).copy()
         symbols: list[tuple[str, np.ndarray]] = []
         for o in self.emap.openings:
             if s.kind == "horizontal":
@@ -569,7 +561,15 @@ class SectionStyler:
                 self._mark_plan(o, s, cut, classes, symbols)
             else:
                 self._mark_vertical(o, s, cut, classes, symbols)
-        return sc.Styled(np.asarray(classes, dtype=str), loop_classes), symbols, None
+        return classes, symbols
+
+    def style(self, cut, s):
+        """(Styled, symbols, None) from the sites alone."""
+        from hylomorph.reconstruction import sections as sc
+
+        classes, symbols = self.mark(cut, s, self.classes_of(cut, s))
+        seg = classes if len(cut.segments) else np.zeros(0, dtype=object)
+        return sc.Styled(np.asarray(seg, dtype=str), sc.loop_classes(cut, seg) if len(seg) else []), symbols, None
 
     def _mark_plan(self, o: Opening, s, cut, classes, symbols) -> None:
         from hylomorph.reconstruction import sections as sc

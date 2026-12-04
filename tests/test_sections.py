@@ -233,3 +233,60 @@ def test_main_window_opens_the_sections_panel(qtbot):
     window._show_sections()
     assert not window._docks["sections"].isHidden()
     assert window.sections_panel.scene_data is None  # nothing to cut without a project
+
+
+def test_geometric_classes_from_shape_and_colour():
+    normals = np.array([[1, 0, 0], [0, 0, 1], [0, 0, 1], [1, 0, 0]], float)
+    colours = np.array([[120, 120, 120], [120, 120, 120], [120, 120, 120], [40, 160, 40]], np.uint8)
+    height = np.array([1.0, 0.0, 3.0, 1.0])
+    got = [sc.CLASS_KEYS[k] for k in sc.geometric_classes(normals, colours, height)]
+    assert got == ["wall", "floor", "roof", "vegetation"]
+
+
+def test_without_drops_segments_and_their_outlines():
+    v, f = _room()
+    s = sc.SectionDef("Plan", "horizontal", height=1.2)
+    cut = sc.cut_mesh(v, f, s)
+    outer = cut.segments.mean(axis=1)[:, 0] < -0.1  # left face of the outer shell
+    kept = sc.without(cut, ~outer)
+    assert len(kept.segments) == len(cut.segments) - outer.sum()
+    assert len(kept.loops) == 2  # most of each outline is still there
+    assert len(sc.without(cut, np.zeros(len(cut.segments), bool)).loops) == 0
+
+
+def test_stack_keeps_what_most_cuts_cross():
+    v, f = _room()
+    clutter_v, clutter_f = _box(1.5, 1.0, 0.0, 2.5, 2.0, 0.6, offset=len(v))  # a low table
+    v, f = np.r_[v, clutter_v], np.r_[f, clutter_f]
+    s = sc.SectionDef("Plan", "horizontal", height=2.4)
+    offsets = np.arange(0.0, 2.2, 0.1)  # cuts from 2.4 down to 0.3
+    st = sc.stack(v, f, s, offsets, (-1.0, -1.0, 5.0, 4.0), pixels=600)
+    u0, _v0, _u1, v1 = st.extent
+
+    def at(x, y):
+        return st.persistence[int((v1 - y) / st.pixel), int((x - u0) / st.pixel)]
+
+    assert at(-0.2, 1.5) == pytest.approx(1.0) and at(1.5, 1.5) < 0.5
+    polygons = sc.simplify(st, 0.5, min_area=0.05)
+    assert len(polygons) == 2  # the walls' outer and inner outlines, not the table
+    sizes = sorted(np.ptp(p, axis=0)[0] for p in polygons)
+    assert sizes[0] == pytest.approx(4.0, abs=0.1) and sizes[1] == pytest.approx(4.4, abs=0.1)
+
+
+def test_panel_hides_vegetation_and_stacks(qtbot):
+    from hylomorph.ui.sections_panel import SectionsPanel
+
+    scene = _scene()
+    tri = scene.vertices[scene.faces]
+    scene.face_class = np.where(tri.mean(axis=1)[:, 0] > 4.1, sc.CLASS_INDEX["vegetation"],
+                                sc.CLASS_INDEX["wall"]).astype(np.int8)
+    panel = SectionsPanel()
+    qtbot.addWidget(panel)
+    panel.set_scene(scene)
+    assert not any(panel.cut.segments.mean(axis=1)[:, 0] > 4.1)  # the right wall's outside face hidden
+    panel.no_vegetation.setChecked(False)
+    panel._update(full=True)
+    assert any(panel.cut.segments.mean(axis=1)[:, 0] > 4.1)
+    panel.mode.setCurrentIndex(1)  # stacked plan
+    panel._update(full=True)
+    assert panel._stack is not None and panel._stack.persistence.max() == pytest.approx(1.0)

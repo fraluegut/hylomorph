@@ -12,6 +12,11 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 ## [Unreleased]
 
 ### Added
+
+- Sections: cut coloured by element from the shape alone (wall, floor,
+  roof, vegetation), *Hide vegetation*, and the *Stacked plan*: many
+  parallel cuts laid on one drawing, keeping what most of them cross as a
+  simplified plan (SVG and DXF export).
 - Vocabulary tree pair preselection (image retrieval) for big unordered
   photo sets; Auto uses it above 250 photos without GPS.
 - Lens models: fisheye and spherical (360°), detected from the photos or

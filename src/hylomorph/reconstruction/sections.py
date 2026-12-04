@@ -294,6 +294,263 @@ def cut_in_3d(cut: Cut, s: SectionDef) -> np.ndarray:
     return from_paper(cut.segments.reshape(-1, 2), s).reshape(-1, 2, 3)
 
 
+# ------------------------------------------------------------------ classes
+
+#: What a cut piece is (same order as elements.KEYS).
+CLASS_KEYS = ("wall", "door", "window", "floor", "roof", "vegetation", "other")
+CLASS_INDEX = {k: i for i, k in enumerate(CLASS_KEYS)}
+GREEN_INDEX = 0.05
+
+
+def geometric_classes(normals: np.ndarray | None, colours: np.ndarray | None, height: np.ndarray,
+                      unit: float = 1.0) -> np.ndarray:
+    """Element of each face or point from its shape alone (no AI):
+    greenish is vegetation, upright is wall, flat or sloping low down is
+    floor, higher up roof. `colours` in 0–1 or 0–255, `height` over the
+    ground."""
+    n = len(height)
+    out = np.full(n, CLASS_INDEX["other"], np.int8)
+    if normals is not None:
+        up = np.abs(np.asarray(normals)[:, 2])
+        out[up < 0.4] = CLASS_INDEX["wall"]
+        flatish = up >= 0.4
+        out[flatish & (height < 1.2 * unit)] = CLASS_INDEX["floor"]
+        out[flatish & (height >= 1.2 * unit)] = CLASS_INDEX["roof"]
+    if colours is not None:
+        c = np.asarray(colours, np.float32)
+        c = c / 255.0 if c.max() > 1.0 else c
+        green = (2 * c[:, 1] - c[:, 0] - c[:, 2]) / np.maximum(c.sum(axis=1), 1e-6)
+        out[green > GREEN_INDEX] = CLASS_INDEX["vegetation"]
+    return out
+
+
+def segment_classes(cut: Cut, source_class: np.ndarray | None) -> np.ndarray:
+    """Class name of each cut segment (or cut point), from the class of
+    the triangle (or point) it came from."""
+    if source_class is None or len(cut.source) == 0:
+        return np.full(len(cut.source), "cut", dtype=object)
+    return np.array(CLASS_KEYS, dtype=object)[np.asarray(source_class)[cut.source]]
+
+
+def loop_classes(cut: Cut, classes: np.ndarray) -> list[str]:
+    """Class of each closed outline: the most common among its segments."""
+    if not cut.loops or len(cut.segments) == 0:
+        return []
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(cut.segments.mean(axis=1))
+    out = []
+    for loop in cut.loops:
+        _, idx = tree.query(loop)
+        values, counts = np.unique(np.asarray(classes)[idx].astype(str), return_counts=True)
+        out.append(str(values[counts.argmax()]))
+    return out
+
+
+def without(cut: Cut, keep: np.ndarray) -> Cut:
+    """The cut with only the segments (or points) in `keep`; outlines
+    whose segments are mostly gone go too."""
+    keep = np.asarray(keep, bool)
+    if len(cut.segments):
+        loops = []
+        if cut.loops:
+            from scipy.spatial import cKDTree
+
+            tree = cKDTree(cut.segments.mean(axis=1))
+            for loop in cut.loops:
+                _, idx = tree.query(loop)
+                if keep[idx].mean() >= 0.5:
+                    loops.append(loop)
+        return Cut(cut.segments[keep], cut.source[keep], loops)
+    return Cut(cut.segments, cut.source[keep], points=cut.points[keep])
+
+
+# ------------------------------------------------------------------ stacks
+
+
+@dataclass
+class Stack:
+    """Many parallel cuts on one picture: how many of them pass each pixel."""
+
+    persistence: np.ndarray  # (h, w) float32, 0–1: share of the cuts through the pixel
+    extent: tuple[float, float, float, float]  # paper u0, v0, u1, v1
+    offsets: np.ndarray  # where the cuts were, along the looking direction
+    pixel: float  # paper units per pixel
+
+
+def offset_section(s: SectionDef, t: float) -> SectionDef:
+    """The same section moved `t` along its looking direction."""
+    if s.kind == "horizontal":
+        return SectionDef(**{**s.to_json(), "height": s.height - t})
+    _o, _u, _v, n = axes(s)
+    return SectionDef(**{**s.to_json(), "x": s.x + t * n[0], "y": s.y + t * n[1]})
+
+
+def _rasterize(segments: np.ndarray, extent, pixel: float, shape: tuple[int, int]) -> np.ndarray:
+    """Pixels the segments pass through (paper coordinates)."""
+    image = np.zeros(shape, bool)
+    if len(segments) == 0:
+        return image
+    u0, _v0, _u1, v1 = extent
+    a, b = segments[:, 0], segments[:, 1]
+    steps = np.maximum(1, np.ceil(np.linalg.norm(b - a, axis=1) / (pixel * 0.5)).astype(np.int64))
+    owner = np.repeat(np.arange(len(segments)), steps + 1)
+    start = np.repeat(np.cumsum(steps + 1) - (steps + 1), steps + 1)
+    t = (np.arange(len(owner)) - start) / steps[owner]
+    pts = a[owner] + t[:, None] * (b - a)[owner]
+    px = ((pts[:, 0] - u0) / pixel).astype(np.int64)
+    py = ((v1 - pts[:, 1]) / pixel).astype(np.int64)
+    ok = (px >= 0) & (px < shape[1]) & (py >= 0) & (py < shape[0])
+    image[py[ok], px[ok]] = True
+    return image
+
+
+def _fill_loops(loops: list[np.ndarray], extent, pixel: float, shape: tuple[int, int]) -> np.ndarray:
+    """Inside of the closed outlines, even-odd (the solid between a wall's
+    two faces). Needs OpenCV; empty without it."""
+    image = np.zeros(shape, bool)
+    if not loops:
+        return image
+    try:
+        import cv2
+    except ImportError:
+        return image
+    u0, _v0, _u1, v1 = extent
+    for loop in loops:
+        one = np.zeros(shape, np.uint8)
+        pts = np.c_[(loop[:, 0] - u0) / pixel, (v1 - loop[:, 1]) / pixel]
+        cv2.fillPoly(one, [np.round(pts).astype(np.int32)], 1)
+        image ^= one.astype(bool)
+    return image
+
+
+def stack(vertices: np.ndarray, faces: np.ndarray, s: SectionDef, offsets: np.ndarray,
+          extent: tuple[float, float, float, float], face_keep: np.ndarray | None = None,
+          pixels: int = 1400, cancel=None) -> Stack:
+    """Cut the model at every offset (along the looking direction; for a
+    plan, downwards) and count, per pixel, the cuts through it. Walls go
+    through most cuts; clutter, noise and slopes through few. `face_keep`
+    leaves faces out (vegetation)."""
+    u0, v0, u1, v1 = extent
+    pixel = max(u1 - u0, v1 - v0) / pixels
+    shape = (max(2, int((v1 - v0) / pixel)), max(2, int((u1 - u0) / pixel)))
+    count = np.zeros(shape, np.float32)
+    f = faces if face_keep is None else faces[np.asarray(face_keep, bool)]
+    near = np.ones((3, 3), bool)
+    from scipy import ndimage
+
+    for t in offsets:
+        if cancel is not None:
+            cancel()
+        cut = cut_mesh(vertices, f, offset_section(s, float(t)))
+        hit = _rasterize(cut.segments, extent, pixel, shape) | _fill_loops(cut.loops, extent, pixel, shape)
+        count += ndimage.binary_dilation(hit, near)  # a cut a pixel off counts as the same place
+    return Stack(count / max(len(offsets), 1), extent, np.asarray(offsets, float), pixel)
+
+
+def stack_points(points: np.ndarray, s: SectionDef, offsets: np.ndarray,
+                 extent: tuple[float, float, float, float], band: float, pixels: int = 1400) -> Stack:
+    """`stack` for a cloud: per cut, the points within `band` of it."""
+    from scipy import ndimage
+
+    u0, v0, u1, v1 = extent
+    pixel = max(u1 - u0, v1 - v0) / pixels
+    shape = (max(2, int((v1 - v0) / pixel)), max(2, int((u1 - u0) / pixel)))
+    paper, dist = to_paper(points, s)
+    px = ((paper[:, 0] - u0) / pixel).astype(np.int64)
+    py = ((v1 - paper[:, 1]) / pixel).astype(np.int64)
+    inside = (px >= 0) & (px < shape[1]) & (py >= 0) & (py < shape[0])
+    order = np.argsort(dist[inside])
+    d, px, py = dist[inside][order], px[inside][order], py[inside][order]
+    count = np.zeros(shape, np.float32)
+    for t in offsets:
+        lo, hi = np.searchsorted(d, [t - band, t + band])
+        hit = np.zeros(shape, bool)
+        hit[py[lo:hi], px[lo:hi]] = True
+        count += ndimage.binary_dilation(hit, np.ones((3, 3), bool))
+    return Stack(count / max(len(offsets), 1), extent, np.asarray(offsets, float), pixel)
+
+
+def simplify(st: Stack, threshold: float, min_area: float = 0.0, tolerance: float = 0.0) -> list[np.ndarray]:
+    """The simplified plan: outlines of what at least `threshold` of the
+    cuts pass through, as polygons (paper coordinates), straightened to
+    within `tolerance` (default two pixels); pieces smaller than
+    `min_area` dropped. Needs OpenCV; [] without it."""
+    try:
+        import cv2
+    except ImportError:
+        return []
+    from scipy import ndimage
+
+    mask = ndimage.binary_closing(st.persistence >= threshold, np.ones((3, 3), bool))
+    contours, _hier = cv2.findContours(mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    u0, _v0, _u1, v1 = st.extent
+    eps = max(tolerance / st.pixel, 1.5)
+    out = []
+    for c in contours:
+        if cv2.contourArea(c) * st.pixel ** 2 < min_area:
+            continue
+        poly = cv2.approxPolyDP(c, eps, True)[:, 0, :].astype(np.float64)
+        if len(poly) < 3:
+            continue
+        out.append(np.c_[u0 + (poly[:, 0] + 0.5) * st.pixel, v1 - (poly[:, 1] + 0.5) * st.pixel])
+    return out
+
+
+def export_stack_svg(path: Path, s: SectionDef, st: Stack, polygons: list[np.ndarray], units: str,
+                     scale: int = 100, title: str = "", threshold: float = 0.5) -> Path:
+    """The simplified plan to scale: the persistence picture (grey) under
+    the outlines filled black (even-odd, so courtyards stay open)."""
+    u0, v0, u1, v1 = st.extent
+    mm = 1000.0 / scale if units == "m" else 1000.0 / max(u1 - u0, 1e-9)
+    width, height = (u1 - u0) * mm, (v1 - v0) * mm
+
+    def pt(x: float, y: float) -> str:
+        return f"{(x - u0) * mm:.2f},{(v1 - y) * mm:.2f}"
+
+    grey = (255 - np.clip(st.persistence, 0, 1) * 170).astype(np.uint8)
+    data = base64.b64encode(_png(np.dstack([grey] * 3))).decode()
+    path_d = " ".join("M " + " L ".join(pt(*p) for p in poly) + " Z" for poly in polygons)
+    unit = "m" if units == "m" else "units"
+    bar_units = nice_length((u1 - u0) / 4)
+    y = height + 8
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+         f'width="{width:.1f}mm" height="{height + 14:.1f}mm" viewBox="0 0 {width:.2f} {height + 14:.2f}">'),
+        f'<title>{_esc(title or s.name)}</title>',
+        '<rect x="0" y="0" width="100%" height="100%" fill="white"/>',
+        (f'<image id="persistence" x="0" y="0" width="{width:.2f}" height="{height:.2f}" '
+        f'preserveAspectRatio="none" xlink:href="data:image/png;base64,{data}"/>'),
+        (f'<path id="plan" fill="#111" fill-rule="evenodd" stroke="#111" stroke-width="{0.25 * 100 / scale:.3f}" '
+        f'd="{path_d}"/>'),
+        (f'<g id="scale" font-family="sans-serif" font-size="3"><rect x="5" y="{y:.1f}" '
+        f'width="{bar_units * mm:.2f}" height="1.5" fill="#111"/>'
+        f'<text x="{5 + bar_units * mm + 2:.1f}" y="{y + 1.5:.1f}">{bar_units:g} {unit}'
+        f'{f"  ·  1:{scale}" if units == "m" else ""}  ·  {_esc(s.name)}: {len(st.offsets)} cuts, kept where '
+        f'{threshold:.0%} or more pass</text></g>'),
+        "</svg>",
+    ]
+    path.write_text("\n".join(lines))
+    return path
+
+
+def export_stack_dxf(path: Path, polygons: list[np.ndarray]) -> Path:
+    """The simplified plan's outlines as closed polylines (layer PLAN)."""
+    out = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1009", "0", "ENDSEC",
+           "0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "1",
+           "0", "LAYER", "2", "PLAN", "70", "0", "62", "7", "6", "CONTINUOUS", "0", "ENDTAB", "0", "ENDSEC",
+           "0", "SECTION", "2", "ENTITIES"]
+    for poly in polygons:
+        out += ["0", "POLYLINE", "8", "PLAN", "66", "1", "70", "1"]
+        for x, y in poly:
+            out += ["0", "VERTEX", "8", "PLAN", "10", f"{x:.4f}", "20", f"{y:.4f}", "30", "0.0"]
+        out += ["0", "SEQEND", "8", "PLAN"]
+    out += ["0", "ENDSEC", "0", "EOF"]
+    path.write_text("\n".join(out) + "\n")
+    return path
+
+
 # ------------------------------------------------------------------ export
 
 
@@ -328,14 +585,13 @@ class Styled:
 #: class -> (stroke colour, stroke width in paper mm at 1:100, fill colour or "")
 STYLES: dict[str, tuple[str, float, str]] = {
     "cut": ("#111111", 0.5, "#111111"),
-    "wall": ("#111111", 0.6, "#111111"),
-    "door": ("#8a5a2b", 0.3, ""),
-    "window": ("#1f7fbf", 0.3, ""),
-    "floor": ("#111111", 0.5, ""),
-    "roof": ("#7a2e1a", 0.5, ""),
-    "vegetation": ("#3a8a3a", 0.25, ""),
-    "ground": ("#6b5a3e", 0.45, ""),
-    "other": ("#666666", 0.3, ""),
+    "wall": ("#1c1f26", 0.6, "#1c1f26"),
+    "door": ("#8a5a2b", 0.4, ""),
+    "window": ("#1f7fbf", 0.4, ""),
+    "floor": ("#9a7b4f", 0.45, ""),
+    "roof": ("#b5452b", 0.55, "#b5452b"),
+    "vegetation": ("#3a8a3a", 0.3, ""),
+    "other": ("#777777", 0.35, ""),
 }
 
 
@@ -444,5 +700,7 @@ def export_dxf(path: Path, s: SectionDef, cut: Cut, styled: Styled | None = None
     return path
 
 
-__all__ = ["Beyond", "Cut", "SectionDef", "Styled", "axes", "beyond", "cut_cloud", "cut_in_3d", "cut_mesh",
-           "export_dxf", "export_svg", "extent_of", "from_paper", "plane_quad", "to_paper"]
+__all__ = ["CLASS_KEYS", "Beyond", "Cut", "SectionDef", "Stack", "Styled", "axes", "beyond", "cut_cloud", "cut_in_3d", "cut_mesh",
+           "export_dxf", "export_stack_dxf", "export_stack_svg", "export_svg", "extent_of", "from_paper",
+           "geometric_classes", "loop_classes", "offset_section", "plane_quad", "segment_classes", "simplify",
+           "stack", "stack_points", "to_paper", "without"]
