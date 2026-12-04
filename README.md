@@ -89,6 +89,18 @@ Main features:
     cylindrical / plane projection, seams, multi-band blending); needs
     no alignment.
 
+- **Calibration and targets** (Tools, `vision` extra):
+  - *Calibrate Lens (Chessboard)* — inner corners found to sub-pixel in
+    photos of a printed chessboard, focal length, principal point and
+    distortion fitted (OpenCV, COLMAP's OPENCV model). Align Photos uses
+    it for photos of the same camera (scaled to reduced copies), held
+    fixed or as a start.
+  - *Detect Coded Targets* — AprilTag / ArUco targets read in every
+    photo become markers ("target 3"…) of Ground Control: give them
+    coordinates and they are control points; with their printed size the
+    triangulated corners give the model's real size. *Save Printable
+    Targets* writes twelve AprilTag 36h11 targets to print.
+
 Not implemented yet, and their menu entries say so (visible, disabled,
 never faked): simulation.
 

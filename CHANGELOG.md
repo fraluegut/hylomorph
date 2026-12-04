@@ -27,6 +27,9 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 - Export Cameras: USD, Blender script, Nuke .chan, optionally undistorted
   photos (matchmoving); batch job "Export Cameras".
 - Merge Exposure Brackets (exposure fusion) and Build Panorama (stitching).
+- Lens calibration from chessboard photos, used by Align Photos.
+- Coded targets (AprilTag / ArUco): markers placed automatically, scale
+  from their printed size; printable targets.
 - Optional `vision` extra: OpenCV and ffmpeg.
 - Command line without a window: `hylomorph process` (a new project from
   photos), `hylomorph run` (a batch on a saved project), `hylomorph jobs`.

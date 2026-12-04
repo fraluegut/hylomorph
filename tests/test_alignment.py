@@ -62,3 +62,29 @@ def test_add_photos_to_an_alignment(tmp_path: Path):
 
     with pytest.raises(ValueError, match="No new photos"):
         sfm.align_photos(chunk, tmp_path / "a3", staging, settings=settings, extend=tmp_path / "a2")
+
+
+@pytest.mark.skipif(not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos")
+def test_a_fixed_lens_calibration_is_kept(tmp_path: Path):
+    import pycolmap
+
+    from hylomorph.reconstruction.lens_calibration import LensCalibration
+
+    chunk = Chunk(name="c")
+    chunk.add_photos(SAMPLES[::3])
+    first = next(iter(chunk.images.values()))
+    params = [1350.0, 1350.0, first.width / 2, first.height / 2, -0.02, 0.01, 0.0, 0.0]
+    chunk.lens_calibrations.append(LensCalibration(first.width, first.height, params, 0.2, 12,
+                                                   first.exif.camera_make, first.exif.camera_model).to_json())
+    messages: list[str] = []
+    result = sfm.align_photos(chunk, tmp_path / "a", tmp_path / "s", progress=messages.append,
+                              settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096))
+    assert any("chessboard calibration" in m for m in messages)
+    cameras = pycolmap.Reconstruction(result.model_dir).cameras
+    assert len(cameras) == 1
+    camera = next(iter(cameras.values()))
+    assert camera.model.name == "OPENCV"
+    # scaled from the calibration's size (the EXIF's) to the photos' files
+    scale = camera.width / first.width
+    expected = [v * scale for v in params[:4]] + params[4:]
+    assert np.allclose(list(camera.params), expected, rtol=1e-6, atol=1e-9)

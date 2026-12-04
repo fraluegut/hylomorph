@@ -447,6 +447,7 @@ def align_photos(
         f"({len(groups)} camera group(s), shared lens calibration per group)…"
     )
     start = time.monotonic()
+    calibrated_groups = fixed_groups = 0
     with _DatabaseProgress(database_path, "keypoints", total, "Extracting SIFT features", report):
         for group, new in zip(groups, todo, strict=True):
             if not new:
@@ -454,6 +455,15 @@ def align_photos(
             reader_options = pycolmap.ImageReaderOptions()
             model = lens_model([by_name[n] for n in group], settings.camera_model)
             reader_options.camera_model = model
+            calibration = _calibration_for(chunk, by_name[group[0]], image_dir / group[0])
+            if calibration is not None:
+                cal, params = calibration
+                model = reader_options.camera_model = "OPENCV"
+                reader_options.camera_params = ",".join(f"{v:.10g}" for v in params)
+                calibrated_groups += 1
+                fixed_groups += int(cal.fixed)
+                report(f"{len(group)} photo(s) use the chessboard calibration ({cal.photos} photos, "
+                       f"{cal.rms:.2f} px){', held fixed' if cal.fixed else ', refined by the alignment'}.")
             camera_mode = pycolmap.CameraMode.SINGLE
             known = [existing[n] for n in group if n in existing]
             if known:  # photos of a camera already calibrated in the alignment: the same camera
@@ -523,6 +533,12 @@ def align_photos(
             "percentage here…"
         )
         mapper_options = pycolmap.IncrementalPipelineOptions()
+        if fixed_groups and fixed_groups == len(groups):
+            mapper_options.ba_refine_focal_length = False
+            mapper_options.ba_refine_principal_point = False
+            mapper_options.ba_refine_extra_params = False
+        elif fixed_groups:
+            report("Some cameras have no calibration: every lens is refined by the alignment.")
         if previous_model is not None:
             # the cameras already aligned stay where they are: the frame,
             # region, scale and markers of the alignment stay valid
@@ -597,6 +613,30 @@ def align_photos(
         point_cloud=point_cloud,
         camera_poses=_camera_poses(best),
     )
+
+
+def _calibration_for(chunk: Chunk, image: Image, staged: Path):
+    """(calibration, OPENCV parameters at the staged photo's size) for a
+    photo, when the chunk has a chessboard calibration of its camera."""
+    if not chunk.lens_calibrations:
+        return None
+    from hylomorph.reconstruction.lens_calibration import LensCalibration
+
+    try:
+        from PIL import Image as PILImage
+
+        with PILImage.open(staged) as pil:
+            width, height = pil.size
+    except OSError:
+        width, height = image.width, image.height
+    for entry in chunk.lens_calibrations:
+        cal = LensCalibration.from_json(entry)
+        full = cal.matches(image.exif.camera_make, image.exif.camera_model, image.width or width,
+                           image.height or height)
+        params = cal.scaled_to(width, height) if full else None
+        if params is not None:
+            return cal, params
+    return None
 
 
 def _existing_images(database_path: Path) -> dict[str, int]:

@@ -464,6 +464,16 @@ class MainWindow(QMainWindow):
             tip="Stitch photos taken turning on the spot into one image (spherical, cylindrical or flat); "
                 "needs no alignment")
         self.unimplemented_workflow = [self.act_export_tiles, self.act_build_panorama]
+        self.act_calibrate_lens = make(
+            "Calibrate Lens (Chessboard)…", self._calibrate_lens,
+            tip="Focal length and distortion from photos of a printed chessboard; used when aligning photos "
+                "from the same camera (held fixed, or as a start)")
+        self.act_detect_targets = make(
+            "Detect Coded Targets…", self._detect_targets,
+            tip="Find printed AprilTag / ArUco targets in the photos: markers placed automatically; with their "
+                "printed size, the model's real size")
+        self.act_print_targets = make("Save Printable Targets…", self._print_targets,
+                                      tip="PNG targets to print (AprilTag 36h11 by default)")
         self.act_import_video = make(
             "Import Video…", self._import_video,
             tip="Photos from a video: the sharpest frame of each stretch, skipping where the camera stands still "
@@ -765,6 +775,8 @@ class MainWindow(QMainWindow):
         masks_menu.addActions([self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks])
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_photo_copies, self.act_merge_brackets, self.act_free_space])
+        tools_menu.addSeparator()
+        tools_menu.addActions([self.act_calibrate_lens, self.act_detect_targets, self.act_print_targets])
         tools_menu.addSeparator()
         tools_menu.addAction(self.act_compare_flows)
         tools_menu.addSeparator()
@@ -2864,6 +2876,17 @@ class MainWindow(QMainWindow):
 
         dense_ready = chunk is not None and chunk.id in self._dense_clouds
         self.act_clean_model.setEnabled(meshing.is_available() and dense_ready)
+        try:
+            import cv2  # noqa: F401
+
+            vision = True
+        except ImportError:
+            vision = False
+        for action in (self.act_calibrate_lens, self.act_detect_targets, self.act_print_targets,
+                       self.act_merge_brackets, self.act_build_panorama, self.act_import_video):
+            action.setEnabled(vision and chunk is not None)
+            if not vision:
+                action.setToolTip("Needs the vision extra: uv sync --extra vision")
         self.act_refine.setEnabled(meshing.is_available() and chunk is not None and bool(chunk.mesh_path)
                                    and chunk.sparse_cloud_status == ReconstructionStatus.BUILT)
         if not meshing.is_available():
@@ -3807,6 +3830,119 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Panorama: {path}", 30000)
         if not self.headless:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _calibrate_lens(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None:
+            return
+        from hylomorph.core.image import Image
+        from hylomorph.reconstruction import lens_calibration
+
+        paths = pick_photos(self, "Chessboard photos")
+        if not paths:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Calibrate Lens")
+        form = QFormLayout(dialog)
+        intro = QLabel(f"{len(paths)} photo(s) of a printed chessboard, from varied angles, the board covering "
+                       "different parts of the frame. Count the inner corners (where four squares meet).")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        cols, rows = QSpinBox(dialog), QSpinBox(dialog)
+        for box, value in ((cols, 9), (rows, 6)):
+            box.setRange(3, 40)
+            box.setValue(value)
+        form.addRow("Inner corners across:", cols)
+        form.addRow("Inner corners down:", rows)
+        fixed = QCheckBox("Hold the calibration fixed when aligning", dialog)
+        fixed.setChecked(True)
+        fixed.setToolTip("Unticked: the alignment starts from it and refines it")
+        form.addRow(fixed)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            exif = Image.from_file(paths[0], "x").exif
+            camera = (exif.camera_make, exif.camera_model)
+        except Exception:  # noqa: BLE001 — no EXIF: the calibration applies by image size only
+            camera = (None, None)
+        hold = fixed.isChecked()
+
+        def done(cal) -> None:
+            cal.fixed = hold
+            kept = [c for c in chunk.lens_calibrations
+                    if not (c.get("camera_model") == cal.camera_model and c.get("width") == cal.width
+                            and c.get("height") == cal.height)]
+            chunk.lens_calibrations = [*kept, cal.to_json()]
+            self._commit("Calibrate Lens")
+            logger.info("Lens calibration for %s: focal %.1f px, k1 %.4f, k2 %.4f, %.2f px RMS on %d photos — "
+                        "used by the next Align Photos", cal.camera_model or "this camera", cal.params[0],
+                        cal.params[4], cal.params[5], cal.rms, cal.photos)
+            self.statusBar().showMessage("Lens calibrated: Align Photos will use it", 15000)
+
+        self._run_stage("Calibrating the lens", lens_calibration.calibrate, (paths, (cols.value(), rows.value())),
+                        done, kwargs={"camera": camera})
+
+    def _detect_targets(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.photo_count == 0:
+            return
+        from hylomorph.reconstruction import coded_targets
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Detect Coded Targets")
+        form = QFormLayout(dialog)
+        family = QComboBox(dialog)
+        family.addItems(list(coded_targets.DICTIONARIES))
+        form.addRow("Targets:", family)
+        size = QDoubleSpinBox(dialog)
+        size.setRange(0, 10000)
+        size.setDecimals(1)
+        size.setSuffix(" mm")
+        size.setSpecialValueText("unknown")
+        size.setToolTip("Printed size of the black square (edge to edge). With it, and the photos aligned, the "
+                        "targets give the model's real size")
+        form.addRow("Printed size:", size)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        photos = {image_id: img.path for image_id, img in chunk.images.items()}
+        model_dir = Path(chunk.sparse_model_dir) if chunk.sparse_model_dir else None
+
+        def done(result) -> None:
+            found, scale = result
+            chunk.markers, added, updated = coded_targets.to_markers(found, chunk.markers)
+            text = f"{len(found)} target(s): {added} new marker(s), {updated} updated."
+            if scale is not None:
+                chunk.metres_per_unit = scale.metres_per_unit
+                chunk.scale_source = (f"Coded targets ({scale.targets} targets, {scale.edges} edges, "
+                                      f"±{scale.spread * 100:.1f}%)")
+                text += f" Scale: 1 unit = {scale.metres_per_unit:.5g} m (±{scale.spread * 100:.1f}%)."
+            self._commit("Detect Coded Targets")
+            self._refresh_all()
+            logger.info(text)
+            self.statusBar().showMessage(text, 20000)
+
+        self._run_stage("Detecting coded targets", coded_targets.detect_and_scale,
+                        (chunk, photos, family.currentText(), size.value() / 1000, model_dir), done)
+
+    def _print_targets(self) -> None:
+        from hylomorph.reconstruction import coded_targets
+
+        folder = pick_folder(self, "Save targets to folder")
+        if folder is None:
+            return
+        import cv2
+
+        for tag in range(12):
+            cv2.imwrite(str(folder / f"apriltag36h11_{tag:02d}.png"), coded_targets.render_tag(tag, size_px=800))
+        self.statusBar().showMessage(f"12 AprilTag 36h11 targets (ids 0-11) saved to {folder}", 15000)
 
     def _add_chunk(self) -> None:
         if self.project is None or self._chunk_busy("Add Chunk"):

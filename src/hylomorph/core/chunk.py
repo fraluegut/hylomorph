@@ -162,6 +162,9 @@ class Chunk(BaseModel):
     #: drops it here, undoably): {"id", "name", "view", "path", "created",
     #: "format", "resolution", "units", "bytes"}. ortho_path is the last.
     orthomosaics: list[dict] = Field(default_factory=list)
+    #: Lens calibrations from chessboard photos (reconstruction.lens_calibration
+    #: LensCalibration JSON), applied to matching camera groups when aligning.
+    lens_calibrations: list[dict] = Field(default_factory=list)
     #: Ground control and check points (core.gcp.Marker JSON): surveyed
     #: coordinates and placements in the photos.
     markers: list[dict] = Field(default_factory=list)
