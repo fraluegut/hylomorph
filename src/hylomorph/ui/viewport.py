@@ -47,6 +47,18 @@ POINT_SIZE_FILL = 1.3
 POINT_SIZE_CAP = 3.0
 
 
+def smooth_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Per vertex, the area-weighted mean of its triangles' normals."""
+    v = np.asarray(vertices, dtype=np.float64)
+    tri = v[faces]
+    face_n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])  # length = 2 x area
+    out = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(out, faces[:, k], face_n)
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-20)
+    return out.astype(np.float32)
+
+
 def adaptive_point_sizes(xyz: np.ndarray) -> np.ndarray:
     """World-space size per point: about the gap to its neighbours, so a
     thin part of the cloud reads as surface, not as scattered dots."""
@@ -259,6 +271,9 @@ class Viewport(QWidget):
         self._mesh_item: gl.GLMeshItem | None = None
         #: One textured mesh item per texture page.
         self._tex_items: list[GLTexturedMeshItem] = []
+        #: View > Material Shading: the textured model lit as materials.
+        self.material_shading = False
+        self._light_strength = 1.0
         self._grid: gl.GLGridItem | None = None
         self._frustum_lines: gl.GLLinePlotItem | None = None
         self._frustum_selected: gl.GLLinePlotItem | None = None
@@ -1028,6 +1043,21 @@ class Viewport(QWidget):
 
     def set_light_strength(self, value: float) -> None:
         lighting.set_strength(value)
+        self._light_strength = float(value)
+        for item in self._tex_items:
+            item.set_shading(self.material_shading, self._light_strength)
+        self.gl_view.update()
+
+    def set_material_shading(self, on: bool) -> None:
+        """Textured model lit as materials (metallic/roughness, sky and
+        sun, like Eevee), or unlit with the photos' own lighting."""
+        if on == self.material_shading:
+            return
+        self.material_shading = on
+        for item in self._tex_items:
+            item.set_shading(on, self._light_strength)
+        if self._last_refresh is not None and self._tex_items:
+            self.refresh(*self._last_refresh)  # normals are only sent when shading
         self.gl_view.update()
 
     def set_display_mode(self, mode: str) -> None:
@@ -1082,11 +1112,14 @@ class Viewport(QWidget):
                 self._tex_items.append(item)
             self._uploaded_texture_dir = (directory, self.show_colors)
             self._apply_model_transform()
+        vertex_normals = smooth_normals(vertices, faces) if self.material_shading else None
         for page, item in enumerate(self._tex_items):
             sel = face_page == page
             corner_uvs = uvs[sel].reshape(-1, 2).copy()
             corner_uvs[:, 1] = 1.0 - corner_uvs[:, 1]  # OBJ v-up -> image rows
-            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs)
+            corner_normals = vertex_normals[faces[sel]].reshape(-1, 3) if vertex_normals is not None else None
+            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs, corner_normals)
+            item.set_shading(self.material_shading, self._light_strength)
             item.show()
         for item in (self._scatter, self._mesh_item):
             if item is not None:

@@ -174,3 +174,42 @@ def test_adaptive_point_size_follows_the_gaps(qtbot):
     assert scatter.pxMode is False and isinstance(scatter.size, np.ndarray) and len(scatter.size) == len(scatter.pos)
     window.act_adaptive_points.setChecked(False)
     assert window.viewport._scatter.pxMode is True
+
+
+def test_material_shading_layout_and_toggle(qtbot):
+    """Textured corners carry position, uv, normal, roughness and metallic;
+    Material Shading is off by default and switches the textured items."""
+    import numpy as np
+
+    from hylomorph.ui.textured_mesh_item import (
+        DEFAULT_METALLIC,
+        DEFAULT_ROUGHNESS,
+        STRIDE,
+        GLTexturedMeshItem,
+        face_normals,
+    )
+    from hylomorph.ui.viewport import smooth_normals
+
+    tri = np.float32([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    assert np.allclose(face_normals(tri), [[0, 0, 1]] * 3)
+    item = GLTexturedMeshItem()
+    item.setMesh(tri, np.zeros((3, 2), np.float32))
+    assert item._vertices.shape == (3, STRIDE)
+    assert np.allclose(item._vertices[:, 5:8], [[0, 0, 1]] * 3)
+    assert np.allclose(item._vertices[:, 8:], [[DEFAULT_ROUGHNESS, DEFAULT_METALLIC]] * 3)
+
+    # A fold: the shared edge's normal is between both faces.
+    vertices = np.float64([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    normals = smooth_normals(vertices, np.array([[0, 1, 2], [0, 3, 1]]))
+    assert np.allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-5)
+    assert np.allclose(normals[0], [0, np.sqrt(0.5), np.sqrt(0.5)], atol=1e-5)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert not window.act_material_shading.isChecked() and not window.viewport.material_shading
+    window.viewport._tex_items.append(item)
+    window.act_material_shading.setChecked(True)
+    assert window.viewport.material_shading and item.shading
+    window.act_material_shading.setChecked(False)
+    assert not item.shading
+    window.viewport._tex_items.remove(item)

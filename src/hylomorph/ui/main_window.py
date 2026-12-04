@@ -679,6 +679,11 @@ class MainWindow(QMainWindow):
                                         "to judge the shape alone")
         self.act_show_colors.setChecked(True)
         self.act_show_colors.toggled.connect(self.viewport.set_show_colors)
+        self.act_material_shading = make(
+            "Material Shading", checkable=True,
+            tip="Light the textured model as materials, like Blender's Eevee: gloss and metal respond to "
+                "the angle of view under a sky and a sun. Off: the photos' own lighting, unlit")
+        self.act_material_shading.toggled.connect(self.viewport.set_material_shading)
         self.act_adaptive_points = make(
             "Adaptive Point Size", checkable=True,
             tip="Points as wide as the gaps between them, so thin parts of a cloud read as surface at any "
@@ -828,8 +833,8 @@ class MainWindow(QMainWindow):
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
         view_menu.addActions(list(self.display_actions.values()))
-        view_menu.addActions([self.act_show_colors, self.act_adaptive_points, self.act_wireframe,
-                              self.act_show_detail])
+        view_menu.addActions([self.act_show_colors, self.act_adaptive_points, self.act_material_shading,
+                              self.act_wireframe, self.act_show_detail])
         view_menu.addSeparator()
         view_menu.addActions([self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
         view_menu.addAction(self.act_show_map)

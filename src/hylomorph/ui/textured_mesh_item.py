@@ -2,8 +2,21 @@
 
 pyqtgraph's GLMeshItem only does per-vertex/per-face colours, so a
 textured model (per-corner UVs into one image) needs its own small item.
-Drawn unlit, like Metashape's textured view: the photos already carry
-the lighting. Built on the same pattern as pyqtgraph's GLImageItem.
+Built on the same pattern as pyqtgraph's GLImageItem.
+
+Two ways to draw it:
+
+- unlit (default), like Metashape's textured view: the photos already
+  carry the lighting;
+- material shading (`set_shading(True)`), like Blender's Eevee: the
+  texture is the base colour of a metallic/roughness material (per
+  corner: roughness, metallic), lit by a procedural sky (zenith, horizon
+  and ground colours, sharp in reflections on smooth surfaces, blurred
+  on rough ones) and a sun, with GGX specular and Schlick Fresnel, then
+  tone-mapped. Calibrated so a rough surface facing the viewer keeps
+  about the brightness of the unlit view (the photos' lighting is in the
+  texture already); what it adds is how gloss and metal respond to the
+  angle of view.
 """
 
 from __future__ import annotations
@@ -52,28 +65,159 @@ void main() { gl_FragColor = texture2D(u_texture, v_texcoord); }
 """
 
 
+_PBR_VERTEX = """
+uniform mat4 u_mvp;
+uniform mat4 u_modelview;
+uniform mat3 u_normal;
+{attr} vec3 a_position;
+{attr} vec2 a_texcoord;
+{attr} vec3 a_normal;
+{attr} vec2 a_material;
+{vary_out} vec2 v_texcoord;
+{vary_out} vec3 v_normal;
+{vary_out} vec3 v_eye;
+{vary_out} vec2 v_material;
+void main() {{
+    gl_Position = u_mvp * vec4(a_position, 1.0);
+    v_texcoord = a_texcoord;
+    v_normal = u_normal * a_normal;
+    v_eye = (u_modelview * vec4(a_position, 1.0)).xyz;
+    v_material = a_material;
+}}
+"""
+
+#: Shared body of the material fragment shader ({vary_in}, {out_decl},
+#: {texture}, {out} differ between GLSL 1.40 and legacy).
+_PBR_FRAGMENT = """
+#ifdef GL_ES
+precision mediump float;
+#endif
+uniform sampler2D u_texture;
+uniform vec3 u_up;       // world up, eye space
+uniform vec3 u_sun;      // towards the sun, eye space
+uniform float u_strength;
+{vary_in} vec2 v_texcoord;
+{vary_in} vec3 v_normal;
+{vary_in} vec3 v_eye;
+{vary_in} vec2 v_material;
+{out_decl}
+
+const vec3 ZENITH = vec3(0.80, 0.86, 0.96);
+const vec3 HORIZON = vec3(1.00, 1.00, 0.98);
+const vec3 GROUND = vec3(0.30, 0.29, 0.27);
+const vec3 SUN = vec3(1.0, 0.96, 0.90);
+const float PI = 3.14159265;
+
+vec3 sky(vec3 dir) {{
+    float t = dot(dir, u_up);
+    return t >= 0.0 ? mix(HORIZON, ZENITH, sqrt(t)) : mix(HORIZON, GROUND, sqrt(-t) * 1.6);
+}}
+
+void main() {{
+    vec3 base = pow({texture}(u_texture, v_texcoord).rgb, vec3(2.2));
+    float rough = clamp(v_material.x, 0.04, 1.0);
+    float metal = clamp(v_material.y, 0.0, 1.0);
+    vec3 n = normalize(v_normal);
+    vec3 v = normalize(-v_eye);
+    if (dot(n, v) < 0.0) n = -n;  // two-sided: mesh normals are not always outward
+    float nv = max(dot(n, v), 1e-3);
+    vec3 f0 = mix(vec3(0.04), base, metal);
+    vec3 albedo = base * (1.0 - metal);
+
+    // diffuse: hemisphere light from the sky and the ground, plus the sun
+    float up = dot(n, u_up);
+    vec3 ambient = mix(mix(HORIZON, GROUND, 0.5), mix(HORIZON, ZENITH, 0.5), 0.5 + 0.5 * up);
+    vec3 l = normalize(u_sun);
+    float nl = max(dot(n, l), 0.0);
+    vec3 diffuse = albedo * (0.50 * ambient + 0.75 * nl * SUN);
+
+    // specular: the sun (GGX) and the sky seen in the reflection
+    vec3 h = normalize(l + v);
+    float a2 = rough * rough * rough * rough;
+    float nh = max(dot(n, h), 0.0);
+    float d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    float g = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    vec3 fs = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    vec3 sun_spec = d * g * fs / max(4.0 * nv * nl, 1e-3) * nl * SUN * 0.8;
+    vec3 r = reflect(-v, n);
+    vec3 env = mix(sky(r), ambient, rough * rough);
+    vec3 fe = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    // Karis' analytic fit of the split-sum BRDF term
+    vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 q = rough * c0 + c1;
+    float a004 = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
+    vec2 ab = vec2(-1.04, 1.04) * a004 + q.zw;
+    // rough surfaces scatter the sky into a haze the photos already show:
+    // keep the sky's reflection to what gloss makes visible
+    vec3 env_spec = env * (fe * ab.x + ab.y) * mix(1.0, 1.0 - rough, 1.0 - metal);
+
+    vec3 rgb = (diffuse + env_spec + sun_spec) * u_strength;
+    rgb = rgb / (1.0 + 0.25 * max(rgb - 0.8, 0.0));  // soft shoulder, no hard clipping
+    {out} = vec4(pow(rgb, vec3(1.0 / 2.2)), 1.0);
+}}
+"""
+
+
+#: Corner layout: position (3), uv (2), normal (3), roughness, metallic.
+STRIDE = 10
+#: Material of corners given none: a rough, non-metallic surface.
+DEFAULT_ROUGHNESS = 0.8
+DEFAULT_METALLIC = 0.0
+#: World direction towards the sun (display space, z up): high, from the
+#: front left, so walls and the ground both get some of it.
+SUN_DIRECTION = (-0.45, -0.55, 0.70)
+#: Overall gain of material shading, so a rough surface facing the viewer
+#: keeps about the brightness of the unlit view.
+SHADING_GAIN = 1.3
+
+
+def face_normals(corner_positions: np.ndarray) -> np.ndarray:
+    """Per corner, the normal of its triangle (three rows per triangle)."""
+    tri = corner_positions.reshape(-1, 3, 3).astype(np.float64)
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
+    return np.repeat(n, 3, axis=0).astype(np.float32)
+
+
 class GLTexturedMeshItem(GLGraphicsItem):
-    _programs: ClassVar[dict[int, object]] = {}
+    _programs: ClassVar[dict[tuple[int, bool], object]] = {}
 
     def __init__(self, glOptions: str = "opaque", parentItem=None) -> None:
         super().__init__()
         self.setGLOptions(glOptions)
-        self._vertices = np.zeros((0, 5), dtype=np.float32)
+        self._vertices = np.zeros((0, STRIDE), dtype=np.float32)
         self._image: np.ndarray | None = None
         self._texture = None
         self._need_vbo = self._need_texture = False
         self._vbo = QtOpenGL.QOpenGLBuffer(QtOpenGL.QOpenGLBuffer.Type.VertexBuffer)
+        #: Material shading (lit, metallic/roughness) instead of unlit.
+        self.shading = False
+        self.strength = 1.0
         self.setParentItem(parentItem)
 
-    def setMesh(self, corner_positions: np.ndarray, corner_uvs: np.ndarray) -> None:
+    def set_shading(self, on: bool, strength: float | None = None) -> None:
+        self.shading = bool(on)
+        if strength is not None:
+            self.strength = float(strength)
+        self.update()
+
+    def setMesh(self, corner_positions: np.ndarray, corner_uvs: np.ndarray,
+                corner_normals: np.ndarray | None = None, corner_material: np.ndarray | None = None) -> None:
         """`corner_positions` (n, 3) and `corner_uvs` (n, 2), three
-        consecutive rows per triangle; UVs with v=0 at the image's top row."""
+        consecutive rows per triangle; UVs with v=0 at the image's top row.
+        `corner_normals` (n, 3; default: each triangle's) and
+        `corner_material` (n, 2: roughness, metallic) for material shading."""
+        n = len(corner_positions)
+        normals = face_normals(corner_positions) if corner_normals is None else corner_normals
+        material = (np.tile(np.float32([DEFAULT_ROUGHNESS, DEFAULT_METALLIC]), (n, 1))
+                    if corner_material is None else corner_material)
         self._vertices = np.ascontiguousarray(
-            np.concatenate([corner_positions, corner_uvs], axis=1), dtype=np.float32
+            np.concatenate([corner_positions, corner_uvs, normals, material], axis=1), dtype=np.float32
         )
         self._need_vbo = True
         self.update()
-
     def setTexture(self, image: np.ndarray) -> None:
         """`image` (h, w, 3 or 4) uint8, row 0 at the top."""
         if image.shape[2] == 3:
@@ -111,19 +255,26 @@ class GLTexturedMeshItem(GLGraphicsItem):
             self._need_vbo = False
 
     @classmethod
-    def _program(cls):
+    def _program(cls, shading: bool):
         ctx = QtGui.QOpenGLContext.currentContext()
-        key = id(ctx)
+        key = (id(ctx), shading)
         if key in cls._programs:
             return cls._programs[key]
         fmt = ctx.format()
         core = fmt.version() >= ((3, 0) if ctx.isOpenGLES() else (3, 1))
         if core:
             header = "#version 300 es\n" if ctx.isOpenGLES() else "#version 140\n"
+        else:
+            header = ""
+        if shading:
+            vertex = _PBR_VERTEX.format(attr="in" if core else "attribute", vary_out="out" if core else "varying")
+            fragment = _PBR_FRAGMENT.format(
+                vary_in="in" if core else "varying", out_decl="out vec4 fragColor;" if core else "",
+                texture="texture" if core else "texture2D", out="fragColor" if core else "gl_FragColor")
+        elif core:
             vertex = _VERTEX.format(attr="in", vary_out="out")
             fragment = _FRAGMENT_CORE
         else:
-            header = ""
             vertex = _VERTEX.format(attr="attribute", vary_out="varying")
             fragment = _FRAGMENT_LEGACY
         program = shaders.compileProgram(
@@ -132,9 +283,19 @@ class GLTexturedMeshItem(GLGraphicsItem):
         )
         GL.glBindAttribLocation(program, 0, "a_position")
         GL.glBindAttribLocation(program, 1, "a_texcoord")
+        if shading:
+            GL.glBindAttribLocation(program, 2, "a_normal")
+            GL.glBindAttribLocation(program, 3, "a_material")
         GL.glLinkProgram(program)
         cls._programs[key] = program
         return program
+
+    def _eye_direction(self, world: tuple[float, float, float]) -> np.ndarray:
+        """A world (display space) direction in eye space: the view's own
+        rotation, without this item's model transform."""
+        m = np.array(self.view().viewMatrix().data(), dtype=np.float64).reshape(4, 4).T[:3, :3]
+        d = m @ np.asarray(world, dtype=np.float64)
+        return (d / max(np.linalg.norm(d), 1e-12)).astype(np.float32)
 
     def paint(self) -> None:
         self._upload()
@@ -142,18 +303,33 @@ class GLTexturedMeshItem(GLGraphicsItem):
             return
         self.setupGLState()
         mvp = np.array(self.mvpMatrix().data(), dtype=np.float32)
-        program = self._program()
+        program = self._program(self.shading)
+        stride = STRIDE * 4
 
         self._vbo.bind()
-        GL.glVertexAttribPointer(0, 3, GL.GL_FLOAT, False, 5 * 4, None)
-        GL.glVertexAttribPointer(1, 2, GL.GL_FLOAT, False, 5 * 4, GL.GLvoidp(3 * 4))
+        GL.glVertexAttribPointer(0, 3, GL.GL_FLOAT, False, stride, None)
+        GL.glVertexAttribPointer(1, 2, GL.GL_FLOAT, False, stride, GL.GLvoidp(3 * 4))
+        attributes = [0, 1]
+        if self.shading:
+            GL.glVertexAttribPointer(2, 3, GL.GL_FLOAT, False, stride, GL.GLvoidp(5 * 4))
+            GL.glVertexAttribPointer(3, 2, GL.GL_FLOAT, False, stride, GL.GLvoidp(8 * 4))
+            attributes += [2, 3]
         self._vbo.release()
-        GL.glEnableVertexAttribArray(0)
-        GL.glEnableVertexAttribArray(1)
+        for a in attributes:
+            GL.glEnableVertexAttribArray(a)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self._texture)
         with program:
             GL.glUniformMatrix4fv(GL.glGetUniformLocation(program, "u_mvp"), 1, False, mvp)
+            if self.shading:
+                modelview = self.modelViewMatrix()
+                normal = np.array(modelview.normalMatrix().data(), dtype=np.float32)
+                GL.glUniformMatrix4fv(GL.glGetUniformLocation(program, "u_modelview"), 1, False,
+                                      np.array(modelview.data(), dtype=np.float32))
+                GL.glUniformMatrix3fv(GL.glGetUniformLocation(program, "u_normal"), 1, False, normal)
+                GL.glUniform3fv(GL.glGetUniformLocation(program, "u_up"), 1, self._eye_direction((0.0, 0.0, 1.0)))
+                GL.glUniform3fv(GL.glGetUniformLocation(program, "u_sun"), 1, self._eye_direction(SUN_DIRECTION))
+                GL.glUniform1f(GL.glGetUniformLocation(program, "u_strength"), SHADING_GAIN * self.strength)
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, self._vertices.shape[0])
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
-        GL.glDisableVertexAttribArray(0)
-        GL.glDisableVertexAttribArray(1)
+        for a in attributes:
+            GL.glDisableVertexAttribArray(a)
