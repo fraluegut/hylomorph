@@ -73,16 +73,21 @@ uniform mat3 u_normal;
 {attr} vec2 a_texcoord;
 {attr} vec3 a_normal;
 {attr} vec2 a_material;
+{attr} vec2 a_detail;
 {vary_out} vec2 v_texcoord;
 {vary_out} vec3 v_normal;
 {vary_out} vec3 v_eye;
 {vary_out} vec2 v_material;
+{vary_out} vec3 v_pos;
+{vary_out} vec2 v_detail;
 void main() {{
     gl_Position = u_mvp * vec4(a_position, 1.0);
     v_texcoord = a_texcoord;
-    v_normal = u_normal * a_normal;
+    v_normal = a_normal;
     v_eye = (u_modelview * vec4(a_position, 1.0)).xyz;
     v_material = a_material;
+    v_pos = a_position;
+    v_detail = a_detail;
 }}
 """
 
@@ -93,6 +98,9 @@ _PBR_FRAGMENT = """
 precision mediump float;
 #endif
 uniform sampler2D u_texture;
+uniform sampler2D u_detail;  // atlas of the materials' tileable normal maps
+uniform float u_cells;       // cells in the atlas (0: none)
+uniform mat3 u_normal;
 uniform vec3 u_up;       // world up, eye space
 uniform vec3 u_sun;      // towards the sun, eye space
 uniform float u_strength;
@@ -100,6 +108,8 @@ uniform float u_strength;
 {vary_in} vec3 v_normal;
 {vary_in} vec3 v_eye;
 {vary_in} vec2 v_material;
+{vary_in} vec3 v_pos;
+{vary_in} vec2 v_detail;
 {out_decl}
 
 const vec3 ZENITH = vec3(0.80, 0.86, 0.96);
@@ -107,6 +117,17 @@ const vec3 HORIZON = vec3(1.00, 1.00, 0.98);
 const vec3 GROUND = vec3(0.30, 0.29, 0.27);
 const vec3 SUN = vec3(1.0, 0.96, 0.90);
 const float PI = 3.14159265;
+
+const float INNER = {inner}.0;
+const float CELL = {cell}.0;
+
+// the tangent-space normal of a material's tile at c (tile repeats)
+vec3 detail(vec2 c, float layer) {{
+    vec2 scale = vec2(INNER / (CELL * u_cells), INNER / CELL);
+    vec2 uv = vec2(layer * CELL + 0.5 * (CELL - INNER), 0.5 * (CELL - INNER)) / vec2(CELL * u_cells, CELL)
+              + fract(c) * scale;
+    return {grad}.xyz * 2.0 - 1.0;
+}}
 
 vec3 sky(vec3 dir) {{
     float t = dot(dir, u_up);
@@ -117,7 +138,24 @@ void main() {{
     vec3 base = pow({texture}(u_texture, v_texcoord).rgb, vec3(2.2));
     float rough = clamp(v_material.x, 0.04, 1.0);
     float metal = clamp(v_material.y, 0.0, 1.0);
-    vec3 n = normalize(v_normal);
+    vec3 nm = normalize(v_normal);
+    float layer = floor(v_detail.x + 0.5);
+    if (layer >= 0.0 && u_cells > 0.0) {{
+        // triplanar: the tile laid on the three axis planes at its real
+        // size, blended by how much the surface faces each
+        vec3 p = v_pos * v_detail.y;
+        vec3 w = pow(abs(nm), vec3(4.0));
+        w /= w.x + w.y + w.z;
+        // fade out where a pixel covers many texels: detail too fine to show
+        float texels = length(fwidth(p)) * INNER;
+        float fade = clamp({fade_from} - log2(max(texels, 1.0)), 0.0, 1.0);
+        vec3 tx = detail(p.yz, layer);
+        vec3 ty = detail(p.xz, layer);
+        vec3 tz = detail(p.xy, layer);
+        vec3 bump = w.x * vec3(0.0, tx.x, tx.y) + w.y * vec3(ty.x, 0.0, ty.y) + w.z * vec3(tz.x, tz.y, 0.0);
+        nm = normalize(nm + bump * fade);
+    }}
+    vec3 n = normalize(u_normal * nm);
     vec3 v = normalize(-v_eye);
     if (dot(n, v) < 0.0) n = -n;  // two-sided: mesh normals are not always outward
     float nv = max(dot(n, v), 1e-3);
@@ -160,8 +198,16 @@ void main() {{
 """
 
 
-#: Corner layout: position (3), uv (2), normal (3), roughness, metallic.
-STRIDE = 10
+#: Corner layout: position (3), uv (2), normal (3), roughness, metallic,
+#: detail layer (-1: none), detail repeats per model unit.
+STRIDE = 12
+#: Detail atlas: each material's normal map at DETAIL_INNER px, in a
+#: DETAIL_CELL px cell whose border repeats the tile, so mipmaps do not
+#: bleed between materials until the detail has faded.
+DETAIL_INNER = 512
+DETAIL_CELL = 576
+#: Detail fades from this many log2 texels per pixel (16 = 4) to one more.
+DETAIL_FADE_FROM = 5
 #: Material of corners given none: a rough, non-metallic surface.
 DEFAULT_ROUGHNESS = 0.8
 DEFAULT_METALLIC = 0.0
@@ -181,6 +227,22 @@ def face_normals(corner_positions: np.ndarray) -> np.ndarray:
     return np.repeat(n, 3, axis=0).astype(np.float32)
 
 
+def detail_atlas(normal_maps: list[np.ndarray]) -> np.ndarray:
+    """(DETAIL_CELL, DETAIL_CELL * k, 4) uint8 atlas of k tileable normal
+    maps (h, w, 3 or 4, uint8), each resized to DETAIL_INNER and padded
+    with its own wrap-around."""
+    from PIL import Image
+
+    pad = (DETAIL_CELL - DETAIL_INNER) // 2
+    cells = []
+    for nm in normal_maps:
+        img = np.asarray(Image.fromarray(np.ascontiguousarray(nm[..., :3])).resize(
+            (DETAIL_INNER, DETAIL_INNER), Image.Resampling.BILINEAR))
+        cells.append(np.pad(img, ((pad, pad), (pad, pad), (0, 0)), mode="wrap"))
+    rgb = np.concatenate(cells, axis=1) if cells else np.zeros((DETAIL_CELL, 0, 3), np.uint8)
+    return np.ascontiguousarray(np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)]))
+
+
 class GLTexturedMeshItem(GLGraphicsItem):
     _programs: ClassVar[dict[tuple[int, bool], object]] = {}
 
@@ -191,6 +253,10 @@ class GLTexturedMeshItem(GLGraphicsItem):
         self._image: np.ndarray | None = None
         self._texture = None
         self._need_vbo = self._need_texture = False
+        self._detail_image: np.ndarray | None = None
+        self._detail_texture = None
+        self._detail_cells = 0
+        self._need_detail = False
         self._vbo = QtOpenGL.QOpenGLBuffer(QtOpenGL.QOpenGLBuffer.Type.VertexBuffer)
         #: Material shading (lit, metallic/roughness) instead of unlit.
         self.shading = False
@@ -204,20 +270,31 @@ class GLTexturedMeshItem(GLGraphicsItem):
         self.update()
 
     def setMesh(self, corner_positions: np.ndarray, corner_uvs: np.ndarray,
-                corner_normals: np.ndarray | None = None, corner_material: np.ndarray | None = None) -> None:
+                corner_normals: np.ndarray | None = None, corner_material: np.ndarray | None = None,
+                corner_detail: np.ndarray | None = None) -> None:
         """`corner_positions` (n, 3) and `corner_uvs` (n, 2), three
         consecutive rows per triangle; UVs with v=0 at the image's top row.
-        `corner_normals` (n, 3; default: each triangle's) and
-        `corner_material` (n, 2: roughness, metallic) for material shading."""
+        For material shading: `corner_normals` (n, 3; default: each
+        triangle's), `corner_material` (n, 2: roughness, metallic) and
+        `corner_detail` (n, 2: atlas layer or -1, repeats per unit; the
+        same for a triangle's three corners)."""
         n = len(corner_positions)
         normals = face_normals(corner_positions) if corner_normals is None else corner_normals
         material = (np.tile(np.float32([DEFAULT_ROUGHNESS, DEFAULT_METALLIC]), (n, 1))
                     if corner_material is None else corner_material)
+        detail = np.tile(np.float32([-1.0, 0.0]), (n, 1)) if corner_detail is None else corner_detail
         self._vertices = np.ascontiguousarray(
-            np.concatenate([corner_positions, corner_uvs, normals, material], axis=1), dtype=np.float32
+            np.concatenate([corner_positions, corner_uvs, normals, material, detail], axis=1), dtype=np.float32
         )
         self._need_vbo = True
         self.update()
+    def set_detail(self, atlas: np.ndarray | None) -> None:
+        """The materials' normal maps (`detail_atlas`), or None."""
+        self._detail_image = atlas
+        self._detail_cells = 0 if atlas is None else atlas.shape[1] // DETAIL_CELL
+        self._need_detail = True
+        self.update()
+
     def setTexture(self, image: np.ndarray) -> None:
         """`image` (h, w, 3 or 4) uint8, row 0 at the top."""
         if image.shape[2] == 3:
@@ -246,6 +323,27 @@ class GLTexturedMeshItem(GLGraphicsItem):
             GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
             self._image = None  # uploaded; free the CPU copy
             self._need_texture = False
+        if self._need_detail:
+            if self._detail_image is not None and self._detail_cells:
+                if self._detail_texture is None:
+                    self._detail_texture = GL.glGenTextures(1)
+                GL.glBindTexture(GL.GL_TEXTURE_2D, self._detail_texture)
+                h, w = self._detail_image.shape[:2]
+                GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, w, h, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE,
+                                self._detail_image)
+                min_filter = GL.GL_LINEAR
+                try:
+                    GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+                    min_filter = GL.GL_LINEAR_MIPMAP_LINEAR
+                except Exception:  # noqa: BLE001
+                    logger.debug("glGenerateMipmap unavailable; detail uses linear filtering")
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, min_filter)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
+                GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            self._detail_image = None
+            self._need_detail = False
         if self._need_vbo:
             if not self._vbo.isCreated():
                 self._vbo.create()
@@ -268,9 +366,14 @@ class GLTexturedMeshItem(GLGraphicsItem):
             header = ""
         if shading:
             vertex = _PBR_VERTEX.format(attr="in" if core else "attribute", vary_out="out" if core else "varying")
+            # gradients of the continuous coordinate, not of fract(): no
+            # seam where the tile repeats (legacy GLSL: plain sampling)
+            grad = ("textureGrad(u_detail, uv, dFdx(c) * scale, dFdy(c) * scale)" if core
+                    else "texture2D(u_detail, uv)")
             fragment = _PBR_FRAGMENT.format(
                 vary_in="in" if core else "varying", out_decl="out vec4 fragColor;" if core else "",
-                texture="texture" if core else "texture2D", out="fragColor" if core else "gl_FragColor")
+                texture="texture" if core else "texture2D", out="fragColor" if core else "gl_FragColor",
+                grad=grad, inner=DETAIL_INNER, cell=DETAIL_CELL, fade_from=f"{DETAIL_FADE_FROM:.1f}")
         elif core:
             vertex = _VERTEX.format(attr="in", vary_out="out")
             fragment = _FRAGMENT_CORE
@@ -286,6 +389,7 @@ class GLTexturedMeshItem(GLGraphicsItem):
         if shading:
             GL.glBindAttribLocation(program, 2, "a_normal")
             GL.glBindAttribLocation(program, 3, "a_material")
+            GL.glBindAttribLocation(program, 4, "a_detail")
         GL.glLinkProgram(program)
         cls._programs[key] = program
         return program
@@ -313,10 +417,16 @@ class GLTexturedMeshItem(GLGraphicsItem):
         if self.shading:
             GL.glVertexAttribPointer(2, 3, GL.GL_FLOAT, False, stride, GL.GLvoidp(5 * 4))
             GL.glVertexAttribPointer(3, 2, GL.GL_FLOAT, False, stride, GL.GLvoidp(8 * 4))
-            attributes += [2, 3]
+            GL.glVertexAttribPointer(4, 2, GL.GL_FLOAT, False, stride, GL.GLvoidp(10 * 4))
+            attributes += [2, 3, 4]
         self._vbo.release()
         for a in attributes:
             GL.glEnableVertexAttribArray(a)
+        detail = self.shading and self._detail_texture is not None and self._detail_cells > 0
+        if detail:
+            GL.glActiveTexture(GL.GL_TEXTURE1)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, self._detail_texture)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self._texture)
         with program:
             GL.glUniformMatrix4fv(GL.glGetUniformLocation(program, "u_mvp"), 1, False, mvp)
@@ -329,7 +439,15 @@ class GLTexturedMeshItem(GLGraphicsItem):
                 GL.glUniform3fv(GL.glGetUniformLocation(program, "u_up"), 1, self._eye_direction((0.0, 0.0, 1.0)))
                 GL.glUniform3fv(GL.glGetUniformLocation(program, "u_sun"), 1, self._eye_direction(SUN_DIRECTION))
                 GL.glUniform1f(GL.glGetUniformLocation(program, "u_strength"), SHADING_GAIN * self.strength)
+                GL.glUniform1i(GL.glGetUniformLocation(program, "u_texture"), 0)
+                GL.glUniform1i(GL.glGetUniformLocation(program, "u_detail"), 1)
+                GL.glUniform1f(GL.glGetUniformLocation(program, "u_cells"),
+                               float(self._detail_cells) if detail else 0.0)
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, self._vertices.shape[0])
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        if detail:
+            GL.glActiveTexture(GL.GL_TEXTURE1)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
         for a in attributes:
             GL.glDisableVertexAttribArray(a)

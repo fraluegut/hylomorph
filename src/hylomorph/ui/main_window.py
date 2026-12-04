@@ -128,6 +128,9 @@ def load_plugins() -> list:
 
 AUTHOR = "Francisco Javier Luengo Gutiérrez (fraluegut)"
 REPOSITORY_URL = "https://github.com/fraluegut/hylomorph"
+#: Material Shading shows a material's PBR normal map where its label is
+#: at least this confident.
+DETAIL_MIN_CONFIDENCE = 0.5
 
 
 class MainWindow(QMainWindow):
@@ -175,6 +178,8 @@ class MainWindow(QMainWindow):
         #: Materials of the active chunk, as loaded from its files.
         self._mat_sites: materials.SiteFeatures | None = None
         self._mat_map: materials.MaterialMap | None = None
+        #: (PBR folder, normal-map atlas, {material name: (layer, repeats per unit)})
+        self._detail: tuple[str | None, np.ndarray | None, dict] = (None, None, {})
         self._mat_paths: tuple[str | None, str | None] = (None, None)
         self._mat_point_site: tuple[int, np.ndarray] | None = None  # (id(cloud), site of each point)
         self._mat_tree = None
@@ -684,7 +689,7 @@ class MainWindow(QMainWindow):
             tip="Light the textured model as materials, like Blender's Eevee: gloss and metal respond to "
                 "the angle of view under a sky and a sun. Off: the photos' own lighting, unlit")
         self.act_material_shading.toggled.connect(self.viewport.set_material_shading)
-        self.viewport.set_material_source(self._vertex_materials)
+        self._update_material_source()
         self.act_adaptive_points = make(
             "Adaptive Point Size", checkable=True,
             tip="Points as wide as the gaps between them, so thin parts of a cloud read as surface at any "
@@ -6329,6 +6334,8 @@ class MainWindow(QMainWindow):
         """Load the chunk's material files when they changed (open, undo)."""
         paths = (chunk.materials_features_path, chunk.materials_labels_path) if chunk else (None, None)
         if paths == self._mat_paths:
+            if (chunk.materials_pbr_dir if chunk else None) != self._detail[0]:
+                self._update_material_source()
             return
         self._mat_paths = paths
         features, labels = paths
@@ -6349,14 +6356,60 @@ class MainWindow(QMainWindow):
             if self.viewport.tool_mode == "paint":
                 self.act_navigate.trigger()
         self.materials_panel.set_map(self._mat_map)
-        self.viewport.set_material_source(self._vertex_materials)
+        self._update_material_source()
+
+    def _update_material_source(self) -> None:
+        """Hand Material Shading the current materials and, when PBR
+        textures were built, their normal maps."""
+        project = getattr(self, "project", None)
+        chunk = project.active_chunk if project else None
+        folder = chunk.materials_pbr_dir if chunk else None
+        if folder != self._detail[0]:
+            self._detail = (folder, *self._load_detail(folder))
+        self.viewport.set_material_source(self._vertex_materials, self._detail[1])
+
+    @staticmethod
+    def _load_detail(folder: str | None) -> tuple[np.ndarray | None, dict]:
+        """Normal-map atlas of the PBR textures in `folder` and, per
+        material name, its layer and repeats per model unit."""
+        import json
+
+        from PIL import Image
+
+        from hylomorph.ui.textured_mesh_item import detail_atlas
+
+        if not folder:
+            return None, {}
+        try:
+            data = json.loads((Path(folder) / "materials.json").read_text())
+            maps, layers = [], {}
+            for item in data["materials"]:
+                path = Path(folder) / item["folder"] / item["maps"]["normal"]
+                if not path.is_file() or not item.get("tile_size"):
+                    continue
+                with Image.open(path) as im:
+                    maps.append(np.asarray(im.convert("RGB")))
+                layers[item["name"]] = (len(maps) - 1, 1.0 / float(item["tile_size"]))
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            logger.warning("PBR normal maps not loaded from %s: %s", folder, exc)
+            return None, {}
+        return (detail_atlas(maps) if maps else None), layers
 
     def _vertex_materials(self, xyz: np.ndarray) -> np.ndarray | None:
         """Roughness and metallic of the model's vertices, from the
-        detected materials (Material Shading)."""
+        detected materials (Material Shading), and the PBR normal map
+        (layer, repeats per unit) of confidently labelled ones."""
         if self._mat_sites is None or self._mat_map is None:
             return None
-        return materials.vertex_materials(self._mat_sites, self._mat_map, xyz)
+        values, label, conf = materials.vertex_materials(self._mat_sites, self._mat_map, xyz, with_labels=True)
+        layers = self._detail[2]
+        if self._detail[1] is None or not layers:
+            return values
+        table = np.array([layers.get(m.name, (-1.0, 0.0)) for m in self._mat_map.materials] + [(-1.0, 0.0)],
+                         dtype=np.float32)
+        ok = (label >= 0) & (conf >= DETAIL_MIN_CONFIDENCE)
+        detail = table[np.where(ok, label, len(table) - 1)]
+        return np.concatenate([values, detail], axis=1)
 
     def _material_point_site(self, cloud) -> np.ndarray | None:
         if cloud is None or self._mat_sites is None:
@@ -6480,7 +6533,7 @@ class MainWindow(QMainWindow):
         self.project.mark_dirty()
         self._commit("Detect Materials")
         self.materials_panel.set_map(self._mat_map)
-        self.viewport.set_material_source(self._vertex_materials)
+        self._update_material_source()
         self._update_action_states()
         self._after_stage = self._show_materials
         names = ", ".join(m.name for m in result.map.materials)
@@ -6505,7 +6558,7 @@ class MainWindow(QMainWindow):
     def _material_edited(self, label: str) -> None:
         self._save_material_map(label)
         self.materials_panel.set_map(self._mat_map)
-        self.viewport.set_material_source(self._vertex_materials)
+        self._update_material_source()
         self._recolor_materials()
 
     def _recolor_materials(self) -> None:
@@ -6702,6 +6755,7 @@ class MainWindow(QMainWindow):
         if chunk is None or chunk.id != self._pbr_chunk:
             return
         chunk.materials_pbr_dir = str(result.out_dir)
+        self._update_material_source()
         self.project.mark_dirty()
         self._commit("Build PBR Textures")
         self._update_action_states()

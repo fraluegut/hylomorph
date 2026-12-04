@@ -705,10 +705,12 @@ def point_colors(material_map: MaterialMap, point_site: np.ndarray, shade_confid
     return np.c_[rgb, np.ones(len(rgb), dtype=np.float32)].astype(np.float32)
 
 
-def vertex_materials(sites: SiteFeatures, material_map: MaterialMap, xyz: np.ndarray) -> np.ndarray:
+def vertex_materials(sites: SiteFeatures, material_map: MaterialMap, xyz: np.ndarray,
+                     with_labels: bool = False):
     """(n, 2) float32 roughness and metallic of each point, from the kind
     of its site's material; the less confident the label, the closer to
-    a plain rough surface (as are points with no site)."""
+    a plain rough surface (as are points with no site). `with_labels`:
+    also the label (UNKNOWN: none) and its confidence per point."""
     default = np.float32([KIND_BY_KEY["other"].roughness, KIND_BY_KEY["other"].metallic])
     table = np.array([[KIND_BY_KEY.get(m.kind, KIND_BY_KEY["other"]).roughness,
                        KIND_BY_KEY.get(m.kind, KIND_BY_KEY["other"]).metallic] for m in material_map.materials]
@@ -718,7 +720,8 @@ def vertex_materials(sites: SiteFeatures, material_map: MaterialMap, xyz: np.nda
     label = np.where(known, material_map.label[np.maximum(site, 0)], UNKNOWN).astype(np.int64)
     conf = np.where(known & (label >= 0), material_map.confidence[np.maximum(site, 0)], 0).astype(np.float32)
     value = table[np.where(label >= 0, label, len(table) - 1)]
-    return (default + conf[:, None] * (value - default)).astype(np.float32)
+    values = (default + conf[:, None] * (value - default)).astype(np.float32)
+    return (values, label, conf) if with_labels else values
 
 
 def looks_aerial(model_dir: Path, centres: np.ndarray, up: np.ndarray) -> bool:

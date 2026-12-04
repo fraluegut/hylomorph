@@ -59,6 +59,15 @@ def smooth_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return out.astype(np.float32)
 
 
+def face_detail(corner_detail: np.ndarray) -> np.ndarray:
+    """(m, 3, 2) detail (layer, repeats) of each triangle's corners to one
+    per triangle, repeated on its corners: the second corner's when it
+    agrees with the third, else the first's (a layer must not blend)."""
+    pick = np.where(corner_detail[:, 1, 0] == corner_detail[:, 2, 0], 1, 0)
+    one = corner_detail[np.arange(len(corner_detail)), pick]
+    return np.repeat(one, 3, axis=0).astype(np.float32)
+
+
 def adaptive_point_sizes(xyz: np.ndarray) -> np.ndarray:
     """World-space size per point: about the gap to its neighbours, so a
     thin part of the cloud reads as surface, not as scattered dots."""
@@ -277,6 +286,8 @@ class Viewport(QWidget):
         #: (n, 2) or None out), e.g. from the detected materials.
         self._material_source = None
         self._vertex_material: tuple | None = None
+        #: The materials' normal maps (textured_mesh_item.detail_atlas).
+        self._detail_atlas: np.ndarray | None = None
         self._light_strength = 1.0
         self._grid: gl.GLGridItem | None = None
         self._frustum_lines: gl.GLLinePlotItem | None = None
@@ -1052,11 +1063,15 @@ class Viewport(QWidget):
             item.set_shading(self.material_shading, self._light_strength)
         self.gl_view.update()
 
-    def set_material_source(self, source) -> None:
-        """`source(vertices) -> (n, 2) roughness, metallic | None`; call
-        again (same or new) whenever the materials change."""
+    def set_material_source(self, source, detail_atlas: np.ndarray | None = None) -> None:
+        """`source(vertices) -> None | (n, 2) roughness, metallic | (n, 4)
+        with also the detail atlas layer (-1: none) and its repeats per
+        unit`; call again (same or new) whenever the materials change."""
         self._material_source = source
         self._vertex_material = None
+        self._detail_atlas = detail_atlas
+        for item in self._tex_items:
+            item.set_detail(detail_atlas)
         if self.material_shading and self._last_refresh is not None and self._tex_items:
             self.refresh(*self._last_refresh)
 
@@ -1129,6 +1144,7 @@ class Viewport(QWidget):
                     pixels = np.dstack([np.repeat(grey[..., None], 3, axis=2).astype(np.uint8), pixels[..., 3]])
                 item = GLTexturedMeshItem()
                 item.setTexture(pixels.copy())
+                item.set_detail(self._detail_atlas)
                 self.gl_view.addItem(item)
                 self._tex_items.append(item)
             self._uploaded_texture_dir = (directory, self.show_colors)
@@ -1141,8 +1157,14 @@ class Viewport(QWidget):
             corner_uvs = uvs[sel].reshape(-1, 2).copy()
             corner_uvs[:, 1] = 1.0 - corner_uvs[:, 1]  # OBJ v-up -> image rows
             corner_normals = vertex_normals[faces[sel]].reshape(-1, 3) if vertex_normals is not None else None
-            corner_material = vertex_material[faces[sel]].reshape(-1, 2) if vertex_material is not None else None
-            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs, corner_normals, corner_material)
+            corner_material = corner_detail = None
+            if vertex_material is not None:
+                corners = vertex_material[faces[sel]]  # (m, 3, 2 or 4)
+                corner_material = corners[..., :2].reshape(-1, 2)
+                if corners.shape[2] >= 4:
+                    corner_detail = face_detail(corners[..., 2:4])
+            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs, corner_normals, corner_material,
+                         corner_detail)
             item.set_shading(self.material_shading, self._light_strength)
             item.show()
         for item in (self._scatter, self._mesh_item):

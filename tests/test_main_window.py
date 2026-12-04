@@ -196,7 +196,7 @@ def test_material_shading_layout_and_toggle(qtbot):
     item.setMesh(tri, np.zeros((3, 2), np.float32))
     assert item._vertices.shape == (3, STRIDE)
     assert np.allclose(item._vertices[:, 5:8], [[0, 0, 1]] * 3)
-    assert np.allclose(item._vertices[:, 8:], [[DEFAULT_ROUGHNESS, DEFAULT_METALLIC]] * 3)
+    assert np.allclose(item._vertices[:, 8:], [[DEFAULT_ROUGHNESS, DEFAULT_METALLIC, -1, 0]] * 3)
 
     # A fold: the shared edge's normal is between both faces.
     vertices = np.float64([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
@@ -222,3 +222,50 @@ def test_material_shading_layout_and_toggle(qtbot):
     assert calls == [4]  # cached until the materials or the texture change
     window.viewport.set_material_source(lambda xyz: None)
     assert window.viewport._materials_of("t", vertices) is None
+
+
+def test_material_shading_uses_the_pbr_normal_maps(qtbot, tmp_path):
+    """Built PBR textures give Material Shading their normal maps: an
+    atlas with a wrapped border per material, one layer per triangle,
+    only where the label is confident."""
+    import json
+
+    import numpy as np
+    from PIL import Image
+
+    from hylomorph.reconstruction import materials as M
+    from hylomorph.ui.textured_mesh_item import DETAIL_CELL, DETAIL_INNER, detail_atlas
+    from hylomorph.ui.viewport import face_detail
+
+    tile = np.zeros((64, 64, 3), np.uint8)
+    tile[:, :32] = 200
+    atlas = detail_atlas([tile, tile])
+    pad = (DETAIL_CELL - DETAIL_INNER) // 2
+    assert atlas.shape == (DETAIL_CELL, 2 * DETAIL_CELL, 4)
+    assert atlas[10, pad - 4, 0] < 50 and atlas[10, pad + 4, 0] > 150  # border wraps the right edge
+    corners = np.float32([[[0, 2], [1, 3], [1, 3]], [[0, 2], [1, 3], [2, 4]]])
+    assert np.allclose(face_detail(corners), [[1, 3]] * 3 + [[0, 2]] * 3)
+
+    folder = tmp_path / "pbr"
+    (folder / "metal").mkdir(parents=True)
+    Image.fromarray(tile).save(folder / "metal" / "normal.png")
+    (folder / "materials.json").write_text(json.dumps({"materials": [
+        {"name": "Metal", "folder": "metal", "maps": {"normal": "normal.png"}, "tile_size": 0.5}]}))
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    n = 4
+    sites = M.SiteFeatures(
+        np.float32([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]), np.zeros((n, 4), np.float16),
+        np.ones(n, np.float32), np.zeros(n, np.int32), np.zeros((n, 2), np.float32), np.ones(n, np.float32),
+        1.0, ["a.jpg"])
+    window._mat_sites = sites
+    window._mat_map = M.MaterialMap(
+        [M.Material.of_kind("metal"), M.Material.of_kind("wood")], np.int16([0, 0, 1, M.UNKNOWN]),
+        np.float16([1.0, 0.2, 1.0, 0.0]), np.full(n, M.UNKNOWN, np.int16))
+    window.project.active_chunk.materials_pbr_dir = str(folder)
+    window._update_material_source()
+    assert window.viewport._detail_atlas.shape == (DETAIL_CELL, DETAIL_CELL, 4)
+    values = window._vertex_materials(sites.centres)
+    assert values.shape == (4, 4)
+    assert np.allclose(values[:, 2:], [[0, 2], [-1, 0], [-1, 0], [-1, 0]])  # confident metal only
