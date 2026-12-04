@@ -2,6 +2,7 @@ import math
 
 import pytest
 
+import hylomorph
 from hylomorph.ui.main_window import MainWindow
 
 
@@ -11,7 +12,7 @@ def test_main_window_starts_with_empty_project(qtbot) -> None:  # type: ignore[n
 
     assert window.project is not None
     assert window.project.active_chunk is not None
-    assert window.windowTitle() == "Hylomorph Studio — Beyond Geometry"
+    assert window.windowTitle() == f"Hylomorph Studio {hylomorph.__version__} — Beyond Geometry"
 
 
 def test_chunks_add_rename_duplicate_remove_undo(qtbot, monkeypatch) -> None:  # type: ignore[no-untyped-def]

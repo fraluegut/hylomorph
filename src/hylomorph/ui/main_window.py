@@ -49,7 +49,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from hylomorph import ai
+from hylomorph import __version__, ai
 from hylomorph.core import batch, flow_report, gcp, georef, photo_sets, provenance
 from hylomorph.core import graph as processing_graph
 from hylomorph.core.chunk import ORIGINAL_PHOTO_SET, ReconstructionStatus, staged_names
@@ -154,7 +154,7 @@ class MainWindow(QMainWindow):
         self._pbr_chunk: str | None = None  # (chunk id, dense path, cloud) of a running detection
         self._refreshing = False
 
-        self.setWindowTitle("Hylomorph Studio — Beyond Geometry")
+        self.setWindowTitle(f"Hylomorph Studio {__version__} — Beyond Geometry")
         self.resize(1440, 900)
         self.setAcceptDrops(True)
 
@@ -4177,7 +4177,8 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("About Hylomorph")
         box.setTextFormat(Qt.TextFormat.RichText)
         box.setText(
-            "<b>Hylomorph Studio</b><br>Beyond Geometry<br><br>"
+            f"<b>Hylomorph Studio</b> {__version__}{' (beta)' if 'b' in __version__ else ''}"
+            "<br>Beyond Geometry<br><br>"
             "Open-source photogrammetry, semantic reconstruction and material "
             f"intelligence.<br><br>By {AUTHOR}<br>"
             f'<a href="{REPOSITORY_URL}">{REPOSITORY_URL}</a>'

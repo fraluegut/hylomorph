@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to Hylomorph Studio. Versions follow
+[Semantic Versioning](https://semver.org/) written the Python way
+([PEP 440](https://peps.python.org/pep-0440/)): `0.1.0b1` is the first beta
+of 0.1.0, then `0.1.0b2`…, `0.1.0rc1` and `0.1.0`. While the version starts
+with 0, anything may still change between releases, including the `.hyl`
+project format.
+
+Each release is a git tag `vX.Y.Z…` on the commit it was made from.
+
+## [Unreleased]
+
+## [0.1.0b1] - 2026-12-04
+
+First beta. The whole pipeline works end to end on real photos; expect
+rough edges and changes.
+
+### Photogrammetry
+- Align Photos with COLMAP (incremental) or GLOMAP (global); pair
+  preselection Auto / Exhaustive / Sequential / Reference (GPS); shared
+  calibration per camera and lens; camera optimization.
+- Dense cloud with COLMAP patch-match stereo on the GPU (CUDA), with
+  quality presets, progress and time estimates.
+- Model by screened Poisson (Open3D) with Metashape-style options; Clean
+  Model (adaptive retopology: flat walls, roofs and ground as few
+  triangles).
+- Mosaic texturing with occlusion tests and colour levelling; PBR
+  textures and export to Blender.
+- Point cloud cleaning, surface detection (ground, walls, roofs,
+  vegetation) and refinement.
+
+### Survey and mapping
+- Ground control points and checkpoints (CSV, EPSG / WGS 84 / local),
+  georeferencing, accuracy report as PDF, precision map.
+- DEM and orthomosaics (from above or any side) as GeoTIFF; map view;
+  profiles, areas, volumes and contour lines.
+- Floor plans: walls cut at a height above the ground (follows the
+  terrain), measured thickness, openings, squared corners; drawn over the
+  3D model; SVG and DXF export.
+- Several chunks: align and merge.
+- Export LAS / LAZ, PLY, XYZ and Cesium 3D Tiles.
+
+### Workflow
+- Projects (`.hyl`), undo history with versions, photo sets and copies,
+  masks.
+- Processing graph (nodes, as in Meshroom), batch processing, processing
+  flows that can be recorded, replayed and compared.
+- AI material detection.
+- Themes, photos panel, native Windows file pickers under WSL.
+
+[Unreleased]: https://github.com/fraluegut/hylomorph/compare/v0.1.0b1...HEAD
+[0.1.0b1]: https://github.com/fraluegut/hylomorph/releases/tag/v0.1.0b1

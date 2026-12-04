@@ -9,7 +9,15 @@ uv run hylomorph
 
 ## Status
 
-Early MVP. Working end to end on real photos:
+**Beta — version 0.1.0b1.** Working end to end on real photos; anything
+may still change, including the project format. See
+[CHANGELOG.md](CHANGELOG.md) for what each version brings.
+
+Releases are tagged `vX.Y.Z` (betas `vX.Y.ZbN`); the version lives in
+`pyproject.toml` and `src/hylomorph/__init__.py`, kept equal by a test,
+and shows in the window title and *Help > About*.
+
+Main features:
 
 - Project management (`.hyl` format), photo import with EXIF, a dockable
   PySide6 UI.
@@ -33,14 +41,12 @@ Early MVP. Working end to end on real photos:
   photo that sees it best (occlusion-tested by ray casting), smoothed into
   larger patches and packed into a 2048–8192 px atlas. Exports
   `model.obj` + `model.mtl` + `texture.png` (Blender-ready) and shows the
-  textured model in the viewport (X toggles textured/solid). No colour
-  levelling between photos yet, so exposure seams can show; faces no photo
-  sees stay flat grey.
+  textured model in the viewport (X toggles textured/solid). Exposure and
+  white balance are evened out between photos (see *Texture* below).
 
 Not implemented yet, and their menu entries say so (visible, disabled,
-never faked): camera optimization, mesh refinement (photo-consistency),
-tiled models, panoramas, aligning and merging chunks, semantic
-segmentation, simulation.
+never faked): mesh refinement (photo-consistency), panoramas,
+simulation.
 
 On first launch the app opens with a bundled demo project (110 photos of a
 handled object, see `src/hylomorph/resources/sample_photos/SOURCE.md`) so
