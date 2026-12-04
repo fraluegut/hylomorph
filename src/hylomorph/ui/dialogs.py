@@ -12,6 +12,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QGroupBox,
@@ -161,7 +162,8 @@ class DenseCloudDialog(QDialog):
     per level; shows the photos (count, resolution, size on disk) and a
     suggestion about reduced photo copies.
 
-    After exec(): `chosen_quality` (str) or `open_photo_copies` (True).
+    After exec(): `chosen_quality` (str) or `open_photo_copies` (True),
+    and `fill_holes` (the extra option, off unless ticked).
     """
 
     def __init__(self, chunk: Chunk, parent: QWidget | None = None) -> None:
@@ -172,6 +174,7 @@ class DenseCloudDialog(QDialog):
         #: Model seconds per quality (before this PC's stage factor).
         self.model_seconds: dict[str, float] = {}
         self.open_photo_copies = False
+        self.fill_holes = False
         self._chunk = chunk
 
         info = photo_info(chunk, chunk.alignment_photo_set)
@@ -230,6 +233,19 @@ class DenseCloudDialog(QDialog):
             )
         )
 
+        # -- extra options (off by default)
+        extras = QGroupBox("Extra", self)
+        extras_layout = QVBoxLayout(extras)
+        self._fill_box = QCheckBox("Fill holes in smooth surfaces", extras)
+        self._fill_box.setToolTip(
+            "Plain surfaces (painted metal, plaster, glass) give dense stereo nothing to match and leave holes. "
+            "Closes the holes that are surrounded by measured points, from a smooth surface through them, "
+            "coloured from the photos; open edges and what the photos see through are left alone. "
+            "Adds surface that was not measured: the added points are also saved apart (filled.ply). "
+            "A few minutes more.")
+        extras_layout.addWidget(self._fill_box)
+        layout.addWidget(extras)
+
         # -- suggestion
         self._suggestion_box = QGroupBox("Suggestion: lighter photo files", self)
         suggestion_layout = QHBoxLayout(self._suggestion_box)
@@ -273,6 +289,7 @@ class DenseCloudDialog(QDialog):
 
     def _choose(self, quality: str) -> None:
         self.chosen_quality = quality
+        self.fill_holes = self._fill_box.isChecked()
         self.accept()
 
     def _photo_copies(self) -> None:

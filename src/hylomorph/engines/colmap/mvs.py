@@ -102,6 +102,9 @@ def estimate_seconds(
 @dataclass
 class DenseSettings:
     quality: str = DEFAULT_QUALITY
+    #: Extra, off by default: close holes on smooth surfaces surrounded by
+    #: measured points (reconstruction.hole_fill). Adds unmeasured surface.
+    fill_holes: bool = False
 
 
 @dataclass
@@ -225,6 +228,8 @@ def dense_reconstruct(
         chunk.dense_cloud_status = ReconstructionStatus.FAILED
         raise ValueError("Dense stereo fused no points: the photos matched too little depth. "
                          "Try a higher quality, or check the alignment and the region.")
+    if settings.fill_holes:
+        point_cloud = _fill_holes(point_cloud, model_dir, image_dir, fused_path, report, cancel_token)
     chunk.dense_point_count = len(point_cloud)
     chunk.dense_cloud_status = ReconstructionStatus.BUILT
     report(f"Done: {len(point_cloud):,} dense points fused.")
@@ -238,6 +243,31 @@ def dense_reconstruct(
         patch_match_seconds=patch_match_seconds,
         work_units=units,
     )
+
+
+def _fill_holes(cloud: SparsePointCloud, model_dir: Path, image_dir: Path, fused_path: Path, report,
+                cancel_token) -> SparsePointCloud:
+    """The extra Fill holes step: the measured cloud is kept as
+    fused_measured.ply, the points added as filled.ply, and fused.ply
+    becomes both together."""
+    from hylomorph.reconstruction import hole_fill
+
+    report("Filling holes in smooth surfaces…")
+    result = hole_fill.fill_holes(cloud.xyz, cloud.rgb, cloud.normals, model_dir, image_dir,
+                                  progress=report, cancel_token=cancel_token)
+    check(cancel_token)
+    if result.added == 0:
+        report("No closed holes to fill.")
+        return cloud
+    n = len(cloud)
+    shutil.copyfile(fused_path, fused_path.with_name("fused_measured.ply"))
+    added = SparsePointCloud(xyz=result.xyz[n:], rgb=result.rgb[n:], normals=result.normals[n:])
+    write_ply_points(added, fused_path.with_name("filled.ply"))
+    merged = SparsePointCloud(xyz=result.xyz, rgb=result.rgb, normals=result.normals)
+    write_ply_points(merged, fused_path)
+    report(f"Filled holes with {result.added:,} points ({100 * result.added / n:.0f}% of the measured cloud); "
+           "they are also in filled.ply.")
+    return merged
 
 
 def _depth_map_size(path: Path) -> tuple[int, int] | None:
