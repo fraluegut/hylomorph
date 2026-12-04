@@ -86,3 +86,24 @@ def test_workflow_menu_has_the_new_tools(qtbot):
     for title in ("Photometric Stereo…", "Submit Batch to Render Farm…", "Custom Nodes"):
         assert title in titles
     assert window.act_photometric.isEnabled()  # the sample project has a chunk
+
+
+def test_add_photos_takes_a_video_too(qtbot, monkeypatch, tmp_path):
+    """Picked in Add Photos (or dropped): photos are added, a video goes
+    to Import Video, anything else is left out."""
+    from pathlib import Path
+
+    from hylomorph.ui import main_window as MW
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    calls: dict[str, list] = {"photos": [], "video": []}
+    monkeypatch.setattr(window, "_import_photo_paths", lambda paths: calls["photos"].append(paths))
+    monkeypatch.setattr(window, "_import_video", lambda path=None: calls["video"].append(path))
+    clip, photo, notes = Path("walk.MP4"), Path("a.jpg"), Path("notes.txt")
+    monkeypatch.setattr(MW, "pick_photos", lambda *a, **k: [clip])
+    window._import_photos()
+    assert calls == {"photos": [], "video": [clip]}
+    window._import_files([photo, notes, clip])
+    assert calls["photos"] == [[photo]] and calls["video"] == [clip, clip]
+    assert "notes.txt" in window.statusBar().currentMessage()

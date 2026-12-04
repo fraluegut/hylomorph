@@ -191,7 +191,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.viewport = Viewport()
-        self.viewport.files_dropped.connect(self._import_dropped)
+        self.viewport.files_dropped.connect(self._import_files)
         self.viewport.points_delete_requested.connect(self._delete_points)
         self.viewport.region_changed.connect(self._on_region_changed)
         self.viewport.ground_changed.connect(self._on_ground_changed)
@@ -1276,7 +1276,7 @@ class MainWindow(QMainWindow):
             return
         paths = pick_photos(self, "Add Photos")
         if paths:
-            self._import_photo_paths(paths)
+            self._import_files(paths)
 
     def _import_folder(self) -> None:
         if self.project is None or self.project.active_chunk is None:
@@ -1336,20 +1336,29 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, event: QDropEvent) -> None:
         dropped = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        self._import_dropped(dropped)
+        self._import_files(dropped)
         if dropped:
             event.acceptProposedAction()
 
-    def _import_dropped(self, dropped: list[Path]) -> None:
-        """Photos dropped are added; a video dropped is imported (its
-        keyframes), one at a time."""
+    def _import_files(self, files: list[Path]) -> None:
+        """Files picked in Add Photos or dropped on the window: photos are
+        added, a video goes to Import Video (its keyframes; one video at a
+        time), anything else is named and left out."""
         from hylomorph.reconstruction.video import VIDEO_SUFFIXES
 
-        photos = [p for p in dropped if p.suffix.lower() in self.IMAGE_SUFFIXES]
-        videos = [p for p in dropped if p.suffix.lower() in VIDEO_SUFFIXES]
+        photos = [p for p in files if p.suffix.lower() in self.IMAGE_SUFFIXES]
+        videos = [p for p in files if p.suffix.lower() in VIDEO_SUFFIXES]
+        other = [p for p in files if p not in photos and p not in videos]
+        if other:
+            self.statusBar().showMessage(
+                f"Not a photo or video, left out: {', '.join(p.name for p in other[:3])}"
+                + (f" and {len(other) - 3} more" if len(other) > 3 else ""), 8000)
         if photos:
             self._import_photo_paths(photos)
-        elif videos:
+        if videos:
+            if len(videos) > 1:
+                QMessageBox.information(self, "Import Video", f"One video at a time: importing {videos[0].name}; "
+                                        "add the others afterwards.")
             self._import_video(videos[0])
 
     def _run_stage(

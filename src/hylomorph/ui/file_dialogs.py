@@ -22,10 +22,13 @@ from PySide6.QtCore import QEventLoop, QProcess, QSettings, QUrl
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from hylomorph.core.paths import drive_mount_root, is_wsl, windows_to_wsl, wsl_to_windows
+from hylomorph.reconstruction.video import VIDEO_SUFFIXES
 
 logger = logging.getLogger(__name__)
 
 IMAGE_PATTERNS = ("*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff", "*.bmp", "*.webp")
+#: Add Photos takes videos too (their keyframes become photos).
+PHOTO_AND_VIDEO_PATTERNS = IMAGE_PATTERNS + tuple(f"*{x}" for x in sorted(VIDEO_SUFFIXES))
 _SETTINGS_KEY = "dialogs/last_photo_dir"
 
 
@@ -136,7 +139,7 @@ def _windows_pick_files(title: str, label: str, patterns: tuple[str, ...], multi
 
 
 def _windows_pick_photos(title: str) -> list[Path] | None:
-    return _windows_pick_files(title, "Images", tuple(IMAGE_PATTERNS), True)
+    return _windows_pick_files(title, "Photos and videos", PHOTO_AND_VIDEO_PATTERNS, True)
 
 
 def _windows_pick_folder(title: str) -> list[Path] | None:
@@ -212,10 +215,11 @@ def _qt_dialog(parent: QWidget | None, title: str, folder: bool, label: str = "I
 
 
 def pick_photos(parent: QWidget | None, title: str = "Add Photos") -> list[Path]:
-    """Ask for photo files; [] if cancelled."""
+    """Ask for photo (or video) files; [] if cancelled."""
     paths = _windows_pick_photos(title) if _powershell() else None
     if paths is None:
-        paths = _qt_dialog(parent, title, folder=False)
+        paths = _qt_dialog(parent, title, folder=False, label="Photos and videos",
+                           patterns=PHOTO_AND_VIDEO_PATTERNS)
     if paths:
         _remember_dir(paths[0].parent)
     return paths or []
