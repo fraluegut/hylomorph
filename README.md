@@ -388,6 +388,17 @@ the GeoTIFF in a GIS to see it at full resolution.
 - Current view (oblique), JPEG: 35 s, 2.2 MB (estimate 2.7 MB).
 - Top view, PNG, 5 cm: 69 s, 15.6 MB (estimate 16.7 MB).
 
+## Photometric stereo
+
+*Workflow > Photometric Stereo…* gives the fine shape of a surface (a
+coin, a carving, an inscription, a fabric) from photos taken with the
+camera still and the light moved around: a normal map, the albedo (the
+colour without shading) and a height map. Each photo's light direction
+comes from a light file (`.lp`, as RTI and Meshroom use: `photo x y z` a
+line; or JSON) or from a chrome sphere placed in the shot (its centre
+and radius in pixels). The surface should be matte: shadows and
+highlights are left out per pixel, but shiny materials break it.
+
 ## Measurements: profiles, areas, volumes, contour lines
 
 In the map view (*Show Map…*, or opening an orthomosaic), the *Measure*

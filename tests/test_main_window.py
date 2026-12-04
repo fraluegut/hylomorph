@@ -75,3 +75,14 @@ def test_help_menu_links_the_repository(qtbot, monkeypatch):
     qtbot.addWidget(window)
     window.act_github.trigger()
     assert opened == [MW.REPOSITORY_URL]
+
+
+def test_workflow_menu_has_the_new_tools(qtbot):
+    from PySide6.QtWidgets import QMenu
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    titles = {a.text() for menu in window.menuBar().findChildren(QMenu) for a in menu.actions()}
+    for title in ("Photometric Stereo…", "Submit Batch to Render Farm…", "Custom Nodes"):
+        assert title in titles
+    assert window.act_photometric.isEnabled()  # the sample project has a chunk

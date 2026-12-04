@@ -37,6 +37,8 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
   command line.
 - Graph templates of your own (Save as Template…).
 - Submit a batch to a render farm: Deadline, SLURM or a shell script.
+- Photometric stereo: normal map, albedo and height map from photos under
+  known lights (light file or chrome sphere).
 
 ## [0.1.0b1] - 2026-12-04
 

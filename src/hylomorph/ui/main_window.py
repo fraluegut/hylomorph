@@ -476,6 +476,10 @@ class MainWindow(QMainWindow):
             "Build Panorama…", self._build_panorama,
             tip="Stitch photos taken turning on the spot into one image (spherical, cylindrical or flat); "
                 "needs no alignment")
+        self.act_photometric = make(
+            "Photometric Stereo…", self._photometric_stereo,
+            tip="Normal map, albedo and height map from photos taken from one spot under lights from known "
+                "directions (a light file, or a chrome sphere in the photos)")
         self.unimplemented_workflow = [self.act_export_tiles, self.act_build_panorama]
         self.act_calibrate_lens = make(
             "Calibrate Lens (Chessboard)…", self._calibrate_lens,
@@ -757,6 +761,7 @@ class MainWindow(QMainWindow):
         workflow_menu.addAction(self.unimplemented_workflow[0])  # Tiled Model
         workflow_menu.addActions([self.act_build_dem, self.act_build_ortho, self.act_orthomosaics])
         workflow_menu.addAction(self.unimplemented_workflow[1])  # Panorama
+        workflow_menu.addAction(self.act_photometric)
         workflow_menu.addSeparator()
         workflow_menu.addActions(self.unimplemented_chunks)
         workflow_menu.addSeparator()
@@ -2905,6 +2910,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(vision and chunk is not None)
             if not vision:
                 action.setToolTip("Needs the vision extra: uv sync --extra vision")
+        self.act_photometric.setEnabled(chunk is not None)
         self.act_refine.setEnabled(meshing.is_available() and chunk is not None and bool(chunk.mesh_path)
                                    and chunk.sparse_cloud_status == ReconstructionStatus.BUILT)
         if not meshing.is_available():
@@ -3853,6 +3859,93 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Panorama: {path}", 30000)
         if not self.headless:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _photometric_stereo(self) -> None:
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or chunk.photo_count < 3:
+            self._notice("Photometric Stereo", "Add the photos first: at least three, taken from one spot, each "
+                                               "lit from another direction.")
+            return
+        from hylomorph.reconstruction import photometric_stereo as ps
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Photometric Stereo")
+        form = QFormLayout(dialog)
+        intro = QLabel(f"The shape of a surface from the chunk's {chunk.photo_count} photos: the camera still, "
+                       "the light moved. Works on matte surfaces; shadows and highlights are left out.")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        source = QComboBox(dialog)
+        source.addItems(["Light file (.lp / .json)", "Chrome sphere in the photos"])
+        form.addRow("Light directions:", source)
+        light_file = QLineEdit(dialog)
+        light_file.setPlaceholderText("photo x y z per line (x right, y up, z towards the camera)")
+        browse = QPushButton("Browse…", dialog)
+        browse.clicked.connect(lambda: light_file.setText(QFileDialog.getOpenFileName(
+            dialog, "Light Directions", "", "Light file (*.lp *.json);;All files (*)")[0] or light_file.text()))
+        row = QHBoxLayout()
+        row.addWidget(light_file)
+        row.addWidget(browse)
+        form.addRow("Light file:", row)
+        sphere = []
+        for label in ("Sphere centre x:", "Sphere centre y:", "Sphere radius:"):
+            spin = QDoubleSpinBox(dialog)
+            spin.setRange(0, 100000)
+            spin.setDecimals(1)
+            spin.setSuffix(" px")
+            spin.setToolTip("In the photos' own pixels")
+            form.addRow(label, spin)
+            sphere.append(spin)
+        size = QSpinBox(dialog)
+        size.setRange(-1, 20000)
+        size.setValue(2000)
+        size.setSpecialValueText("Original")
+        form.addRow("Photo size:", size)
+        height = QCheckBox("Height map from the normals", dialog)
+        height.setChecked(True)
+        form.addRow(height)
+
+        def switch() -> None:
+            by_file = source.currentIndex() == 0
+            light_file.setEnabled(by_file)
+            browse.setEnabled(by_file)
+            for spin in sphere:
+                spin.setEnabled(not by_file)
+
+        source.currentIndexChanged.connect(switch)
+        switch()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        kwargs: dict = {"settings": ps.PhotometricSettings(max_size=size.value(), height_map=height.isChecked())}
+        if source.currentIndex() == 0:
+            try:
+                kwargs["lights"] = ps.read_lights(Path(light_file.text()))
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Photometric Stereo", f"Could not read the light file: {exc}")
+                return
+        else:
+            if sphere[2].value() <= 0:
+                QMessageBox.warning(self, "Photometric Stereo", "Give the chrome sphere's centre and radius.")
+                return
+            kwargs["sphere"] = tuple(spin.value() for spin in sphere)
+        photos = [img.path for img in chunk.images.values()]
+        out = self.project.processing_dir / "photometric" / chunk.id / self._version_name("photometric")
+        self._run_stage("Photometric stereo", ps.photometric_stereo, (photos, out), self._on_photometric_done,
+                        kwargs=kwargs)
+
+    def _on_photometric_done(self, result) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        logger.info("Photometric stereo: %d pixels from %d lights, in %s", result.pixels, result.lights,
+                    result.normal_map.parent)
+        self.statusBar().showMessage(f"Normal map: {result.normal_map}", 30000)
+        if not self.headless:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.normal_map.parent)))
 
     def _calibrate_lens(self) -> None:
         chunk = self.project.active_chunk if self.project else None
