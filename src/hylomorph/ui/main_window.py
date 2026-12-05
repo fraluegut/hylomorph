@@ -539,6 +539,11 @@ class MainWindow(QMainWindow):
             "Technical Drawing…", lambda: self._technical_drawing(),
             tip="An elevation drawn as by hand from an orthomosaic seen from a side: outline, steps and creases "
                 "of the model, and the shadows of the 45° light that explain its relief")
+        self.act_drawing_studio = make(
+            "Drawing Studio…", self._drawing_studio,
+            tip="The model drawn as an elevation or in perspective: outline, structure, ornament and surface "
+                "lines, shadows of a light you move, the parts recognised (columns, mouldings, signs…), each "
+                "shown, faded or hidden; PNG, SVG and DXF")
         self.act_orthomosaics = make("Orthomosaics…", self._show_orthomosaics,
                                      tip="The chunk's orthomosaics: open, export, rename, delete")
         self.act_graph = make("Processing Graph…", self._show_graph, shortcut="Ctrl+G",
@@ -920,7 +925,7 @@ class MainWindow(QMainWindow):
         tools_menu.addActions([self.act_measure, self.act_scale_gps, self.act_scale_measure])
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_clean, self.act_detect_surfaces, self.act_analyse_precision,
-                               self.act_floor_plan, self.act_technical_drawing])
+                               self.act_floor_plan, self.act_technical_drawing, self.act_drawing_studio])
         tools_menu.addSeparator()
         masks_menu = tools_menu.addMenu("Masks")
         masks_menu.addActions([self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks])
@@ -5742,6 +5747,66 @@ class MainWindow(QMainWindow):
                     "points": dense.xyz if dense is not None and not has_mesh else None},
             estimate=("drawing", 3.0 + entry.get("width", 2000) * entry.get("height", 2000) * 1.5e-6),
         )
+
+    def _drawing_view(self):
+        """The viewport's camera in model coordinates (drawing_studio.ViewSpec)."""
+        from hylomorph.reconstruction import drawing_studio as ds
+
+        opts = self.viewport.gl_view.opts
+        rotation, translation = (np.asarray(a, dtype=np.float64) for a in self.viewport.display_transform())
+        rows = mapping.view_axes(float(opts["elevation"]), float(opts["azimuth"])) @ rotation
+        camera = self.viewport.gl_view.cameraPosition()
+        eye = rotation.T @ (np.array([camera.x(), camera.y(), camera.z()]) - translation)
+        chunk = self.project.active_chunk if self.project else None
+        centres = [p.center for p in self._camera_poses.get(chunk.id, [])] if chunk is not None else []
+        return ds.ViewSpec(rows, eye, rotation.T @ np.array([0.0, 0.0, 1.0]),
+                           np.asarray(centres, dtype=np.float64) if centres else None)
+
+    def _drawing_studio(self, settings=None, studio=None) -> None:
+        """Drawing Studio: from the textured model (else the mesh), seen
+        square to the façade before the viewport's camera."""
+        from hylomorph.reconstruction import drawing_studio as ds
+
+        chunk = self.project.active_chunk if self.project else None
+        title = "Drawing Studio"
+        if chunk is None:
+            return
+        texture_dir = Path(chunk.texture_dir) if chunk.texture_dir else None
+        if texture_dir is not None and not (texture_dir / "viewport.npz").is_file():
+            texture_dir = None
+        mesh = Path(chunk.mesh_path) if chunk.mesh_path and Path(chunk.mesh_path).is_file() else None
+        if texture_dir is None and mesh is None:
+            self._notice(title, "Build a model first (Build Model; Build Texture gives the drawing its photo and "
+                                "lets the AI recognise the parts). Then turn the view toward what to draw.")
+            return
+        view = studio.view if studio is not None else self._drawing_view()
+        settings = settings or ds.StudioSettings()
+        self._studio_target = studio
+        self._run_stage(
+            title, ds.open_studio, (texture_dir, mesh, view, settings), self._on_studio_ready,
+            kwargs={"model": studio.model if studio is not None else None},
+            estimate=("drawing_studio", 12.0 + 25.0 * (settings.long_side / 2400) ** 2),
+        )
+
+    def _on_studio_ready(self, studio) -> None:
+        def show() -> None:
+            from hylomorph.ui.drawing_studio import DrawingStudio
+
+            window = getattr(self, "_studio_window", None)
+            if window is not None and self._studio_target is not None and window.isVisible():
+                window.set_studio(studio)
+                window.raise_()
+                return
+            chunk = self.project.active_chunk
+            out = Path(chunk.alignment_dir or self.project.processing_dir) / "drawings" / self._version_name("studio")
+            window = DrawingStudio(self, studio, chunk.name, lambda s, st: self._drawing_studio(s, st), out,
+                                   self._open_file)
+            window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            window.destroyed.connect(lambda: setattr(self, "_studio_window", None))
+            self._studio_window = window
+            window.show()
+
+        self._after_stage = show
 
     def _on_drawing_made(self, result) -> None:
         entry = getattr(self, "_drawing_entry", None) or {}

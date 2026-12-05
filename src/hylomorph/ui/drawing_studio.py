@@ -1,0 +1,386 @@
+"""Drawing Studio: the model drawn as an elevation or in perspective, its
+layers (photo, shadows, outline, structure, ornament, surface lines) and
+its recognised parts each shown, faded or hidden, the light moved live."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QGraphicsScene,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from hylomorph.reconstruction import drawing_studio as ds
+from hylomorph.ui.maps import _ZoomView
+
+LAYERS = (("photo", "Photo"), ("shadows", "Shadows"), ("outline", "Outline"), ("structure", "Structure"),
+          ("ornament", "Ornament"), ("surface", "Surface lines"))
+PREVIEW_STEP = 3  # shadows traced on every 3rd pixel while the light moves
+
+
+def _slider(lo: int, hi: int, value: int) -> QSlider:
+    s = QSlider(Qt.Orientation.Horizontal)
+    s.setRange(lo, hi)
+    s.setValue(value)
+    return s
+
+
+def _qimage(rgb: np.ndarray) -> QImage:
+    rgb = np.ascontiguousarray(rgb)
+    h, w = rgb.shape[:2]
+    return QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+
+
+class DrawingStudio(QDialog):
+    """`rebuild(settings, studio)` asks the main window to draw again
+    from another view or projection (a background stage) and to call
+    `set_studio` with the result."""
+
+    def __init__(self, parent: QWidget, studio: ds.Studio, title: str,
+                 rebuild: Callable[[ds.StudioSettings, ds.Studio], None], out_dir: Path,
+                 on_reveal: Callable[[Path], None] | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Drawing Studio — {title}")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        self.resize(1500, 900)
+        self.rebuild, self.out_dir, self.on_reveal = rebuild, out_dir, on_reveal
+        self.look = ds.Look()
+        self._inks: dict = {}
+        self._fit_next = True
+
+        self.scene = QGraphicsScene(self)
+        self.view = _ZoomView(self.scene)
+        self.item = self.scene.addPixmap(QPixmap())
+        self.item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+
+        panel = QWidget()
+        side = QVBoxLayout(panel)
+        side.addWidget(self._view_box())
+        side.addWidget(self._light_box())
+        side.addWidget(self._layers_box())
+        self.parts_box = QGroupBox("Parts")
+        self.parts_layout = QVBoxLayout(self.parts_box)
+        side.addWidget(self.parts_box)
+        side.addStretch(1)
+        buttons = QHBoxLayout()
+        fit = QPushButton("Fit")
+        fit.clicked.connect(self.fit)
+        save = QPushButton("Save…")
+        save.setToolTip("drawing.png as shown, each layer as a PNG, the lines as SVG and DXF (true scale "
+                        "for an orthographic view)")
+        save.clicked.connect(self.save)
+        buttons.addWidget(fit)
+        buttons.addWidget(save)
+        side.addLayout(buttons)
+        scroll = QScrollArea()
+        scroll.setWidget(panel)
+        scroll.setWidgetResizable(True)
+        scroll.setMinimumWidth(380)
+
+        split = QSplitter()
+        split.addWidget(self.view)
+        split.addWidget(scroll)
+        split.setStretchFactor(0, 1)
+        layout = QVBoxLayout(self)
+        layout.addWidget(split)
+
+        self._light_timer = QTimer(self)
+        self._light_timer.setSingleShot(True)
+        self._light_timer.setInterval(350)
+        self._light_timer.timeout.connect(lambda: self._relight(1))
+        self.set_studio(studio)
+
+    # ---------------------------------------------------------------- panels
+
+    def _view_box(self) -> QGroupBox:
+        box = QGroupBox("View")
+        form = QFormLayout(box)
+        self.view_combo = QComboBox()
+        self.view_combo.addItem("Front: square to the façade", "Front")
+        self.view_combo.addItem("As in the viewport", "Current")
+        self.projection = QComboBox()
+        self.projection.addItem("Orthographic (elevation)", "orthographic")
+        self.projection.addItem("Perspective (vanishing point)", "perspective")
+        self.fov = _slider(10, 90, 40)
+        self.fov.setToolTip("Field of view: wider brings the eye nearer and the vanishing stronger")
+        self.vp_x = _slider(-100, 100, 0)
+        self.vp_y = _slider(-100, 100, 0)
+        for s in (self.vp_x, self.vp_y):
+            s.setToolTip("Where the eye stands before the façade: where lines going away meet")
+        self.size_combo = QComboBox()
+        for px in (1600, 2400, 3200, 4800):
+            self.size_combo.addItem(f"{px} px", px)
+        self.detail = QComboBox()
+        from hylomorph.reconstruction.drawing import DETAIL_LEVELS
+
+        self.detail.addItems(list(DETAIL_LEVELS))
+        redraw = QPushButton("Draw again")
+        redraw.setToolTip("See the model again from this view (a few seconds; the layers are recomputed)")
+        redraw.clicked.connect(self._redraw)
+        self.projection.currentIndexChanged.connect(self._perspective_controls)
+        self.view_combo.currentIndexChanged.connect(self._perspective_controls)
+        form.addRow("From:", self.view_combo)
+        form.addRow("Projection:", self.projection)
+        form.addRow("Field of view:", self.fov)
+        form.addRow("Vanishing point ←→:", self.vp_x)
+        form.addRow("Vanishing point ↓↑:", self.vp_y)
+        form.addRow("Size:", self.size_combo)
+        form.addRow("Surface detail:", self.detail)
+        form.addRow(redraw)
+        self._perspective_controls()
+        return box
+
+    def _perspective_controls(self) -> None:
+        free = self.projection.currentData() == "perspective" and self.view_combo.currentData() == "Front"
+        for w in (self.fov, self.vp_x, self.vp_y):
+            w.setEnabled(free)
+
+    def _light_box(self) -> QGroupBox:
+        box = QGroupBox("Light")
+        form = QFormLayout(box)
+        self.light_angle = _slider(0, 359, int(ds.DEFAULT_LIGHT_ANGLE))
+        self.light_angle.setToolTip("Where the light comes from in the picture: 0 right, 90 above, "
+                                    "135 upper left (the convention), 180 left")
+        self.light_elev = _slider(5, 85, round(ds.DEFAULT_LIGHT_ELEVATION))
+        self.light_elev.setToolTip("How far the light comes from in front: low = long shadows")
+        self.light_label = QLabel()
+        classic = QPushButton("Classic 45°")
+        classic.setToolTip("From the upper left along a cube's diagonal: every shadow as long as the depth "
+                           "that casts it")
+        classic.clicked.connect(self._classic_light)
+        for s in (self.light_angle, self.light_elev):
+            s.valueChanged.connect(self._light_moved)
+        form.addRow("From:", self.light_angle)
+        form.addRow("Height:", self.light_elev)
+        form.addRow(self.light_label, classic)
+        return box
+
+    def _layers_box(self) -> QGroupBox:
+        box = QGroupBox("Layers")
+        form = QFormLayout(box)
+        self.layer_widgets = {}
+        for key, name in LAYERS:
+            check = QCheckBox(name)
+            value = getattr(self.look, key)
+            check.setChecked(value > 0)
+            slider = _slider(0, 100, round((value if value > 0 else 1.0) * 100))
+            check.toggled.connect(self._look_changed)
+            slider.valueChanged.connect(self._look_changed)
+            self.layer_widgets[key] = (check, slider)
+            form.addRow(check, slider)
+        self.sepia = QCheckBox("Ornament in sepia")
+        self.sepia.setChecked(self.look.sepia_ornament)
+        self.sepia.toggled.connect(self._look_changed)
+        self.show_parts = QCheckBox("Show the parts found")
+        self.show_parts.toggled.connect(self._refresh)
+        self.widths = {}
+        for key, label in (("structure", "Structure width"), ("ornament", "Ornament width")):
+            s = _slider(1, 8, 3 if key == "structure" else 1)
+            s.valueChanged.connect(self._widths_changed)
+            self.widths[key] = s
+            form.addRow(label + ":", s)
+        form.addRow(self.sepia)
+        form.addRow(self.show_parts)
+        return box
+
+    def _fill_parts(self) -> None:
+        while self.parts_layout.count():
+            w = self.parts_layout.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        found = self.studio.layers.elements
+        self.part_widgets = {}
+        if found is None or not found.elements:
+            from hylomorph import ai
+
+            self.parts_layout.addWidget(QLabel("No parts recognised" if ai.is_available() else ai.missing_reason()))
+            return
+        from hylomorph.reconstruction import parts as el
+
+        names = {}
+        for e in found.elements:
+            names.setdefault(e.name, []).append(e)
+        self.parts_layout.addWidget(QLabel("<small>What the AI recognised: fade or hide a part; pick another "
+                                           "name if it is wrong.</small>"))
+        for kind in el.KINDS:
+            rows = [(n, es) for n, es in names.items() if es[0].kind == kind]
+            if not rows:
+                continue
+            self.parts_layout.addWidget(QLabel(f"<b>{el.KIND_NAMES[kind]}</b>"))
+            for name, es in sorted(rows, key=lambda r: -sum(e.area for e in r[1])):
+                row = QWidget()
+                h = QHBoxLayout(row)
+                h.setContentsMargins(0, 0, 0, 0)
+                check = QCheckBox(f"{name} ({100 * sum(e.area for e in es):.0f}%)")
+                check.setChecked(self.look.elements.get(name, 1.0) > 0)
+                slider = _slider(0, 100, int(100 * (self.look.elements.get(name, 1.0) or 1.0)))
+                slider.setMaximumWidth(110)
+                rename = QComboBox()
+                rename.addItem("Rename…", None)
+                for other, _k, _p in el.VOCABULARY:
+                    if other != name:
+                        rename.addItem(other, other)
+                rename.setMaximumWidth(110)
+                rename.activated.connect(lambda _i, n=name, c=rename: self._rename(n, c.currentData()))
+                check.toggled.connect(self._parts_changed)
+                slider.valueChanged.connect(self._parts_changed)
+                h.addWidget(check, 1)
+                h.addWidget(slider)
+                h.addWidget(rename)
+                self.parts_layout.addWidget(row)
+                self.part_widgets[name] = (check, slider)
+
+    # ---------------------------------------------------------------- state
+
+    def set_studio(self, studio: ds.Studio) -> None:
+        self.studio = studio
+        s = studio.layers.settings
+        for combo, value in ((self.view_combo, s.view), (self.projection, s.projection),
+                             (self.size_combo, s.long_side)):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(max(0, combo.findData(value)))
+            combo.blockSignals(False)
+        self.detail.setCurrentText(s.detail)
+        self.fov.setValue(int(s.fov))
+        self.vp_x.setValue(int(s.vanishing[0] * 100))
+        self.vp_y.setValue(int(s.vanishing[1] * 100))
+        self._perspective_controls()
+        self._inks = {}
+        self._fit_next = True
+        self._fill_parts()
+        self._show_light_label()
+        self._refresh()
+
+    def _settings(self) -> ds.StudioSettings:
+        return replace(self.studio.layers.settings, view=self.view_combo.currentData(),
+                       projection=self.projection.currentData(), fov=float(self.fov.value()),
+                       vanishing=(self.vp_x.value() / 100, self.vp_y.value() / 100),
+                       long_side=int(self.size_combo.currentData()), detail=self.detail.currentText(),
+                       structure_px=self.widths["structure"].value(), ornament_px=self.widths["ornament"].value())
+
+    def _redraw(self) -> None:
+        self.rebuild(self._settings(), self.studio)
+
+    def _look_changed(self) -> None:
+        for key, (check, slider) in self.layer_widgets.items():
+            setattr(self.look, key, slider.value() / 100 if check.isChecked() else 0.0)
+        self.look.sepia_ornament = self.sepia.isChecked()
+        self._refresh()
+
+    def _parts_changed(self) -> None:
+        self.look.elements = {name: (slider.value() / 100 if check.isChecked() else 0.0)
+                              for name, (check, slider) in self.part_widgets.items()}
+        hidden = {n for n, v in self.look.elements.items() if v == 0}
+        if hidden != getattr(self, "_hidden", set()):
+            self._hidden = hidden
+            self.studio.layers.outline_shown(self.look.elements)
+            self._inks.pop("outline", None)
+        self._refresh()
+
+    def _rename(self, old: str, new: str | None) -> None:
+        if not new:
+            return
+        from hylomorph.reconstruction import parts as el
+
+        kind = next(k for n, k, _p in el.VOCABULARY if n == new)
+        for e in self.studio.layers.elements.elements:
+            if e.name == old:
+                e.name, e.kind = new, kind
+        self.look.elements.pop(old, None)
+        self._fill_parts()
+        self._parts_changed()
+
+    def _widths_changed(self) -> None:
+        self.studio.layers.settings.structure_px = self.widths["structure"].value()
+        self.studio.layers.settings.ornament_px = self.widths["ornament"].value()
+        self._inks = {}
+        self._refresh()
+
+    def _classic_light(self) -> None:
+        for s, v in ((self.light_angle, ds.DEFAULT_LIGHT_ANGLE), (self.light_elev, ds.DEFAULT_LIGHT_ELEVATION)):
+            s.blockSignals(True)
+            s.setValue(round(v))
+            s.blockSignals(False)
+        self._relight(1, (ds.DEFAULT_LIGHT_ANGLE, ds.DEFAULT_LIGHT_ELEVATION))
+
+    def _light_moved(self) -> None:
+        self._relight(PREVIEW_STEP)
+        self._light_timer.start()
+
+    def _relight(self, step: int, angles: tuple | None = None) -> None:
+        angle, elev = angles or (float(self.light_angle.value()), float(self.light_elev.value()))
+        self.studio.relight(angle, elev, step)
+        self._show_light_label()
+        self._refresh()
+
+    def _show_light_label(self) -> None:
+        a, e = self.studio.light_angles
+        self.light_label.setText(f"{a:.0f}°, {e:.0f}° high")
+
+    def _refresh(self) -> None:
+        layers = self.studio.layers
+        for k in ds.LINE_LAYERS:
+            if k not in self._inks:
+                self._inks[k] = layers.ink(k)
+        rgb = ds.compose(layers, self.studio.darkness, self.look, self._inks)
+        if self.show_parts.isChecked() and layers.elements is not None:
+            rgb = self._tint_parts(rgb)
+        self.item.setPixmap(QPixmap.fromImage(_qimage(rgb)))
+        self.scene.setSceneRect(self.item.boundingRect())
+        if self._fit_next:
+            self._fit_next = False
+            QTimer.singleShot(0, self.fit)
+
+    def _tint_parts(self, rgb: np.ndarray) -> np.ndarray:
+        import cv2
+
+        found = self.studio.layers.elements
+        rng = np.random.default_rng(7)
+        palette = rng.integers(60, 230, size=(len(found.elements) + 1, 3)).astype(np.float32)
+        labels = found.labels
+        tint = palette[np.where(labels >= 0, labels, len(found.elements))]
+        out = np.where((labels >= 0)[..., None], rgb * 0.55 + tint * 0.45, rgb).astype(np.uint8)
+        scale = max(rgb.shape[:2]) / 2000
+        for e in found.elements:
+            if e.area < 0.004:
+                continue
+            ys, xs = np.nonzero(labels == e.id)
+            x, y = int(np.median(xs)), int(np.median(ys))
+            cv2.putText(out, e.name, (x - int(40 * scale), y), cv2.FONT_HERSHEY_SIMPLEX, 0.9 * scale, (0, 0, 0),
+                        max(1, int(2 * scale)), cv2.LINE_AA)
+        return out
+
+    def fit(self) -> None:
+        self.view.fitInView(self.item, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def save(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Save the drawing in", str(self.out_dir.parent))
+        if not folder:
+            return
+        out = Path(folder) / self.out_dir.name
+        if self.studio.light_angles != (float(self.light_angle.value()), float(self.light_elev.value())) \
+                or self._light_timer.isActive():
+            self._light_timer.stop()
+            self._relight(1)
+        ds.save(self.studio.layers, self.studio.darkness, self.look, out, self.studio.light_angles)
+        if self.on_reveal is not None:
+            self.on_reveal(out)
