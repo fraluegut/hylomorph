@@ -31,6 +31,7 @@ CANDIDATE_GLOBS = (
     "maps/*/dem_*",
     "maps/*/ortho_*",
     "maps/*/orthomosaics/*",
+    "sparse/*/align_*/drawings/*",
     "photo_sets/*/*",
 )
 

@@ -206,7 +206,10 @@ class MainWindow(QMainWindow):
         self.viewport.paint_finished.connect(self._on_paint_finished)
         self.viewport.measured.connect(self._on_measured)
         self.viewport.model_transform_changed.connect(self._on_model_transform_changed)
-        self.setCentralWidget(self.viewport)
+        from hylomorph.ui.documents import DocumentTabs
+
+        self.documents = DocumentTabs(self.viewport)
+        self.setCentralWidget(self.documents)
 
         self.workspace_panel = WorkspacePanel()
         self.properties_panel = PropertiesPanel()
@@ -356,6 +359,10 @@ class MainWindow(QMainWindow):
         self.workspace_panel.chunk_rename_requested.connect(self._rename_chunk)
         self.workspace_panel.chunk_duplicate_requested.connect(self._duplicate_chunk)
         self.workspace_panel.chunk_remove_requested.connect(self._remove_chunk)
+        self.workspace_panel.image_activated.connect(self._show_photo_mask)
+        self.workspace_panel.document_requested.connect(self._open_document)
+        self.workspace_panel.drawing_rename_requested.connect(self._rename_kept_drawing)
+        self.workspace_panel.drawing_remove_requested.connect(self._remove_kept_drawing)
         panel = self.materials_panel
         panel.detect_requested.connect(self._detect_materials)
         panel.classify_requested.connect(self._reclassify_materials)
@@ -1208,6 +1215,7 @@ class MainWindow(QMainWindow):
                 return
 
     def _new_project(self) -> None:
+        self.documents.close_all()
         self.project = Project.new()
         self._refresh_all()
         self._update_history_actions()
@@ -1217,6 +1225,7 @@ class MainWindow(QMainWindow):
         """Startup default: a fresh project preloaded with the bundled demo
         photo set, so the app shows real, working import/EXIF/viewport
         behaviour immediately instead of an empty shell."""
+        self.documents.close_all()
         self.project = Project.new("Handled Object (sample)")
         samples = sample_photo_paths()
         if samples:
@@ -1265,6 +1274,7 @@ class MainWindow(QMainWindow):
 
     def _on_project_opened(self, opened: open_project.OpenedProject) -> None:
         path = self._opening_path
+        self.documents.close_all()  # a studio saves itself as it closes
         self.project = opened.project
         self._result_cache.clear()
         self._result_cache.update(opened.results)
@@ -2750,28 +2760,25 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
         area.setWidget(inner)
         layout.addWidget(area, 1)
-        dialog.resize(1060, 720)
-        dialog.show()
+        self.documents.open(f"masks:{chunk.id}", dialog, "Masks")
 
     def _show_photo_mask(self, image_id: str) -> None:
-        chunk = self.project.active_chunk if self.project else None
-        if chunk is None or image_id not in chunk.images:
+        """A photo (its mask shaded, if any) in a tab."""
+        chunks = list(self.project.manifest.chunks.values()) if self.project else []
+        chunk = next((c for c in chunks if image_id in c.images), None)
+        if chunk is None:
             return
         image = chunk.images[image_id]
         keep = masks.load_mask(chunk.masks_dir, image_id)
         try:
-            rgb = masks.preview(image.path, keep, 1000)
+            rgb = masks.preview(image.path, keep, 3000)
         except OSError:
             return
-        dialog = QDialog(self)
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowTitle(image.name + (f" — {100 * keep.mean():.0f}% kept" if keep is not None else " — no mask"))
-        layout = QVBoxLayout(dialog)
-        label = QLabel()
-        label.setPixmap(QPixmap.fromImage(QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1],
-                                                 QImage.Format.Format_RGB888).copy()))
-        layout.addWidget(label)
-        dialog.show()
+        from hylomorph.ui.documents import ImagePage
+
+        caption = f"{image.name} ({image.width} × {image.height})" + (
+            f" — mask: {100 * keep.mean():.0f}% kept (shaded = left out)" if keep is not None else "")
+        self.documents.open(f"photo:{chunk.id}:{image_id}", ImagePage(rgb, caption), image.name, str(image.path))
 
     # -------------------------------------------------------------- precision
 
@@ -5703,8 +5710,7 @@ class MainWindow(QMainWindow):
             return
         if self._orthos_dialog is not None:
             self._orthos_dialog.set_entries(self._ortho_entries(chunk))
-            self._orthos_dialog.raise_()
-            self._orthos_dialog.activateWindow()
+            self.documents.setCurrentWidget(self._orthos_dialog)
             return
         dialog = maps.OrthomosaicsDialog(
             self, self._ortho_entries(chunk), self._open_orthomosaic, self._export_orthomosaic,
@@ -5713,7 +5719,7 @@ class MainWindow(QMainWindow):
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.destroyed.connect(lambda *_a: setattr(self, "_orthos_dialog", None))
         self._orthos_dialog = dialog
-        dialog.show()
+        self.documents.open(f"orthos:{chunk.id}", dialog, "Orthomosaics")
 
     def _technical_drawing(self, entry: dict | None = None) -> None:
         """Lines and 45° shadows of an orthomosaic (the one given, the one
@@ -5771,10 +5777,7 @@ class MainWindow(QMainWindow):
         title = "Drawing Studio"
         if chunk is None:
             return
-        texture_dir = Path(chunk.texture_dir) if chunk.texture_dir else None
-        if texture_dir is not None and not (texture_dir / "viewport.npz").is_file():
-            texture_dir = None
-        mesh = Path(chunk.mesh_path) if chunk.mesh_path and Path(chunk.mesh_path).is_file() else None
+        texture_dir, mesh = self._studio_sources(chunk)
         if texture_dir is None and mesh is None:
             self._notice(title, "Build a model first (Build Model; Build Texture gives the drawing its photo and "
                                 "lets the AI recognise the parts). Then turn the view toward what to draw.")
@@ -5788,25 +5791,48 @@ class MainWindow(QMainWindow):
             estimate=("drawing_studio", 12.0 + 25.0 * (settings.long_side / 2400) ** 2),
         )
 
+    @staticmethod
+    def _studio_sources(chunk) -> tuple[Path | None, Path | None]:
+        """(textured model folder, mesh) a studio draws from."""
+        texture_dir = Path(chunk.texture_dir) if chunk.texture_dir else None
+        if texture_dir is not None and not (texture_dir / "viewport.npz").is_file():
+            texture_dir = None
+        mesh = Path(chunk.mesh_path) if chunk.mesh_path and Path(chunk.mesh_path).is_file() else None
+        return texture_dir, mesh
+
+    def _studio_page_of(self, studio):
+        """The open studio tab showing `studio`."""
+        from hylomorph.ui.drawing_studio import DrawingStudio
+
+        for i in range(self.documents.count()):
+            page = self.documents.widget(i)
+            if isinstance(page, DrawingStudio) and page.studio is studio:
+                return page
+        return None
+
     def _on_studio_ready(self, studio) -> None:
         def show() -> None:
-            from hylomorph.ui.drawing_studio import DrawingStudio
-
-            window = getattr(self, "_studio_window", None)
-            if window is not None and self._studio_target is not None and window.isVisible():
-                window.set_studio(studio)
-                window.raise_()
+            target = self._studio_target
+            page = self._studio_page_of(target) if target is not None else None
+            if page is not None:  # drawn again from another view: the same studio, its tab
+                page.set_studio(studio)
+                self.documents.setCurrentWidget(page)
                 return
             chunk = self.project.active_chunk
             out = Path(chunk.alignment_dir or self.project.processing_dir) / "drawings" / self._version_name("studio")
-            window = DrawingStudio(self, studio, chunk.name, lambda s, st: self._drawing_studio(s, st), out,
-                                   self._open_file, self._find_studio_shapes)
-            window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            window.destroyed.connect(lambda: setattr(self, "_studio_window", None))
-            self._studio_window = window
-            window.show()
+            entry = self._keep_drawing("studio", "Drawing Studio", out)
+            self._show_studio(studio, out, entry["name"])
 
         self._after_stage = show
+
+    def _show_studio(self, studio, folder: Path, name: str, look=None) -> None:
+        from hylomorph.ui.drawing_studio import DrawingStudio
+
+        chunk = self.project.active_chunk
+        page = DrawingStudio(self, studio, chunk.name, lambda s, st: self._drawing_studio(s, st), folder,
+                             self._open_file, self._find_studio_shapes, open_tab=self.documents.open, look=look)
+        page.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.documents.open(f"studio:{folder}", page, name, str(folder))
 
     def _find_studio_shapes(self, studio) -> None:
         """Closed shapes of the studio's view (SAM 2), shown when found."""
@@ -5814,10 +5840,10 @@ class MainWindow(QMainWindow):
 
         def done(shapes) -> None:
             def show() -> None:
-                window = getattr(self, "_studio_window", None)
-                if window is not None and window.studio is studio:
-                    window.set_shapes(shapes)
-                    window.raise_()
+                page = self._studio_page_of(studio)
+                if page is not None:
+                    page.set_shapes(shapes)
+                    self.documents.setCurrentWidget(page)
 
             self._after_stage = show
 
@@ -5829,12 +5855,132 @@ class MainWindow(QMainWindow):
         entry = getattr(self, "_drawing_entry", None) or {}
         logger.info("Technical drawing: %s × %s px, depth from the %s, in %s", result.width, result.height,
                     result.counts.get("depth_from"), result.out_dir)
-        self._after_stage = lambda: self._show_drawing(result.out_dir, entry.get("name", "Orthomosaic"))
+        name = f"Drawing of {entry.get('name', 'the orthomosaic')}"
+        self._keep_drawing("drawing", name, Path(result.out_dir), entry.get("id"))
+        self._after_stage = lambda: self._show_drawing(result.out_dir, name)
 
     def _show_drawing(self, folder: Path, title: str) -> None:
+        if self.documents.focus(f"drawing:{folder}") is not None:
+            return
         viewer = maps.DrawingViewer(self, folder, title, self._open_file)
         viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        viewer.show()
+        self.documents.open(f"drawing:{folder}", viewer, title, str(folder))
+
+    # ------------------------------------------------------------ drawings kept
+
+    def _keep_drawing(self, kind: str, name: str, folder: Path, source: str | None = None) -> dict:
+        """Record a drawing in the active chunk (shown in the workspace)."""
+        import uuid
+
+        chunk = self.project.active_chunk
+        for e in chunk.drawings:
+            if e["path"] == str(folder):
+                return e
+        taken = {e["name"] for e in chunk.drawings}
+        base, k = name, 2
+        while name in taken:
+            name, k = f"{base} ({k})", k + 1
+        entry = {"id": uuid.uuid4().hex[:8], "kind": kind, "name": name, "path": str(folder),
+                 "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "source": source}
+        chunk.drawings = [*chunk.drawings, entry]
+        self._commit(f"Keep {name}")
+        self.workspace_panel.refresh(self.project)
+        return entry
+
+    def _drawing_entry_of(self, chunk, drawing_id: str) -> dict | None:
+        return next((e for e in chunk.drawings if e["id"] == drawing_id), None)
+
+    def _open_kept_drawing(self, chunk_id: str, drawing_id: str) -> None:
+        chunk = self.project.manifest.chunks.get(chunk_id) if self.project else None
+        entry = self._drawing_entry_of(chunk, drawing_id) if chunk is not None else None
+        if entry is None:
+            return
+        folder = Path(entry["path"])
+        if entry["kind"] == "drawing":
+            if not folder.is_dir():
+                QMessageBox.warning(self, entry["name"], f"Its files are gone: {folder}")
+                return
+            self._show_drawing(folder, entry["name"])
+            return
+        if self.documents.focus(f"studio:{folder}") is not None:
+            return
+        from hylomorph.reconstruction import studio_session
+
+        if not studio_session.exists(folder):
+            QMessageBox.warning(self, entry["name"], f"Its saved session is gone: {folder}")
+            return
+        if chunk.id != self.project.manifest.active_chunk_id:
+            self._activate_chunk(chunk.id)
+        texture_dir, mesh = self._studio_sources(chunk)
+        self._studio_target = None
+        self._studio_reopen = entry
+        self._run_stage(f"Opening {entry['name']}", studio_session.open_saved, (folder, texture_dir, mesh),
+                        self._on_saved_studio_ready, estimate=("studio_open", 8.0))
+
+    def _on_saved_studio_ready(self, result) -> None:
+        studio, look = result
+        entry = self._studio_reopen
+        self._after_stage = lambda: self._show_studio(studio, Path(entry["path"]), entry["name"], look)
+
+    def _rename_kept_drawing(self, chunk_id: str, drawing_id: str) -> None:
+        chunk = self.project.manifest.chunks.get(chunk_id) if self.project else None
+        entry = self._drawing_entry_of(chunk, drawing_id) if chunk is not None else None
+        if entry is None:
+            return
+        name, ok = QInputDialog.getText(self, "Rename", "Name:", text=entry["name"])
+        name = name.strip()
+        if not ok or not name or name == entry["name"]:
+            return
+        chunk.drawings = [dict(e, name=name) if e["id"] == drawing_id else e for e in chunk.drawings]
+        self._commit(f"Rename {entry['name']} to {name}")
+        self.workspace_panel.refresh(self.project)
+        key = ("studio:" if entry["kind"] == "studio" else "drawing:") + entry["path"]
+        page = self.documents.find(key)
+        if page is not None:
+            self.documents.retitle(page, name)
+
+    def _remove_kept_drawing(self, chunk_id: str, drawing_id: str) -> None:
+        chunk = self.project.manifest.chunks.get(chunk_id) if self.project else None
+        entry = self._drawing_entry_of(chunk, drawing_id) if chunk is not None else None
+        if entry is None:
+            return
+        answer = QMessageBox.question(self, "Remove drawing",
+                                      f"Remove “{entry['name']}” from the chunk? (Undo brings it back.)")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        key = ("studio:" if entry["kind"] == "studio" else "drawing:") + entry["path"]
+        page = self.documents.find(key)
+        if page is not None:
+            self.documents.close_tab(self.documents.indexOf(page))
+        chunk.drawings = [e for e in chunk.drawings if e["id"] != drawing_id]
+        self._commit(f"Remove {entry['name']}")
+        self.workspace_panel.refresh(self.project)
+
+    def _open_document(self, chunk_id: str, kind: str, ident: str) -> None:
+        """A document of a chunk, from the workspace, in a tab."""
+        if self.project is None or chunk_id not in self.project.manifest.chunks:
+            return
+        if kind in ("studio", "drawing"):
+            self._open_kept_drawing(chunk_id, ident)
+            return
+        if chunk_id != self.project.manifest.active_chunk_id:
+            self._activate_chunk(chunk_id)
+        if kind == "ortho":
+            self._open_kept_ortho(chunk_id, ident)
+        elif kind == "orthos":
+            self._show_orthomosaics()
+        elif kind == "map":
+            self._show_map()
+
+    def _open_kept_ortho(self, chunk_id: str, ortho_id: str) -> None:
+        chunk = self.project.manifest.chunks.get(chunk_id) if self.project else None
+        if chunk is None:
+            return
+        if chunk.id != self.project.manifest.active_chunk_id:
+            self._activate_chunk(chunk.id)
+        entry = next((e for e in self._ortho_entries(chunk) if e["id"] == ortho_id), None)
+        if entry is not None:
+            self._open_orthomosaic(entry)
 
     def _open_orthomosaic(self, entry: dict) -> None:
         path = Path(entry["path"])
@@ -5843,9 +5989,12 @@ class MainWindow(QMainWindow):
             return
         chunk = self.project.active_chunk if self.project else None
         dem_dir = self._map_dir(chunk, "dem") if entry.get("view", "Top") == "Top" else None
+        if self.documents.focus(f"ortho:{path}") is not None:
+            return
         viewer = maps.MapViewer(self, dem_dir, path, pick_folder, chunk.name if chunk else "map")
         viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        viewer.show()
+        viewer.open_tab = self.documents.open
+        self.documents.open(f"ortho:{path}", viewer, entry.get("name", "Orthomosaic"), str(path))
 
     def _export_orthomosaic(self, entry: dict) -> None:
         chunk = self.project.active_chunk if self.project else None
@@ -5869,6 +6018,7 @@ class MainWindow(QMainWindow):
             return
         chunk.orthomosaics = [dict(e, name=name) if e["id"] == entry["id"] else e for e in self._ortho_entries(chunk)]
         self._commit(f"Rename orthomosaic to {name}")
+        self.workspace_panel.refresh(self.project)
         if self._orthos_dialog is not None:
             self._orthos_dialog.set_entries(self._ortho_entries(chunk))
 
@@ -5885,6 +6035,10 @@ class MainWindow(QMainWindow):
         if chunk.ortho_path == entry["path"]:
             chunk.ortho_path = rest[-1]["path"] if rest else None
         self._commit(f"Delete orthomosaic {entry['name']}")
+        self.workspace_panel.refresh(self.project)
+        page = self.documents.find(f"ortho:{entry['path']}")
+        if page is not None:
+            self.documents.close_tab(self.documents.indexOf(page))
         self._update_action_states()
         if self._orthos_dialog is not None:
             self._orthos_dialog.set_entries(self._ortho_entries(chunk))
@@ -5895,9 +6049,12 @@ class MainWindow(QMainWindow):
         if dem_dir is None and ortho_dir is None:
             QMessageBox.information(self, "Map", "Build a DEM (Workflow > Build DEM) first.")
             return
+        if self.documents.focus(f"map:{chunk.id}") is not None:
+            return
         viewer = maps.MapViewer(self, dem_dir, ortho_dir, pick_folder, chunk.name)
         viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        viewer.show()
+        viewer.open_tab = self.documents.open
+        self.documents.open(f"map:{chunk.id}", viewer, "Map (DEM)")
 
     def _export_map(self, kind: str) -> None:
         chunk = self.project.active_chunk if self.project else None

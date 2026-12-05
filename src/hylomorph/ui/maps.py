@@ -432,6 +432,9 @@ class _MapView(QGraphicsView):
 class MapViewer(QDialog):
     """Orthomosaic and DEM in a 2D, top-down view, in map coordinates."""
 
+    #: (key, widget, title): show a window in the main window's tabs.
+    open_tab = None
+
     def __init__(self, parent: QWidget, dem_dir: Path | None, ortho_dir: Path | None,
                  pick_folder=None, export_name: str = "map") -> None:
         super().__init__(parent)
@@ -606,7 +609,15 @@ class MapViewer(QDialog):
                 return
             window = measure_tools.VolumeDialog(self, self.dem, self.dem_info, points, units, self._save_text)
         self._tool_windows.append(window)
-        window.show()
+        self._show_tool(window, f"tool:{id(window)}", window.windowTitle() or ("Profile" if mode == "line" else "Volume"))
+
+    def _show_tool(self, window, key: str, title: str) -> None:
+        """A measuring window: in a tab of the main window when it has
+        them (`open_tab`), else on its own."""
+        if self.open_tab is not None:
+            self.open_tab(key, window, title)
+        else:
+            window.show()
 
     def _contours(self) -> None:
         from hylomorph.ui import measure_tools
@@ -616,7 +627,7 @@ class MapViewer(QDialog):
                                               self.frame.epsg if self.frame else None, self.drawing.show_contours,
                                               self._export)
         self._tool_windows.append(window)
-        window.show()
+        self._show_tool(window, f"contours:{id(self)}", "Contours")
 
     def _readout(self, point: QPointF) -> None:
         if self.frame is None or (self.drawing is not None and self.drawing.mode and self.drawing.points):

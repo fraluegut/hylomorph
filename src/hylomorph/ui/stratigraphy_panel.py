@@ -49,9 +49,12 @@ class StratigraphyPanel(QGroupBox):
     a unit is picked (None: none)."""
 
     def __init__(self, group: Callable[[], None], changed: Callable[[], None],
-                 picked: Callable[[int | None], None]) -> None:
+                 picked: Callable[[int | None], None], open_tab: Callable | None = None) -> None:
+        """`open_tab(key, widget, title)`: show the Harris matrix in a
+        tab of the main window (else in a window of its own)."""
         super().__init__("Stratigraphy (standing walls)")
         self.group, self.changed, self.picked = group, changed, picked
+        self.open_tab = open_tab
         self.strat: su.Stratigraphy | None = None
         self.matrix_window: HarrisMatrix | None = None
         self._busy = False
@@ -249,6 +252,7 @@ class StratigraphyPanel(QGroupBox):
             return
         self.strat.unit(n).description = self.description.text().strip() or self.strat.unit(n).description
         self.units.currentItem().setText(f"{n} · {self.strat.unit(n).description}")
+        self.changed()  # kept with the studio
 
     def _merge(self) -> None:
         n, into = self.current(), self.merge_into.currentData()
@@ -313,8 +317,11 @@ class StratigraphyPanel(QGroupBox):
             self.matrix_window = HarrisMatrix(self.window(), self.pick)
             self.matrix_window.destroyed.connect(lambda: setattr(self, "matrix_window", None))
         self.matrix_window.set_strat(self.strat, self.current())
-        self.matrix_window.show()
-        self.matrix_window.raise_()
+        if self.open_tab is not None:
+            self.open_tab(f"harris:{id(self)}", self.matrix_window, "Harris matrix")
+        else:
+            self.matrix_window.show()
+            self.matrix_window.raise_()
 
 
 class _Box(QGraphicsRectItem):

@@ -45,6 +45,23 @@ class _PickView(_ZoomView):
         super().__init__(scene)
         self.clicked = clicked
         self._pressed = None
+        #: Fit the drawing whenever the view is resized, until the user
+        #: zooms or pans (a tab is laid out after the drawing is set).
+        self.auto_fit = True
+
+    def fit(self) -> None:
+        items = self.scene().items()
+        if items:
+            self.fitInView(items[-1], Qt.AspectRatioMode.KeepAspectRatio)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.auto_fit:
+            self.fit()
+
+    def wheelEvent(self, event) -> None:
+        self.auto_fit = False
+        super().wheelEvent(event)
 
     def mousePressEvent(self, event) -> None:
         self._pressed = event.position()
@@ -55,7 +72,11 @@ class _PickView(_ZoomView):
         if self._pressed is not None and (event.position() - self._pressed).manhattanLength() < 4:
             at = self.mapToScene(event.position().toPoint())
             self.clicked(at.x(), at.y())
+        elif self._pressed is not None:
+            self.auto_fit = False  # panned
         self._pressed = None
+
+
 PREVIEW_STEP = 3  # shadows traced on every 3rd pixel while the light moves
 
 
@@ -80,14 +101,24 @@ class DrawingStudio(QDialog):
     def __init__(self, parent: QWidget, studio: ds.Studio, title: str,
                  rebuild: Callable[[ds.StudioSettings, ds.Studio], None], out_dir: Path,
                  on_reveal: Callable[[Path], None] | None = None,
-                 find_shapes: Callable[[ds.Studio], None] | None = None) -> None:
+                 find_shapes: Callable[[ds.Studio], None] | None = None,
+                 open_tab: Callable | None = None, look: ds.Look | None = None) -> None:
+        """`out_dir`: the studio's folder in the project, where it keeps
+        itself (saved a moment after each change, and when closed);
+        `open_tab(key, widget, title)` shows a window in the main window's
+        tabs; `look`: how it was left."""
         super().__init__(parent)
         self.setWindowTitle(f"Drawing Studio — {title}")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.resize(1500, 900)
         self.rebuild, self.out_dir, self.on_reveal = rebuild, out_dir, on_reveal
         self.find_shapes = find_shapes
-        self.look = ds.Look()
+        self.open_tab = open_tab
+        self.look = look or ds.Look()
+        self._autosave = QTimer(self)
+        self._autosave.setSingleShot(True)
+        self._autosave.setInterval(1500)
+        self._autosave.timeout.connect(self.keep)
         self._inks: dict = {}
         self._fit_next = True
 
@@ -104,15 +135,17 @@ class DrawingStudio(QDialog):
         self.parts_box = QGroupBox("Parts")
         self.parts_layout = QVBoxLayout(self.parts_box)
         side.addWidget(self.parts_box)
-        self.strat_panel = StratigraphyPanel(self._group_units, self._units_changed, self._unit_picked)
+        self.strat_panel = StratigraphyPanel(self._group_units, self._units_changed, self._unit_picked,
+                                             open_tab=open_tab)
         side.addWidget(self.strat_panel)
         side.addStretch(1)
         buttons = QHBoxLayout()
         fit = QPushButton("Fit")
         fit.clicked.connect(self.fit)
-        save = QPushButton("Save…")
+        save = QPushButton("Export…")
         save.setToolTip("drawing.png as shown, each layer as a PNG, the lines as SVG and DXF (true scale "
-                        "for an orthographic view)")
+                        "for an orthographic view), the units and the Harris matrix, to a folder of your "
+                        "choice (the studio itself is kept with the project as you work)")
         save.clicked.connect(self.save)
         buttons.addWidget(fit)
         buttons.addWidget(save)
@@ -133,6 +166,7 @@ class DrawingStudio(QDialog):
         self._light_timer.setSingleShot(True)
         self._light_timer.setInterval(350)
         self._light_timer.timeout.connect(lambda: self._relight(1))
+        self._restore_look = look is not None
         self.set_studio(studio)
 
     # ---------------------------------------------------------------- panels
@@ -371,11 +405,69 @@ class DrawingStudio(QDialog):
         self._perspective_controls()
         self._inks = {}
         self._fit_next = True
-        self.look.selected_unit = None
+        if self._restore_look:  # opened again: as it was left
+            self._restore_look = False
+            self._show_look()
+        else:
+            self.look.selected_unit = None
         self.strat_panel.set_strat(studio.layers.strat, bool(studio.layers.shapes))
+        self.strat_panel.pick(self.look.selected_unit)
         self._fill_parts()
         self._show_light_label()
         self._refresh()
+
+    def _show_look(self) -> None:
+        """The controls set to the look and light the studio was kept with."""
+        for key, (check, slider) in self.layer_widgets.items():
+            value = getattr(self.look, key)
+            for w in (check, slider):
+                w.blockSignals(True)
+            check.setChecked(value > 0)
+            if value > 0:
+                slider.setValue(round(value * 100))
+            for w in (check, slider):
+                w.blockSignals(False)
+        self.sepia.blockSignals(True)
+        self.sepia.setChecked(self.look.sepia_ornament)
+        self.sepia.blockSignals(False)
+        s = self.studio.layers.settings
+        for key, value in (("structure", s.structure_px), ("ornament", s.ornament_px)):
+            self.widths[key].blockSignals(True)
+            self.widths[key].setValue(value)
+            self.widths[key].blockSignals(False)
+        angle, elev = self.studio.light_angles
+        for slider, value in ((self.light_angle, angle), (self.light_elev, elev)):
+            slider.blockSignals(True)
+            slider.setValue(round(value))
+            slider.blockSignals(False)
+        self._hidden = {n for n, v in self.look.elements.items() if v == 0}
+        self.studio.layers.outline_shown(self.look.elements)
+
+    # ------------------------------------------------------------- keeping
+
+    def keep(self) -> None:
+        """Save the studio in its folder (the project keeps it)."""
+        self._autosave.stop()
+        if getattr(self, "studio", None) is None:
+            return
+        from hylomorph.reconstruction import studio_session
+
+        try:
+            studio_session.save(self.studio, self.look, self.out_dir)
+        except (OSError, ValueError) as exc:
+            import logging
+
+            logging.getLogger(__name__).warning("Could not keep the drawing studio in %s: %s", self.out_dir, exc)
+
+    def closeEvent(self, event) -> None:
+        self._light_timer.stop()
+        if self._light_timer.isActive() or self.studio.light_angles != (float(self.light_angle.value()),
+                                                                        float(self.light_elev.value())):
+            self._relight(1)
+        self.keep()
+        if self.strat_panel.matrix_window is not None:
+            self.strat_panel.matrix_window.close()
+        super().closeEvent(event)
 
     def _settings(self) -> ds.StudioSettings:
         return replace(self.studio.layers.settings, view=self.view_combo.currentData(),
@@ -455,9 +547,11 @@ class DrawingStudio(QDialog):
         if self.show_parts.isChecked() and (layers.elements is not None or layers.shapes):
             rgb = self._tint_parts(rgb)
         self.item.setPixmap(QPixmap.fromImage(_qimage(rgb)))
+        self._autosave.start()  # kept a moment after the last change
         self.scene.setSceneRect(self.item.boundingRect())
         if self._fit_next:
             self._fit_next = False
+            self.view.auto_fit = True
             QTimer.singleShot(0, self.fit)
 
     def _tint_parts(self, rgb: np.ndarray) -> np.ndarray:

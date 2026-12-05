@@ -184,6 +184,10 @@ class Chunk(BaseModel):
     #: drops it here, undoably): {"id", "name", "view", "path", "created",
     #: "format", "resolution", "units", "bytes"}. ortho_path is the last.
     orthomosaics: list[dict] = Field(default_factory=list)
+    #: Drawings kept with the chunk, opened in a tab from the workspace:
+    #: {"id", "kind": "studio" | "drawing", "name", "path", "created",
+    #: "source"} (a studio's folder holds its session to open it again).
+    drawings: list[dict] = Field(default_factory=list)
     #: Lens calibrations from chessboard photos (reconstruction.lens_calibration
     #: LensCalibration JSON), applied to matching camera groups when aligning.
     lens_calibrations: list[dict] = Field(default_factory=list)
