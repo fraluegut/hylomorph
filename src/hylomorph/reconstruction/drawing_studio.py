@@ -1018,12 +1018,17 @@ def save(layers: Layers, darkness: np.ndarray | None, look: Look, out_dir: Path,
 
 def find_studio_shapes(studio, progress: Callable[[str], None] | None = None,
                        cancel_token: CancelToken | None = None) -> list:
-    """The closed shapes of the studio's current view (a stage: SAM 2 takes
-    a few minutes)."""
+    """The closed shapes of the studio's current view, every stone of its
+    masonry one of them (a stage: SAM 2 takes a few minutes)."""
     from hylomorph.reconstruction import shapes as shapes_
+    from hylomorph.reconstruction import stones
 
     r = studio.layers.render
-    return shapes_.find_shapes(r.colour, r.valid, r.normal, progress, cancel_token)
+    found = shapes_.find_shapes(r.colour, r.valid, r.normal, progress, cancel_token)
+    # a perspective's pixel grows with distance: its size on the façade
+    scale = float(np.nanmedian(r.pixel[r.valid])) if r.valid.any() else r.camera.scale
+    masonry = shapes_.masonry_map(found, r.valid)
+    return shapes_.add_stones(found, stones.find_stones(r.colour, r.valid, masonry, scale, progress, cancel_token))
 
 
 # ---------------------------------------------------------------- session

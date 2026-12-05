@@ -393,6 +393,52 @@ def name_shapes(shapes: list[Shape], colour: np.ndarray, say: Callable[[str], No
         s.alternatives = [VOCABULARY[o][0] for o in order[1:4]]
 
 
+# ------------------------------------------------------------------- stones
+
+
+#: Kinds of shape stones are never found on.
+NOT_MASONRY = ("opening", "fixture", "ground")
+
+
+def masonry_map(shapes: list[Shape], valid: np.ndarray) -> np.ndarray:
+    """Where stones may be: the model, less what was named a door, a
+    fixture or the ground."""
+    out = valid.copy()
+    for s in shapes:
+        if s.kind in NOT_MASONRY:
+            x0, y0, x1, y1 = s.box
+            out[y0:y1, x0:x1] &= ~s.mask
+    return out
+
+
+def add_stones(shapes: list[Shape], stones: list) -> list[Shape]:
+    """The shapes with each stone (mask, box, score) as an Ashlar; a shape
+    that is the same as a stone, or a stone-sized structure crossing
+    stones (a bad cut of the masonry), gives way to them. Renested."""
+    kept = []
+    for s in shapes:
+        drop = False
+        if s.kind not in NOT_MASONRY:
+            for m, box, _q in stones:
+                inter = overlap(s.mask, s.box, m, box)
+                if not inter:
+                    continue
+                area = int(m.sum())
+                small = min(area, s.area)
+                if inter / (area + s.area - inter) > SAME_IOU or MAX_CROSSING * small < inter < INSIDE * small:
+                    drop = True
+                    break
+        if not drop:
+            kept.append(s)
+    next_id = max((s.id for s in shapes), default=-1) + 1
+    for k, (m, box, q) in enumerate(stones):
+        form, poly = fit_form(m, box[:2])
+        kept.append(Shape(next_id + k, m, box, poly, form, int(m.sum()), float(q), "stones",
+                          name="Ashlar", kind="structure", name_score=1.0))
+    nest(kept)
+    return kept
+
+
 # -------------------------------------------------------------------- entry
 
 

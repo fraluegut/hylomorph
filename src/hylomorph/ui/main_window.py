@@ -5823,7 +5823,7 @@ class MainWindow(QMainWindow):
 
         cam = studio.layers.render.camera
         self._run_stage("Finding the shapes", ds.find_studio_shapes, (studio,), done,
-                        estimate=("studio_shapes", 60.0 + 150.0 * cam.width * cam.height / 2400 ** 2))
+                        estimate=("studio_shapes", 90.0 + 220.0 * cam.width * cam.height / 2400 ** 2))
 
     def _on_drawing_made(self, result) -> None:
         entry = getattr(self, "_drawing_entry", None) or {}
