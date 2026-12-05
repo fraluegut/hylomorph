@@ -668,6 +668,9 @@ class Layers:
     elements: object = None  # hylomorph.reconstruction.parts.Elements
     #: Closed shapes (hylomorph.reconstruction.shapes.Shape), once found.
     shapes: list | None = None
+    #: Stratigraphic units and their relations
+    #: (hylomorph.reconstruction.stratigraphy.Stratigraphy), once grouped.
+    strat: object = None
 
     def shape_visibility(self, opacity: dict) -> dict[int, float]:
         """Opacity of each shape: its name's (or kind's) times its
@@ -703,6 +706,7 @@ class Layers:
 
     def set_shapes(self, shapes: list | None) -> None:
         self.shapes = shapes
+        self.strat = None
         self._owner = None
 
     def outline_shown(self, opacity: dict) -> None:
@@ -823,6 +827,10 @@ class Look:
     surface: float = 0.6
     shapes: float = 1.0
     sepia_ornament: bool = True
+    #: Stratigraphic units: washed by phase, outlined and numbered.
+    units: float = 1.0
+    #: The unit picked in the list or the matrix, washed stronger.
+    selected_unit: int | None = None
     #: Opacity of the recognised parts, by name ("Sign") or kind
     #: ("fixture"); those not given are shown.
     elements: dict = field(default_factory=dict)
@@ -859,6 +867,12 @@ def compose(layers: Layers, darkness: np.ndarray | None, look: Look,
     layers_ = (("surface", ornament_ink, look.surface), ("ornament", ornament_ink, look.ornament),
                ("outline", INK, look.outline), ("structure", INK, look.structure),
                ("shapes_ornament", ornament_ink, look.shapes), ("shapes", INK, look.shapes))
+    units = None
+    if layers.strat is not None and look.units > 0:
+        units = inks.get("units") or units_ink(layers, look)
+        wash, alpha, _ink = units
+        a = (alpha * look.units)[..., None]
+        base = base * (1 - a) + wash * a  # under the lines: they stay crisp
     for name, colour, opacity in layers_:
         a = inks[name] * opacity
         if name == "surface":
@@ -866,7 +880,19 @@ def compose(layers: Layers, darkness: np.ndarray | None, look: Look,
         if weight is not None and name not in ("outline", "shapes", "shapes_ornament"):  # shapes fade themselves
             a = a * weight
         base = base * (1 - a[..., None]) + np.array(colour, np.float32) * a[..., None]
+    if units is not None:
+        ink = units[2]
+        a = (ink[..., 3:].astype(np.float32) / 255) * look.units  # RGBA
+        base = base * (1 - a) + ink[..., :3].astype(np.float32) * a
     return np.clip(base, 0, 255).astype(np.uint8)
+
+
+def units_ink(layers: Layers, look: Look) -> tuple:
+    """(wash colour, wash alpha, ink RGBA) of the stratigraphic units."""
+    from hylomorph.reconstruction import stratigraphy
+
+    return stratigraphy.draw(layers.strat, layers.render.valid.shape, look.selected_unit,
+                             max(1, layers.settings.structure_px - 1))
 
 
 # ----------------------------------------------------------------- export
@@ -928,6 +954,26 @@ def export_svg(layers: Layers, path: Path, look: Look | None = None) -> None:
                            f'data-form="{sh.form}"/>')
             out.append("</g>")
         out.append("</g>")
+    strat = layers.strat if look.units > 0 else None
+    if strat is not None:
+        from hylomorph.reconstruction import stratigraphy as su
+
+        out.append('<g id="units" stroke-linejoin="round" font-family="sans-serif">')
+        for u in strat.units:
+            pts = [" ".join(f"{x:.1f},{y:.1f}" for x, y in p)
+                   for p in (su.outlines(u.mask, u.box, 20) if u.positive and u.mask is not None else [u.polygon])]
+            if u.positive:
+                fill = "rgb({},{},{})".format(*su.phase_colour(u.phase))
+                style = f'fill="{fill}" fill-opacity="0.55" stroke="rgb{INK}" stroke-width="2"'
+            else:
+                style = f'fill="none" stroke="rgb{su.CUT_INK}" stroke-width="2" stroke-dasharray="8,6"'
+            x, y = su.number_point(strat, u, max(cam.width, cam.height) / 2400)
+            out.append(f'<g id="su{u.number}" data-phase="{u.phase}" data-kind="{u.kind}">'
+                       f'<title>SU {u.number}: {su._escape(u.description)}</title>'
+                       + "".join(f'<polygon points="{p}" {style}/>' for p in pts if p)
+                       + f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="middle" dominant-baseline="middle" '
+                         f'font-size="22" fill="{"black" if u.positive else f"rgb{su.CUT_INK}"}">{u.number}</text></g>')
+        out.append("</g>")
     out.append("</svg>")
     Path(path).write_text("\n".join(out), encoding="utf-8")
 
@@ -940,7 +986,12 @@ def export_dxf(layers: Layers, path: Path, look: Look | None = None) -> None:
     look = look or Look()
     shown = _shown_shapes(layers, look)
     named = sorted({_layer_name(s) for s in shown})
+    strat = layers.strat if look.units > 0 else None
+    phases = sorted({u.phase for u in strat.units}) if strat is not None else []
     table = [("OUTLINE", 7), ("STRUCTURE", 7), ("ORNAMENT", 30)] + [(n, 5) for n in named]
+    if strat is not None:
+        table += [(f"SU_PHASE_{p}", 10 + 40 * ((p - 1) % 6)) for p in phases]
+        table += [("SU_CUTS", 1), ("SU_NUMBERS", 7)]
     lines = ["0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", str(len(table))]
     for name, colour in table:
         lines += ["0", "LAYER", "2", name, "70", "0", "62", str(colour), "6", "CONTINUOUS"]
@@ -960,6 +1011,21 @@ def export_dxf(layers: Layers, path: Path, look: Look | None = None) -> None:
                 polyline(name, p, False)
     for sh in sorted(shown, key=lambda s: -s.area):
         polyline(_layer_name(sh), sh.polygon, True)
+    if strat is not None:
+        from hylomorph.reconstruction import stratigraphy as su
+
+        cam = layers.render.camera
+        height = 20.0 if cam.perspective else 20.0 * cam.scale  # as tall as 20 px of the drawing
+        for u in strat.units:
+            if u.positive and u.mask is not None:
+                for p in su.outlines(u.mask, u.box, 20):
+                    polyline(f"SU_PHASE_{u.phase}", p, True)
+            elif len(u.polygon):
+                polyline("SU_CUTS", u.polygon, True)
+            (x, y), = _model_xy(layers, np.array([su.number_point(strat, u, max(cam.width, cam.height) / 2400)]))
+            lines.extend(["0", "TEXT", "8", "SU_NUMBERS", "10", f"{x:.6f}", "20", f"{y:.6f}", "30", "0.0",
+                          "40", f"{height:.6f}", "1", str(u.number), "72", "1", "73", "2",
+                          "11", f"{x:.6f}", "21", f"{y:.6f}", "31", "0.0"])
     lines += ["0", "ENDSEC", "0", "EOF"]
     Path(path).write_text("\n".join(lines) + "\n", encoding="ascii")
 
@@ -1006,11 +1072,19 @@ def save(layers: Layers, darkness: np.ndarray | None, look: Look, out_dir: Path,
              "polygon": np.round(_model_xy(layers, sh.polygon), 6).tolist()}
             for sh in layers.shapes], indent=1))
         files["shapes_json"] = "shapes.json"
+    if layers.strat is not None:
+        from hylomorph.reconstruction import stratigraphy as su
+
+        (out_dir / "units.json").write_text(json.dumps(
+            layers.strat.to_json(lambda p: _model_xy(layers, p)), indent=1))
+        su.matrix_svg(layers.strat, out_dir / "harris_matrix.svg")
+        files.update(units_json="units.json", harris_matrix="harris_matrix.svg")
     (out_dir / "studio.json").write_text(json.dumps({
         "camera": layers.render.camera.to_json(), "settings": asdict(layers.settings), "look": asdict(look),
         "light": {"angle": light_angles[0], "elevation": light_angles[1]}, "files": files,
         "counts": {"structure": len(layers.structure), "ornament": len(layers.ornament),
-                   "outline": len(layers.outline), "shapes": len(layers.shapes or [])},
+                   "outline": len(layers.outline), "shapes": len(layers.shapes or []),
+                   "units": len(layers.strat.units) if layers.strat is not None else 0},
         "seconds": time.monotonic() - started,
     }, indent=1))
     return files
@@ -1029,6 +1103,18 @@ def find_studio_shapes(studio, progress: Callable[[str], None] | None = None,
     scale = float(np.nanmedian(r.pixel[r.valid])) if r.valid.any() else r.camera.scale
     masonry = shapes_.masonry_map(found, r.valid)
     return shapes_.add_stones(found, stones.find_stones(r.colour, r.valid, masonry, scale, progress, cancel_token))
+
+
+def group_studio_units(studio, progress: Callable[[str], None] | None = None,
+                       cancel_token: CancelToken | None = None):
+    """The stratigraphic units of the studio's shapes, their relations and
+    phases (hylomorph.reconstruction.stratigraphy.Stratigraphy)."""
+    from hylomorph.reconstruction import stratigraphy
+
+    r = studio.layers.render
+    scale = float(np.nanmedian(r.pixel[r.valid])) if r.valid.any() else r.camera.scale
+    check(cancel_token)
+    return stratigraphy.propose(studio.layers.shapes or [], r.colour, r.valid, scale, progress)
 
 
 # ---------------------------------------------------------------- session

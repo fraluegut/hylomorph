@@ -31,10 +31,31 @@ from PySide6.QtWidgets import (
 
 from hylomorph.reconstruction import drawing_studio as ds
 from hylomorph.ui.maps import _ZoomView
+from hylomorph.ui.stratigraphy_panel import StratigraphyPanel
 
-LAYERS = (("photo", "Photo"), ("shadows", "Shadows"), ("shapes", "Shapes"), ("outline", "Outline"),
-          ("structure", "Structure"),
+LAYERS = (("photo", "Photo"), ("shadows", "Shadows"), ("units", "Units (stratigraphy)"), ("shapes", "Shapes"),
+          ("outline", "Outline"), ("structure", "Structure"),
           ("ornament", "Ornament"), ("surface", "Surface lines"))
+
+
+class _PickView(_ZoomView):
+    """The zooming view, telling where a click (not a drag) fell."""
+
+    def __init__(self, scene: QGraphicsScene, clicked: Callable[[float, float], None]) -> None:
+        super().__init__(scene)
+        self.clicked = clicked
+        self._pressed = None
+
+    def mousePressEvent(self, event) -> None:
+        self._pressed = event.position()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        if self._pressed is not None and (event.position() - self._pressed).manhattanLength() < 4:
+            at = self.mapToScene(event.position().toPoint())
+            self.clicked(at.x(), at.y())
+        self._pressed = None
 PREVIEW_STEP = 3  # shadows traced on every 3rd pixel while the light moves
 
 
@@ -71,7 +92,7 @@ class DrawingStudio(QDialog):
         self._fit_next = True
 
         self.scene = QGraphicsScene(self)
-        self.view = _ZoomView(self.scene)
+        self.view = _PickView(self.scene, self._clicked)
         self.item = self.scene.addPixmap(QPixmap())
         self.item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
 
@@ -83,6 +104,8 @@ class DrawingStudio(QDialog):
         self.parts_box = QGroupBox("Parts")
         self.parts_layout = QVBoxLayout(self.parts_box)
         side.addWidget(self.parts_box)
+        self.strat_panel = StratigraphyPanel(self._group_units, self._units_changed, self._unit_picked)
+        side.addWidget(self.strat_panel)
         side.addStretch(1)
         buttons = QHBoxLayout()
         fit = QPushButton("Fit")
@@ -288,10 +311,46 @@ class DrawingStudio(QDialog):
         self.look.elements = {}
         self._hidden = set()
         self.studio.layers.outline_shown({})
-        for k in ("shapes", "shapes_ornament", "outline"):
+        for k in ("shapes", "shapes_ornament", "outline", "units"):
             self._inks.pop(k, None)
+        self.look.selected_unit = None
+        self.strat_panel.set_strat(None, bool(shapes))
         self._fill_parts()
         self._refresh()
+
+    # ---------------------------------------------------------- stratigraphy
+
+    def _group_units(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self.studio.layers.strat = ds.group_studio_units(self.studio)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.look.selected_unit = None
+        self.strat_panel.set_strat(self.studio.layers.strat, True)
+        check, _slider = self.layer_widgets["units"]
+        check.setChecked(True)
+        self._units_changed()
+
+    def _units_changed(self) -> None:
+        self._inks.pop("units", None)
+        self._refresh()
+
+    def _unit_picked(self, number: int | None) -> None:
+        self.look.selected_unit = number
+        self._units_changed()
+
+    def _clicked(self, x: float, y: float) -> None:
+        """A click on the drawing picks the unit there."""
+        strat = self.studio.layers.strat
+        if strat is None or self.look.units <= 0:
+            return
+        labels = strat.label_map(self.studio.layers.render.valid.shape)
+        h, w = labels.shape
+        if 0 <= x < w and 0 <= y < h and labels[int(y), int(x)] > 0:
+            self.strat_panel.pick(int(labels[int(y), int(x)]))
 
     # ---------------------------------------------------------------- state
 
@@ -312,6 +371,8 @@ class DrawingStudio(QDialog):
         self._perspective_controls()
         self._inks = {}
         self._fit_next = True
+        self.look.selected_unit = None
+        self.strat_panel.set_strat(studio.layers.strat, bool(studio.layers.shapes))
         self._fill_parts()
         self._show_light_label()
         self._refresh()
@@ -388,6 +449,8 @@ class DrawingStudio(QDialog):
         for k in ds.LINE_LAYERS:
             if k not in self._inks:
                 self._inks[k] = layers.ink(k, look=self.look)
+        if layers.strat is not None and self.look.units > 0 and "units" not in self._inks:
+            self._inks["units"] = ds.units_ink(layers, self.look)
         rgb = ds.compose(layers, self.studio.darkness, self.look, self._inks)
         if self.show_parts.isChecked() and (layers.elements is not None or layers.shapes):
             rgb = self._tint_parts(rgb)
