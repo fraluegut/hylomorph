@@ -32,7 +32,8 @@ from PySide6.QtWidgets import (
 from hylomorph.reconstruction import drawing_studio as ds
 from hylomorph.ui.maps import _ZoomView
 
-LAYERS = (("photo", "Photo"), ("shadows", "Shadows"), ("outline", "Outline"), ("structure", "Structure"),
+LAYERS = (("photo", "Photo"), ("shadows", "Shadows"), ("shapes", "Shapes"), ("outline", "Outline"),
+          ("structure", "Structure"),
           ("ornament", "Ornament"), ("surface", "Surface lines"))
 PREVIEW_STEP = 3  # shadows traced on every 3rd pixel while the light moves
 
@@ -57,12 +58,14 @@ class DrawingStudio(QDialog):
 
     def __init__(self, parent: QWidget, studio: ds.Studio, title: str,
                  rebuild: Callable[[ds.StudioSettings, ds.Studio], None], out_dir: Path,
-                 on_reveal: Callable[[Path], None] | None = None) -> None:
+                 on_reveal: Callable[[Path], None] | None = None,
+                 find_shapes: Callable[[ds.Studio], None] | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Drawing Studio — {title}")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.resize(1500, 900)
         self.rebuild, self.out_dir, self.on_reveal = rebuild, out_dir, on_reveal
+        self.find_shapes = find_shapes
         self.look = ds.Look()
         self._inks: dict = {}
         self._fit_next = True
@@ -202,41 +205,71 @@ class DrawingStudio(QDialog):
         form.addRow(self.show_parts)
         return box
 
+    def _vocabulary(self):
+        """(entries, kind of each name) of the shapes when found, else of the parts."""
+        from hylomorph.reconstruction import parts as el
+        from hylomorph.reconstruction import shapes as sh
+
+        return sh.VOCABULARY if self.studio.layers.shapes else el.VOCABULARY
+
+    def _named(self) -> dict[str, list]:
+        """name -> [(kind, area share)] of the shapes, else of the parts."""
+        layers = self.studio.layers
+        out: dict[str, list] = {}
+        if layers.shapes:
+            total = max(int(layers.render.valid.sum()), 1)
+            for shape in layers.shapes:
+                out.setdefault(shape.name, []).append((shape.kind, shape.area / total))
+        elif layers.elements is not None:
+            for e in layers.elements.elements:
+                out.setdefault(e.name, []).append((e.kind, e.area))
+        return out
+
     def _fill_parts(self) -> None:
         while self.parts_layout.count():
             w = self.parts_layout.takeAt(0).widget()
             if w is not None:
+                w.setParent(None)  # gone now, not at the next event loop turn
                 w.deleteLater()
-        found = self.studio.layers.elements
         self.part_widgets = {}
-        if found is None or not found.elements:
-            from hylomorph import ai
-
-            self.parts_layout.addWidget(QLabel("No parts recognised" if ai.is_available() else ai.missing_reason()))
-            return
+        from hylomorph import ai
         from hylomorph.reconstruction import parts as el
 
-        names = {}
-        for e in found.elements:
-            names.setdefault(e.name, []).append(e)
-        self.parts_layout.addWidget(QLabel("<small>What the AI recognised: fade or hide a part; pick another "
-                                           "name if it is wrong.</small>"))
+        layers = self.studio.layers
+        if self.find_shapes is not None and ai.is_available():
+            again = bool(layers.shapes)
+            button = QPushButton("Find the shapes again" if again else "Find the shapes (closed outlines)…")
+            button.setToolTip("Every object as a closed shape: each ashlar, a door's leaves, a plate, a plaque, a "
+                              "knob; nested (the knob in its leaf), fitted as rectangles, circles or polygons, and "
+                              "named. SAM 2 and SigLIP 2 on the GPU: a few minutes (weights download once).")
+            button.clicked.connect(lambda: self.find_shapes(self.studio))
+            self.parts_layout.addWidget(button)
+        named = self._named()
+        if not named:
+            self.parts_layout.addWidget(QLabel("No parts recognised" if ai.is_available() else ai.missing_reason()))
+            return
+        what = f"{len(layers.shapes)} shapes" if layers.shapes else "What the AI recognised"
+        self.parts_layout.addWidget(QLabel(f"<small>{what}: fade or hide them by name (what a hidden shape "
+                                           "holds goes with it); pick another name if one is wrong.</small>"))
+        vocabulary = self._vocabulary()
         for kind in el.KINDS:
-            rows = [(n, es) for n, es in names.items() if es[0].kind == kind]
+            rows = [(n, items) for n, items in named.items() if items[0][0] == kind]
             if not rows:
                 continue
             self.parts_layout.addWidget(QLabel(f"<b>{el.KIND_NAMES[kind]}</b>"))
-            for name, es in sorted(rows, key=lambda r: -sum(e.area for e in r[1])):
+            for name, items in sorted(rows, key=lambda r: -sum(a for _k, a in r[1])):
                 row = QWidget()
                 h = QHBoxLayout(row)
                 h.setContentsMargins(0, 0, 0, 0)
-                check = QCheckBox(f"{name} ({100 * sum(e.area for e in es):.0f}%)")
+                count = f"{len(items)} × " if layers.shapes and len(items) > 1 else ""
+                share = 100 * sum(a for _k, a in items)
+                check = QCheckBox(f"{count}{name} ({share:.0f}%)" if share >= 1 else f"{count}{name} ({share:.1f}%)")
                 check.setChecked(self.look.elements.get(name, 1.0) > 0)
                 slider = _slider(0, 100, int(100 * (self.look.elements.get(name, 1.0) or 1.0)))
                 slider.setMaximumWidth(110)
                 rename = QComboBox()
                 rename.addItem("Rename…", None)
-                for other, _k, _p in el.VOCABULARY:
+                for other, _k, _p in vocabulary:
                     if other != name:
                         rename.addItem(other, other)
                 rename.setMaximumWidth(110)
@@ -249,11 +282,24 @@ class DrawingStudio(QDialog):
                 self.parts_layout.addWidget(row)
                 self.part_widgets[name] = (check, slider)
 
+    def set_shapes(self, shapes: list) -> None:
+        """The shapes found for the current view."""
+        self.studio.layers.set_shapes(shapes)
+        self.look.elements = {}
+        self._hidden = set()
+        self.studio.layers.outline_shown({})
+        for k in ("shapes", "shapes_ornament", "outline"):
+            self._inks.pop(k, None)
+        self._fill_parts()
+        self._refresh()
+
     # ---------------------------------------------------------------- state
 
     def set_studio(self, studio: ds.Studio) -> None:
         self.studio = studio
         s = studio.layers.settings
+        if self.size_combo.findData(s.long_side) < 0:
+            self.size_combo.addItem(f"{s.long_side} px", s.long_side)
         for combo, value in ((self.view_combo, s.view), (self.projection, s.projection),
                              (self.size_combo, s.long_side)):
             combo.blockSignals(True)
@@ -294,15 +340,16 @@ class DrawingStudio(QDialog):
             self._hidden = hidden
             self.studio.layers.outline_shown(self.look.elements)
             self._inks.pop("outline", None)
+        self._inks.pop("shapes", None)
+        self._inks.pop("shapes_ornament", None)
         self._refresh()
 
     def _rename(self, old: str, new: str | None) -> None:
         if not new:
             return
-        from hylomorph.reconstruction import parts as el
-
-        kind = next(k for n, k, _p in el.VOCABULARY if n == new)
-        for e in self.studio.layers.elements.elements:
+        kind = next(k for n, k, _p in self._vocabulary() if n == new)
+        layers = self.studio.layers
+        for e in (layers.shapes or []) + (layers.elements.elements if layers.elements is not None else []):
             if e.name == old:
                 e.name, e.kind = new, kind
         self.look.elements.pop(old, None)
@@ -340,9 +387,9 @@ class DrawingStudio(QDialog):
         layers = self.studio.layers
         for k in ds.LINE_LAYERS:
             if k not in self._inks:
-                self._inks[k] = layers.ink(k)
+                self._inks[k] = layers.ink(k, look=self.look)
         rgb = ds.compose(layers, self.studio.darkness, self.look, self._inks)
-        if self.show_parts.isChecked() and layers.elements is not None:
+        if self.show_parts.isChecked() and (layers.elements is not None or layers.shapes):
             rgb = self._tint_parts(rgb)
         self.item.setPixmap(QPixmap.fromImage(_qimage(rgb)))
         self.scene.setSceneRect(self.item.boundingRect())
@@ -353,17 +400,30 @@ class DrawingStudio(QDialog):
     def _tint_parts(self, rgb: np.ndarray) -> np.ndarray:
         import cv2
 
-        found = self.studio.layers.elements
+        layers = self.studio.layers
+        if layers.shapes:  # the smallest shape at each pixel
+            from hylomorph.reconstruction import shapes as sh
+
+            if getattr(layers, "_owner", None) is None:
+                layers._owner = sh.owner_map(layers.shapes, layers.render.valid.shape)
+            labels, items = layers._owner, layers.shapes
+            total = max(int(layers.render.valid.sum()), 1)
+            shares = {s.id: s.area / total for s in items}
+        else:
+            labels, items = layers.elements.labels, layers.elements.elements
+            shares = {e.id: e.area for e in items}
         rng = np.random.default_rng(7)
-        palette = rng.integers(60, 230, size=(len(found.elements) + 1, 3)).astype(np.float32)
-        labels = found.labels
-        tint = palette[np.where(labels >= 0, labels, len(found.elements))]
+        n = max([e.id for e in items] + [0]) + 1
+        palette = rng.integers(60, 230, size=(n + 1, 3)).astype(np.float32)
+        tint = palette[np.where(labels >= 0, labels, n)]
         out = np.where((labels >= 0)[..., None], rgb * 0.55 + tint * 0.45, rgb).astype(np.uint8)
         scale = max(rgb.shape[:2]) / 2000
-        for e in found.elements:
-            if e.area < 0.004:
+        for e in items:
+            if shares[e.id] < 0.002:
                 continue
             ys, xs = np.nonzero(labels == e.id)
+            if len(xs) == 0:
+                continue
             x, y = int(np.median(xs)), int(np.median(ys))
             cv2.putText(out, e.name, (x - int(40 * scale), y), cv2.FONT_HERSHEY_SIMPLEX, 0.9 * scale, (0, 0, 0),
                         max(1, int(2 * scale)), cv2.LINE_AA)

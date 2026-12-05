@@ -70,7 +70,7 @@ MARGIN = 0.04
 INK = (24, 24, 24)
 ORNAMENT_INK = (92, 62, 40)  # sepia, as ornament is often drawn in a second hand
 PAPER = (250, 248, 242)
-LINE_LAYERS = ("structure", "outline", "ornament", "surface")
+LINE_LAYERS = ("structure", "outline", "ornament", "surface", "shapes", "shapes_ornament")
 
 
 # ----------------------------------------------------------------- camera
@@ -666,20 +666,76 @@ class Layers:
     surface: np.ndarray | None  # (h, w) ink 0–1
     settings: StudioSettings
     elements: object = None  # hylomorph.reconstruction.parts.Elements
+    #: Closed shapes (hylomorph.reconstruction.shapes.Shape), once found.
+    shapes: list | None = None
+
+    def shape_visibility(self, opacity: dict) -> dict[int, float]:
+        """Opacity of each shape: its name's (or kind's) times its
+        parent's (a hidden door takes its knob with it)."""
+        if not self.shapes:
+            return {}
+        by_id = {s.id: s for s in self.shapes}
+        out: dict[int, float] = {}
+
+        def vis(s) -> float:
+            if s.id not in out:
+                own = opacity.get(s.name, opacity.get(s.kind, 1.0))
+                out[s.id] = own * (vis(by_id[s.parent]) if s.parent >= 0 else 1.0)
+            return out[s.id]
+
+        for s in self.shapes:
+            vis(s)
+        return out
+
+    def shape_weight(self, opacity: dict) -> np.ndarray | None:
+        """(h, w) opacity of the shape owning each pixel (1 where none)."""
+        if not self.shapes or not opacity:
+            return None
+        if getattr(self, "_owner", None) is None:
+            from hylomorph.reconstruction import shapes as shapes_
+
+            self._owner = shapes_.owner_map(self.shapes, self.render.valid.shape)
+        visibility = self.shape_visibility(opacity)
+        table = np.ones(max(visibility) + 2, np.float32)
+        for k, v in visibility.items():
+            table[k] = v
+        return table[np.where(self._owner >= 0, self._owner, len(table) - 1)]
+
+    def set_shapes(self, shapes: list | None) -> None:
+        self.shapes = shapes
+        self._owner = None
 
     def outline_shown(self, opacity: dict) -> None:
         """The outline of what is shown: parts hidden in `opacity` (0)
         leave it, as if they were not built."""
         if not hasattr(self, "_full_outline"):
             self._full_outline = self.outline
-        if self.elements is None or not opacity or min(opacity.values()) > 0:
+        if (self.elements is None and not self.shapes) or not opacity or min(opacity.values()) > 0:
             self.outline = self._full_outline
             return
-        shown = self.render.valid & (self.elements.weight(opacity) > 0)
+        shown = self.render.valid.copy()
+        if self.elements is not None:
+            shown &= self.elements.weight(opacity) > 0
+        sw = self.shape_weight(opacity)
+        if sw is not None:
+            shown &= sw > 0
         self.outline = silhouette(shown)
 
-    def ink(self, name: str, width: int | None = None) -> np.ndarray:
+    def ink(self, name: str, width: int | None = None, look: Look | None = None) -> np.ndarray:
         h, w = self.render.valid.shape
+        if name in ("shapes", "shapes_ornament"):
+            canvas = np.zeros((h, w), np.float32)
+            if not self.shapes:
+                return canvas
+            visibility = self.shape_visibility(look.elements if look is not None else {})
+            ornament = name == "shapes_ornament"
+            for s in sorted(self.shapes, key=lambda s: s.area):  # outer ones drawn last, heavier
+                if (s.kind == "ornament") != ornament or visibility.get(s.id, 1.0) <= 0:
+                    continue
+                px = self.settings.structure_px if s.parent < 0 else max(1, self.settings.ornament_px + 1)
+                one = draw_polylines((h, w), [np.vstack([s.polygon, s.polygon[:1]])], px)
+                canvas = np.maximum(canvas, one * visibility.get(s.id, 1.0))
+            return canvas
         if name == "surface":
             return self.surface if self.surface is not None else np.zeros((h, w), np.float32)
         lines = {"structure": self.structure, "outline": self.outline, "ornament": self.ornament}[name]
@@ -765,6 +821,7 @@ class Look:
     structure: float = 1.0
     ornament: float = 1.0
     surface: float = 0.6
+    shapes: float = 1.0
     sepia_ornament: bool = True
     #: Opacity of the recognised parts, by name ("Sign") or kind
     #: ("fixture"); those not given are shown.
@@ -777,12 +834,18 @@ def compose(layers: Layers, darkness: np.ndarray | None, look: Look,
     the lines, each at its opacity. `inks`: the line layers already drawn
     (else drawn here)."""
     r = layers.render
-    inks = inks or {k: layers.ink(k) for k in LINE_LAYERS}
+    inks = dict(inks or {})
+    for k in LINE_LAYERS:
+        if k not in inks:
+            inks[k] = layers.ink(k, look=look)
     weight = None
-    if layers.elements is not None and look.elements:
-        weight = layers.elements.weight(look.elements)
-        if (weight >= 1).all():
-            weight = None
+    if look.elements:
+        weights = [w for w in ((layers.elements.weight(look.elements) if layers.elements is not None else None),
+                               layers.shape_weight(look.elements)) if w is not None]
+        if weights:
+            weight = np.minimum.reduce(weights) if len(weights) > 1 else weights[0]
+            if (weight >= 1).all():
+                weight = None
     paper = np.empty(r.colour.shape, np.float32)
     paper[:] = PAPER
     base = paper * (1 - look.photo) + r.colour.astype(np.float32) * look.photo
@@ -793,11 +856,14 @@ def compose(layers: Layers, darkness: np.ndarray | None, look: Look,
         shade = darkness * look.shadows
         base *= (1 - (shade if weight is None else shade * weight))[..., None]
     ornament_ink = ORNAMENT_INK if look.sepia_ornament else INK
-    for name, colour in (("surface", ornament_ink), ("ornament", ornament_ink), ("outline", INK), ("structure", INK)):
-        a = inks[name] * getattr(look, name)
+    layers_ = (("surface", ornament_ink, look.surface), ("ornament", ornament_ink, look.ornament),
+               ("outline", INK, look.outline), ("structure", INK, look.structure),
+               ("shapes_ornament", ornament_ink, look.shapes), ("shapes", INK, look.shapes))
+    for name, colour, opacity in layers_:
+        a = inks[name] * opacity
         if name == "surface":
             a = a * r.valid
-        if weight is not None and name != "outline":
+        if weight is not None and name not in ("outline", "shapes", "shapes_ornament"):  # shapes fade themselves
             a = a * weight
         base = base * (1 - a[..., None]) + np.array(colour, np.float32) * a[..., None]
     return np.clip(base, 0, 255).astype(np.uint8)
@@ -815,44 +881,85 @@ def _model_xy(layers: Layers, poly: np.ndarray) -> np.ndarray:
     return xy * cam.scale if not cam.perspective else xy
 
 
+def _shown_shapes(layers: Layers, look: Look) -> list:
+    if not layers.shapes or look.shapes <= 0:
+        return []
+    visibility = layers.shape_visibility(look.elements)
+    return [s for s in layers.shapes if visibility.get(s.id, 1.0) > 0]
+
+
+def _layer_name(shape) -> str:
+    return "SHAPE_" + "".join(c if c.isalnum() else "_" for c in shape.name.upper())
+
+
 def export_svg(layers: Layers, path: Path, look: Look | None = None) -> None:
-    """The line layers as SVG polylines, one group per layer, at the
-    drawing's pixel size (with the model's units in a comment)."""
+    """The lines as SVG: open polylines per line layer, and the shapes as
+    closed polygons grouped by name (outer shapes first), at the drawing's
+    pixel size (with the model's units in a comment)."""
     look = look or Look()
     cam = layers.render.camera
     out = [(f'<svg xmlns="http://www.w3.org/2000/svg" width="{cam.width}" height="{cam.height}" '
-           f'viewBox="0 0 {cam.width} {cam.height}">')]
+            f'viewBox="0 0 {cam.width} {cam.height}">')]
     if not cam.perspective:
         out.append(f"<!-- 1 px = {cam.scale:.6g} model units -->")
     out.append(f'<rect width="100%" height="100%" fill="rgb{PAPER}"/>')
-    groups = (("outline", layers.outline, INK, layers.settings.structure_px),
-              ("structure", layers.structure, INK, layers.settings.structure_px),
-              ("ornament", layers.ornament, ORNAMENT_INK if look.sepia_ornament else INK, layers.settings.ornament_px))
-    for name, polys, colour, width in groups:
+    sepia = ORNAMENT_INK if look.sepia_ornament else INK
+    groups = (("outline", layers.outline, INK, layers.settings.structure_px, look.outline),
+              ("structure", layers.structure, INK, layers.settings.structure_px, look.structure),
+              ("ornament", layers.ornament, sepia, layers.settings.ornament_px, look.ornament))
+    for name, polys, colour, width, opacity in groups:
+        if opacity <= 0:
+            continue
         out.append(f'<g id="{name}" fill="none" stroke="rgb{colour}" stroke-width="{width}" '
                    'stroke-linecap="round" stroke-linejoin="round">')
         for p in polys:
             out.append('<polyline points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y in p) + '"/>')
         out.append("</g>")
+    shown = _shown_shapes(layers, look)
+    if shown:
+        out.append('<g id="shapes" fill="none" stroke-linejoin="round">')
+        for name in sorted({s.name for s in shown}):
+            out.append(f'<g id="{_layer_name(next(s for s in shown if s.name == name)).lower()}">')
+            for sh in sorted((s for s in shown if s.name == name), key=lambda s: -s.area):
+                colour = sepia if sh.kind == "ornament" else INK
+                width = layers.settings.structure_px if sh.parent < 0 else layers.settings.ornament_px + 1
+                pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in sh.polygon)
+                out.append(f'<polygon points="{pts}" stroke="rgb{colour}" stroke-width="{width}" '
+                           f'data-form="{sh.form}"/>')
+            out.append("</g>")
+        out.append("</g>")
     out.append("</svg>")
     Path(path).write_text("\n".join(out), encoding="utf-8")
 
 
-def export_dxf(layers: Layers, path: Path) -> None:
-    """The line layers as a DXF (R12, readable by AutoCAD and any CAD):
-    layers STRUCTURE and ORNAMENT, polylines in model units for an
-    orthographic drawing (true scale), else in pixels."""
-    lines = ["0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "3"]
-    for name, colour in (("OUTLINE", 7), ("STRUCTURE", 7), ("ORNAMENT", 30)):
+def export_dxf(layers: Layers, path: Path, look: Look | None = None) -> None:
+    """The lines as a DXF (R12, readable by AutoCAD and any CAD): layers
+    OUTLINE, STRUCTURE and ORNAMENT, and the shapes as closed polylines,
+    one layer per name (SHAPE_ASHLAR, SHAPE_DOOR_LEAF…); model units for an
+    orthographic drawing (true scale), else pixels."""
+    look = look or Look()
+    shown = _shown_shapes(layers, look)
+    named = sorted({_layer_name(s) for s in shown})
+    table = [("OUTLINE", 7), ("STRUCTURE", 7), ("ORNAMENT", 30)] + [(n, 5) for n in named]
+    lines = ["0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", str(len(table))]
+    for name, colour in table:
         lines += ["0", "LAYER", "2", name, "70", "0", "62", str(colour), "6", "CONTINUOUS"]
     lines += ["0", "ENDTAB", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
-    for name, polys in (("OUTLINE", layers.outline), ("STRUCTURE", layers.structure), ("ORNAMENT", layers.ornament)):
-        for p in polys:
-            xy = _model_xy(layers, p)
-            lines += ["0", "POLYLINE", "8", name, "66", "1", "70", "0"]
-            for x, y in xy:
-                lines += ["0", "VERTEX", "8", name, "10", f"{x:.6f}", "20", f"{y:.6f}", "30", "0.0"]
-            lines += ["0", "SEQEND", "8", name]
+
+    def polyline(name: str, pts: np.ndarray, closed: bool) -> None:
+        lines.extend(["0", "POLYLINE", "8", name, "66", "1", "70", "1" if closed else "0"])
+        for x, y in _model_xy(layers, pts):
+            lines.extend(["0", "VERTEX", "8", name, "10", f"{x:.6f}", "20", f"{y:.6f}", "30", "0.0"])
+        lines.extend(["0", "SEQEND", "8", name])
+
+    for name, polys, opacity in (("OUTLINE", layers.outline, look.outline),
+                                 ("STRUCTURE", layers.structure, look.structure),
+                                 ("ORNAMENT", layers.ornament, look.ornament)):
+        if opacity > 0:
+            for p in polys:
+                polyline(name, p, False)
+    for sh in sorted(shown, key=lambda s: -s.area):
+        polyline(_layer_name(sh), sh.polygon, True)
     lines += ["0", "ENDSEC", "0", "EOF"]
     Path(path).write_text("\n".join(lines) + "\n", encoding="ascii")
 
@@ -860,20 +967,24 @@ def export_dxf(layers: Layers, path: Path) -> None:
 def save(layers: Layers, darkness: np.ndarray | None, look: Look, out_dir: Path,
          light_angles: tuple[float, float]) -> dict:
     """drawing.png (as mixed), each layer as its own PNG (ink on
-    transparent), lines.svg and lines.dxf, and studio.json."""
+    transparent), lines.svg and lines.dxf, shapes.json, and studio.json."""
     from PIL import Image
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    inks = {k: layers.ink(k) for k in LINE_LAYERS}
+    inks = {k: layers.ink(k, look=look) for k in LINE_LAYERS}
     Image.fromarray(compose(layers, darkness, look, inks)).save(out_dir / "drawing.png")
     files = {"drawing": "drawing.png"}
     h, w = layers.render.valid.shape
-    for name, colour in (("structure", INK), ("outline", INK), ("ornament", ORNAMENT_INK), ("surface", ORNAMENT_INK)):
+    pngs = [("structure", inks["structure"], INK), ("outline", inks["outline"], INK),
+            ("ornament", inks["ornament"], ORNAMENT_INK), ("surface", inks["surface"], ORNAMENT_INK)]
+    if layers.shapes:
+        pngs.append(("shapes", np.maximum(inks["shapes"], inks["shapes_ornament"]), INK))
+    for name, ink, colour in pngs:
         rgba = np.zeros((h, w, 4), np.uint8)
         rgba[..., :3] = colour
-        rgba[..., 3] = (np.clip(inks[name], 0, 1) * 255).astype(np.uint8)
+        rgba[..., 3] = (np.clip(ink, 0, 1) * 255).astype(np.uint8)
         Image.fromarray(rgba).save(out_dir / f"{name}.png")
         files[name] = f"{name}.png"
     if darkness is not None:
@@ -885,16 +996,34 @@ def save(layers: Layers, darkness: np.ndarray | None, look: Look, out_dir: Path,
                     ).save(out_dir / "photo.png")
     files["photo"] = "photo.png"
     export_svg(layers, out_dir / "lines.svg", look)
-    export_dxf(layers, out_dir / "lines.dxf")
+    export_dxf(layers, out_dir / "lines.dxf", look)
     files.update(svg="lines.svg", dxf="lines.dxf")
+    if layers.shapes:
+        (out_dir / "shapes.json").write_text(json.dumps([
+            {"id": sh.id, "name": sh.name, "kind": sh.kind, "form": sh.form, "parent": sh.parent,
+             "children": sh.children, "area_px": sh.area, "name_score": round(sh.name_score, 3),
+             "polygon_px": np.round(sh.polygon, 2).tolist(),
+             "polygon": np.round(_model_xy(layers, sh.polygon), 6).tolist()}
+            for sh in layers.shapes], indent=1))
+        files["shapes_json"] = "shapes.json"
     (out_dir / "studio.json").write_text(json.dumps({
         "camera": layers.render.camera.to_json(), "settings": asdict(layers.settings), "look": asdict(look),
         "light": {"angle": light_angles[0], "elevation": light_angles[1]}, "files": files,
         "counts": {"structure": len(layers.structure), "ornament": len(layers.ornament),
-                   "outline": len(layers.outline)},
+                   "outline": len(layers.outline), "shapes": len(layers.shapes or [])},
         "seconds": time.monotonic() - started,
     }, indent=1))
     return files
+
+
+def find_studio_shapes(studio, progress: Callable[[str], None] | None = None,
+                       cancel_token: CancelToken | None = None) -> list:
+    """The closed shapes of the studio's current view (a stage: SAM 2 takes
+    a few minutes)."""
+    from hylomorph.reconstruction import shapes as shapes_
+
+    r = studio.layers.render
+    return shapes_.find_shapes(r.colour, r.valid, r.normal, progress, cancel_token)
 
 
 # ---------------------------------------------------------------- session

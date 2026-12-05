@@ -5800,13 +5800,30 @@ class MainWindow(QMainWindow):
             chunk = self.project.active_chunk
             out = Path(chunk.alignment_dir or self.project.processing_dir) / "drawings" / self._version_name("studio")
             window = DrawingStudio(self, studio, chunk.name, lambda s, st: self._drawing_studio(s, st), out,
-                                   self._open_file)
+                                   self._open_file, self._find_studio_shapes)
             window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             window.destroyed.connect(lambda: setattr(self, "_studio_window", None))
             self._studio_window = window
             window.show()
 
         self._after_stage = show
+
+    def _find_studio_shapes(self, studio) -> None:
+        """Closed shapes of the studio's view (SAM 2), shown when found."""
+        from hylomorph.reconstruction import drawing_studio as ds
+
+        def done(shapes) -> None:
+            def show() -> None:
+                window = getattr(self, "_studio_window", None)
+                if window is not None and window.studio is studio:
+                    window.set_shapes(shapes)
+                    window.raise_()
+
+            self._after_stage = show
+
+        cam = studio.layers.render.camera
+        self._run_stage("Finding the shapes", ds.find_studio_shapes, (studio,), done,
+                        estimate=("studio_shapes", 60.0 + 150.0 * cam.width * cam.height / 2400 ** 2))
 
     def _on_drawing_made(self, result) -> None:
         entry = getattr(self, "_drawing_entry", None) or {}
