@@ -163,7 +163,8 @@ class DenseCloudDialog(QDialog):
     suggestion about reduced photo copies.
 
     After exec(): `chosen_quality` (str) or `open_photo_copies` (True),
-    and `fill_holes` (the extra option, off unless ticked).
+    and the extra options `fill_holes` and `remove_highlights` (off unless
+    ticked).
     """
 
     def __init__(self, chunk: Chunk, parent: QWidget | None = None) -> None:
@@ -175,6 +176,7 @@ class DenseCloudDialog(QDialog):
         self.model_seconds: dict[str, float] = {}
         self.open_photo_copies = False
         self.fill_holes = False
+        self.remove_highlights = False
         self._chunk = chunk
 
         info = photo_info(chunk, chunk.alignment_photo_set)
@@ -244,6 +246,15 @@ class DenseCloudDialog(QDialog):
             "Adds surface that was not measured: the added points are also saved apart (filled.ply). "
             "A few minutes more.")
         extras_layout.addWidget(self._fill_box)
+        self._highlights_box = QCheckBox("Remove reflections from the photos", extras)
+        self._highlights_box.setToolTip(
+            "Shiny surfaces (varnish, metal, glass, wet stone) show reflections that slide over them as the "
+            "camera moves: dense stereo finds no match there and the texture keeps them. A quick first pass "
+            "finds the surface; each photo is then compared with the others that see the same spot, and what "
+            "it shows clearly brighter is taken out. Dense stereo and the texture then use the cleaned photos "
+            "(kept in the dense folder, under highlights, with masks of what was taken). Mirror-like objects "
+            "that shine from every side, such as a chrome knob, stay. A few minutes more.")
+        extras_layout.addWidget(self._highlights_box)
         layout.addWidget(extras)
 
         # -- suggestion
@@ -290,6 +301,7 @@ class DenseCloudDialog(QDialog):
     def _choose(self, quality: str) -> None:
         self.chosen_quality = quality
         self.fill_holes = self._fill_box.isChecked()
+        self.remove_highlights = self._highlights_box.isChecked()
         self.accept()
 
     def _photo_copies(self) -> None:

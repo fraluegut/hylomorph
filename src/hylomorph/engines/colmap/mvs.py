@@ -105,6 +105,10 @@ class DenseSettings:
     #: Extra, off by default: close holes on smooth surfaces surrounded by
     #: measured points (reconstruction.hole_fill). Adds unmeasured surface.
     fill_holes: bool = False
+    #: Extra, off by default: take the reflections out of the photos before
+    #: stereo (reconstruction.highlights), from a quick first pass's surface.
+    #: Dense stereo, fill holes and the texture then use the cleaned photos.
+    remove_highlights: bool = False
 
 
 @dataclass
@@ -151,6 +155,8 @@ def dense_reconstruct(
 
     shutil.rmtree(dense_dir, ignore_errors=True)
     chunk.dense_cloud_status = ReconstructionStatus.BUILDING
+    if settings.remove_highlights:
+        image_dir = _remove_highlights(model_dir, Path(image_dir), dense_dir, report, cancel_token)
 
     undistort_size = -1 if preset.max_image_size == -1 else max(preset.max_image_size, MIN_UNDISTORT_SIZE)
     report(
@@ -243,6 +249,52 @@ def dense_reconstruct(
         patch_match_seconds=patch_match_seconds,
         work_units=units,
     )
+
+
+#: The quick first pass whose surface the reflections are found on.
+SURFACE_PASS = QualityPreset("Surface", 400, 6, 2, False, "")
+SURFACE_PASS_UNDISTORT = 800
+
+
+def _remove_highlights(model_dir: Path, image_dir: Path, dense_dir: Path, report, cancel_token) -> Path:
+    """The extra Remove reflections step: a quick dense pass for the
+    surface, then each photo with its reflections taken out into
+    `dense_dir`/highlights (masks of what was taken in its masks/). Returns
+    the folder of the cleaned photos."""
+    import pycolmap
+
+    from hylomorph.reconstruction import highlights
+
+    work = dense_dir / "surface_pass"
+    work.mkdir(parents=True, exist_ok=True)
+    report("Reflections: a quick dense pass for the surface…")
+    undistort_options = pycolmap.UndistortCameraOptions()
+    undistort_options.max_image_size = SURFACE_PASS_UNDISTORT
+    pycolmap.undistort_images(output_path=work, input_path=model_dir, image_path=image_dir,
+                              num_patch_match_src_images=SURFACE_PASS.neighbours,
+                              undistort_options=undistort_options, cancellation_token=colmap_token(cancel_token))
+    check(cancel_token)
+    options = pycolmap.PatchMatchOptions()
+    options.max_image_size = SURFACE_PASS.max_image_size
+    options.geom_consistency = False
+    options.num_iterations = SURFACE_PASS.iterations
+    pycolmap.patch_match_stereo(work, options=options, cancellation_token=colmap_token(cancel_token))
+    check(cancel_token)
+    fusion_options = pycolmap.StereoFusionOptions()
+    fusion_options.max_image_size = SURFACE_PASS.max_image_size
+    pycolmap.stereo_fusion(work / "fused.ply", work, input_type="photometric", options=fusion_options,
+                           output_type="PLY", cancellation_token=colmap_token(cancel_token))
+    check(cancel_token)
+    cloud = read_ply_points(work / "fused.ply") if (work / "fused.ply").exists() else None
+    shutil.rmtree(work, ignore_errors=True)
+    if cloud is None or len(cloud) < 1000:
+        raise ValueError("Remove reflections: the quick dense pass found too little surface to look for "
+                         "reflections on. Build the dense cloud without that option.")
+    cleaned = dense_dir / "highlights"
+    highlights.remove_highlights(model_dir, image_dir, cloud.xyz, cleaned,
+                                 normals=cloud.normals if cloud.normals is not None and len(cloud.normals) == len(cloud) else None,
+                                 progress=report, cancel_token=cancel_token)
+    return cleaned
 
 
 def _fill_holes(cloud: SparsePointCloud, model_dir: Path, image_dir: Path, fused_path: Path, report,

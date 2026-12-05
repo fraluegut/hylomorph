@@ -1855,6 +1855,7 @@ class MainWindow(QMainWindow):
         if preset is not None:
             quality, estimate = preset.quality, None
             fill_holes = bool(getattr(preset, "fill_holes", False))
+            remove_highlights = bool(getattr(preset, "remove_highlights", False))
         else:
             dialog = DenseCloudDialog(chunk, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -1864,17 +1865,19 @@ class MainWindow(QMainWindow):
                 return
             quality = dialog.chosen_quality
             fill_holes = dialog.fill_holes
+            remove_highlights = dialog.remove_highlights
             estimate = ("dense", dialog.model_seconds.get(quality, 0.0))
         dense_dir = Path(chunk.alignment_dir or self.project.processing_dir) / self._version_name(
             f"dense_{quality.lower()}"
         )
+        settings = mvs.DenseSettings(quality=quality, fill_holes=fill_holes, remove_highlights=remove_highlights)
         self._run_stage(
             f"Building dense cloud ({quality}) for {chunk.name}",
             mvs.dense_reconstruct,
             (chunk, Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir or ""), dense_dir),
             self._on_dense_succeeded,
-            step=("Build Dense Cloud", mvs.DenseSettings(quality=quality, fill_holes=fill_holes), None),
-            kwargs={"settings": mvs.DenseSettings(quality=quality, fill_holes=fill_holes)},
+            step=("Build Dense Cloud", settings, None),
+            kwargs={"settings": settings},
             estimate=estimate,
         )
 
