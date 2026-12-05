@@ -1044,6 +1044,32 @@ Hylomorph icon instead of the penguin, and the Start menu gets a
 *Hylomorph Studio* entry. Restart the application to see the icon. On
 Windows the icon is `src/hylomorph/resources/branding/hylomorph.ico`.
 
+### Executables for Windows and Linux
+
+`dist/hylomorph-launcher-windows.exe` and `dist/hylomorph-launcher-linux`
+are small (~75 MB) single-file launchers: each carries the application
+(its wheel) and [uv](https://docs.astral.sh/uv/). The first run opens a
+window and installs, once, the heavy part into the user's folder
+(`%LOCALAPPDATA%\Hylomorph` on Windows, `~/.local/share/hylomorph` on
+Linux): Python 3.12, PyTorch built for the CUDA of the machine's NVIDIA
+driver (or for the CPU without one), COLMAP, Open3D and OpenCV, a few GB
+downloaded into uv's cache. Later runs start the application at once; a
+launcher carrying a new version installs it again (quick: from the
+cache). The AI models (SAM 2, SigLIP 2…) download on first use, as
+always.
+
+```bash
+uv run --no-project --python 3.12 --with pyinstaller python packaging/launcher/build.py   # Linux launcher
+sh packaging/launcher/build_windows.sh   # Windows launcher, from WSL with uv installed on Windows
+```
+
+`hylomorph-launcher --reinstall` installs again from scratch, `--where`
+prints the install folder, other arguments go to `hylomorph` (e.g.
+`hylomorph-launcher-linux process photos/ -o out.hyl`);
+`HYLOMORPH_LAUNCHER_CONSOLE=1` installs in the console, without a window.
+On Windows PyPI has COLMAP only without CUDA: everything works except
+Build Dense Cloud with COLMAP.
+
 To enable the reconstruction stages (each menu entry is disabled with a
 tooltip explaining what it needs until its extra is installed):
 
