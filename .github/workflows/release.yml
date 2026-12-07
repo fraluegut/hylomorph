@@ -1,0 +1,75 @@
+# Push a tag v<version> (the version in pyproject.toml) and this builds
+# the launchers for Linux and Windows and attaches them, with the wheel,
+# to a GitHub release of that tag.
+#   git tag v0.1.0b1 && git push origin v0.1.0b1
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:  # by hand from the Actions tab: builds, no release
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu the runners offer: its glibc lets the Linux
+        # launcher run on older distributions too.
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Tag matches the version in pyproject.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME but pyproject.toml says $version"
+            exit 1
+          fi
+
+      - name: Wheel
+        shell: bash
+        run: uv build --wheel --out-dir dist
+
+      - name: Launcher
+        shell: bash
+        run: >
+          uv run --no-project --python 3.12 --with pyinstaller
+          python packaging/launcher/build.py --wheel "$(ls dist/hylomorph-*.whl)" --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hylomorph-${{ runner.os }}
+          # The wheel is the same on both: ship the Linux one.
+          path: |
+            dist/hylomorph-launcher-*
+            ${{ runner.os == 'Linux' && 'dist/hylomorph-*.whl' || '' }}
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *a*|*b*|*rc*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Hylomorph ${GITHUB_REF_NAME#v}" --generate-notes $prerelease \
+            dist/hylomorph-launcher-* dist/hylomorph-*.whl
