@@ -30,16 +30,40 @@ MAX_DEPTH = 8
 
 def _geokeys(epsg: int) -> tuple[list[int], int]:
     """GeoTIFF keys for a projected EPSG (in metres)."""
-    keys = [1, 1, 0, 4,
-            1024, 0, 1, 1,  # GTModelType: projected
-            1025, 0, 1, 1,  # GTRasterType: pixel is area
-            3072, 0, 1, epsg,  # ProjectedCSType
-            3076, 0, 1, 9001]  # ProjLinearUnits: metre
+    keys = [
+        1,
+        1,
+        0,
+        4,
+        1024,
+        0,
+        1,
+        1,  # GTModelType: projected
+        1025,
+        0,
+        1,
+        1,  # GTRasterType: pixel is area
+        3072,
+        0,
+        1,
+        epsg,  # ProjectedCSType
+        3076,
+        0,
+        1,
+        9001,
+    ]  # ProjLinearUnits: metre
     return keys, 4
 
 
-def export_points(xyz: np.ndarray, rgb: np.ndarray, normals: np.ndarray | None, frame, path: Path, fmt: str,
-                  progress: Callable[[str], None] | None = None) -> Path:
+def export_points(
+    xyz: np.ndarray,
+    rgb: np.ndarray,
+    normals: np.ndarray | None,
+    frame,
+    path: Path,
+    fmt: str,
+    progress: Callable[[str], None] | None = None,
+) -> Path:
     """The cloud in map coordinates, as `fmt` (POINT_FORMATS)."""
     say = progress or (lambda _m: None)
     path = Path(path)
@@ -67,8 +91,11 @@ def export_points(xyz: np.ndarray, rgb: np.ndarray, normals: np.ndarray | None, 
         las = laspy.LasData(header)
         las.x, las.y, las.z = plane[:, 0], plane[:, 1], plane[:, 2]
         # 16-bit colour, as LAS readers expect.
-        las.red, las.green, las.blue = (rgb[:, 0].astype(np.uint16) * 257, rgb[:, 1].astype(np.uint16) * 257,
-                                        rgb[:, 2].astype(np.uint16) * 257)
+        las.red, las.green, las.blue = (
+            rgb[:, 0].astype(np.uint16) * 257,
+            rgb[:, 1].astype(np.uint16) * 257,
+            rgb[:, 2].astype(np.uint16) * 257,
+        )
         if fmt == "LAZ":
             las.write(str(path), laz_backend=laspy.LazBackend.Lazrs)
         else:
@@ -89,9 +116,13 @@ def export_points(xyz: np.ndarray, rgb: np.ndarray, normals: np.ndarray | None, 
             data["nx"], data["ny"], data["nz"] = n.T
         data["red"], data["green"], data["blue"] = rgb.T
         kinds = {"<f8": "double", "<f4": "float", "u1": "uchar"}
-        header = ["ply", "format binary_little_endian 1.0", "comment Hylomorph Studio",
-                  f"comment crs {frame.crs_name}" + (f" EPSG:{frame.epsg}" if frame.epsg else ""),
-                  f"element vertex {len(plane)}"]
+        header = [
+            "ply",
+            "format binary_little_endian 1.0",
+            "comment Hylomorph Studio",
+            f"comment crs {frame.crs_name}" + (f" EPSG:{frame.epsg}" if frame.epsg else ""),
+            f"element vertex {len(plane)}",
+        ]
         header += [f"property {kinds[t]} {name}" for name, t in fields] + ["end_header"]
         with open(path, "wb") as f:
             f.write(("\n".join(header) + "\n").encode())
@@ -99,8 +130,14 @@ def export_points(xyz: np.ndarray, rgb: np.ndarray, normals: np.ndarray | None, 
     elif fmt == "XYZ":
         decimals = 3 if frame.units == "m" else 6
         table = np.c_[plane, rgb]
-        np.savetxt(path, table, fmt=[f"%.{decimals}f"] * 3 + ["%d"] * 3, delimiter=" ",
-                   header="x y z r g b", comments="// ")
+        np.savetxt(
+            path,
+            table,
+            fmt=[f"%.{decimals}f"] * 3 + ["%d"] * 3,
+            delimiter=" ",
+            header="x y z r g b",
+            comments="// ",
+        )
     else:
         raise ValueError(f"Unknown point format: {fmt}")
     return path
@@ -112,11 +149,13 @@ def _write_prj(path: Path, epsg: int) -> None:
     if not (32601 <= epsg <= 32660 or 32701 <= epsg <= 32760):
         return
     zone, north = epsg % 100, epsg < 32700
-    wkt = (f'PROJCS["WGS_1984_UTM_Zone_{zone}{"N" if north else "S"}",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",'
-           'SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]'
-           ',PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",'
-           f'{0.0 if north else 10000000.0}],PARAMETER["Central_Meridian",{(zone - 1) * 6 - 180 + 3}.0],'
-           'PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]')
+    wkt = (
+        f'PROJCS["WGS_1984_UTM_Zone_{zone}{"N" if north else "S"}",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",'
+        'SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]'
+        ',PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",'
+        f'{0.0 if north else 10000000.0}],PARAMETER["Central_Meridian",{(zone - 1) * 6 - 180 + 3}.0],'
+        'PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'
+    )
     path.with_suffix(".prj").write_text(wkt)
 
 
@@ -132,7 +171,9 @@ class TilesResult:
     georeferenced: bool
 
 
-def _site_frame(frame, centre_map: np.ndarray) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray | None]:
+def _site_frame(
+    frame, centre_map: np.ndarray
+) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray | None]:
     """map -> local east/north/up metres at the site centre, and the 4x4
     tile transform from there into ECEF (None when not georeferenced)."""
     from hylomorph.core import georef
@@ -145,7 +186,9 @@ def _site_frame(frame, centre_map: np.ndarray) -> tuple[Callable[[np.ndarray], n
         zone = (epsg - 25800, True)
     if zone is None:
         return (lambda p: np.asarray(p, dtype=np.float64) - centre_map), None
-    lat0, lon0 = georef.utm_to_geodetic(np.array([centre_map[0]]), np.array([centre_map[1]]), *zone)[0]
+    lat0, lon0 = georef.utm_to_geodetic(
+        np.array([centre_map[0]]), np.array([centre_map[1]]), *zone
+    )[0]
     h0 = float(centre_map[2])
     origin = georef.geodetic_to_ecef(np.array([lat0]), np.array([lon0]), np.array([h0]))[0]
     axes = georef.enu_axes(lat0, lon0)
@@ -162,8 +205,13 @@ def _site_frame(frame, centre_map: np.ndarray) -> tuple[Callable[[np.ndarray], n
     return to_local, transform
 
 
-def _glb(positions: np.ndarray, indices: np.ndarray, uvs: np.ndarray | None, colours: np.ndarray | None,
-         texture_uri: str | None) -> bytes:
+def _glb(
+    positions: np.ndarray,
+    indices: np.ndarray,
+    uvs: np.ndarray | None,
+    colours: np.ndarray | None,
+    texture_uri: str | None,
+) -> bytes:
     """One mesh primitive as GLB: z-up local metres turned to glTF's y-up."""
     pos = np.c_[positions[:, 0], positions[:, 2], -positions[:, 1]].astype(np.float32)
     chunks: list[bytes] = []
@@ -174,7 +222,12 @@ def _glb(positions: np.ndarray, indices: np.ndarray, uvs: np.ndarray | None, col
         offset = sum(len(c) for c in chunks)
         chunks.append(raw + b"\0" * (-len(raw) % 4))
         views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(raw), "target": target})
-        acc = {"bufferView": len(views) - 1, "componentType": component, "count": len(data), "type": kind}
+        acc = {
+            "bufferView": len(views) - 1,
+            "componentType": component,
+            "count": len(data),
+            "type": kind,
+        }
         if minmax:
             acc["min"], acc["max"] = data.min(axis=0).tolist(), data.max(axis=0).tolist()
         if component == 5121:
@@ -188,25 +241,43 @@ def _glb(positions: np.ndarray, indices: np.ndarray, uvs: np.ndarray | None, col
     if uvs is not None and texture_uri:
         attributes["TEXCOORD_0"] = add(uvs.astype(np.float32), "VEC2", 5126, 34962)
         material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
-        extra = {"images": [{"uri": texture_uri}], "textures": [{"sampler": 0, "source": 0}],
-                 "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}]}
+        extra = {
+            "images": [{"uri": texture_uri}],
+            "textures": [{"sampler": 0, "source": 0}],
+            "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+        }
     elif colours is not None:
-        attributes["COLOR_0"] = add(np.c_[colours, np.full(len(colours), 255)].astype(np.uint8), "VEC4", 5121,
-                                    34962)
-    material["extensions"] = {"KHR_materials_unlit": {}}  # photogrammetry: the light is in the colours
+        attributes["COLOR_0"] = add(
+            np.c_[colours, np.full(len(colours), 255)].astype(np.uint8), "VEC4", 5121, 34962
+        )
+    material["extensions"] = {
+        "KHR_materials_unlit": {}
+    }  # photogrammetry: the light is in the colours
     index = add(indices.astype(np.uint32).ravel(), "SCALAR", 5125, 34963)
-    gltf = {"asset": {"version": "2.0", "generator": "Hylomorph Studio"}, "scene": 0,
-            "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
-            "meshes": [{"primitives": [{"attributes": attributes, "indices": index, "material": 0}]}],
-            "materials": [material], "extensionsUsed": ["KHR_materials_unlit"],
-            "buffers": [{"byteLength": sum(len(c) for c in chunks)}], "bufferViews": views, "accessors": accessors,
-            **extra}
+    gltf = {
+        "asset": {"version": "2.0", "generator": "Hylomorph Studio"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": attributes, "indices": index, "material": 0}]}],
+        "materials": [material],
+        "extensionsUsed": ["KHR_materials_unlit"],
+        "buffers": [{"byteLength": sum(len(c) for c in chunks)}],
+        "bufferViews": views,
+        "accessors": accessors,
+        **extra,
+    }
     js = json.dumps(gltf, separators=(",", ":")).encode()
     js += b" " * (-len(js) % 4)
     binary = b"".join(chunks)
     total = 12 + 8 + len(js) + 8 + len(binary)
-    return (struct.pack("<III", 0x46546C67, 2, total) + struct.pack("<II", len(js), 0x4E4F534A) + js
-            + struct.pack("<II", len(binary), 0x004E4942) + binary)
+    return (
+        struct.pack("<III", 0x46546C67, 2, total)
+        + struct.pack("<II", len(js), 0x4E4F534A)
+        + js
+        + struct.pack("<II", len(binary), 0x004E4942)
+        + binary
+    )
 
 
 def _box(points: np.ndarray) -> list[float]:
@@ -222,9 +293,14 @@ def _sample_texture(texture: np.ndarray, uv: np.ndarray) -> np.ndarray:
     return texture[y, x, :3]
 
 
-def export_tiles(texture_dir: Path, frame, model_to_cloud: Callable[[np.ndarray], np.ndarray] | None,
-                 out_dir: Path, progress: Callable[[str], None] | None = None,
-                 leaf_faces: int = TILE_FACES) -> TilesResult:
+def export_tiles(
+    texture_dir: Path,
+    frame,
+    model_to_cloud: Callable[[np.ndarray], np.ndarray] | None,
+    out_dir: Path,
+    progress: Callable[[str], None] | None = None,
+    leaf_faces: int = TILE_FACES,
+) -> TilesResult:
     """The textured model (texture_dir: viewport.npz + texture.png) as 3D
     Tiles 1.1 (glTF content, REPLACE refinement): leaves with the full
     mesh and texture, parents simplified with colours from the texture."""
@@ -275,14 +351,18 @@ def export_tiles(texture_dir: Path, frame, model_to_cloud: Callable[[np.ndarray]
             uv[:, 1] = 1.0 - uv[:, 1]  # glTF: v down
             uri = "texture.jpg" if page == 0 else f"texture_{page}.jpg"
             file = f"{name}_{page}.glb" if page else f"{name}.glb"
-            (tiles_dir / file).write_bytes(_glb(pos, inverse.reshape(-1, 3), uv, None, uri if atlas else None))
+            (tiles_dir / file).write_bytes(
+                _glb(pos, inverse.reshape(-1, 3), uv, None, uri if atlas else None)
+            )
             files.append(file)
         return files
 
     def simplified(ids: np.ndarray, name: str) -> tuple[str, float]:
         used, inverse = np.unique(faces[ids].ravel(), return_inverse=True)
-        mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(local[used]),
-                                         o3d.utility.Vector3iVector(inverse.reshape(-1, 3).astype(np.int32)))
+        mesh = o3d.geometry.TriangleMesh(
+            o3d.utility.Vector3dVector(local[used]),
+            o3d.utility.Vector3iVector(inverse.reshape(-1, 3).astype(np.int32)),
+        )
         if atlas:  # vertex colours from the texture, at each vertex's first corner
             corner_uv = uvs[ids].reshape(-1, 2)
             corner_page = np.repeat(pages[ids], 3)
@@ -322,20 +402,33 @@ def export_tiles(texture_dir: Path, frame, model_to_cloud: Callable[[np.ndarray]
         c = centroids[ids]
         mid = np.median(c[:, :2], axis=0)
         children = []
-        for k, quad in enumerate(((c[:, 0] < mid[0]) & (c[:, 1] < mid[1]), (c[:, 0] >= mid[0]) & (c[:, 1] < mid[1]),
-                                  (c[:, 0] < mid[0]) & (c[:, 1] >= mid[1]),
-                                  (c[:, 0] >= mid[0]) & (c[:, 1] >= mid[1]))):
+        for k, quad in enumerate(
+            (
+                (c[:, 0] < mid[0]) & (c[:, 1] < mid[1]),
+                (c[:, 0] >= mid[0]) & (c[:, 1] < mid[1]),
+                (c[:, 0] < mid[0]) & (c[:, 1] >= mid[1]),
+                (c[:, 0] >= mid[0]) & (c[:, 1] >= mid[1]),
+            )
+        ):
             if quad.any():
                 children.append(node(ids[quad], depth + 1, f"{name}{k}"))
-        return {"boundingVolume": {"box": box}, "geometricError": error, "refine": "REPLACE",
-                "content": {"uri": f"tiles/{file}"}, "children": children}
+        return {
+            "boundingVolume": {"box": box},
+            "geometricError": error,
+            "refine": "REPLACE",
+            "content": {"uri": f"tiles/{file}"},
+            "children": children,
+        }
 
     say(f"Tiling {len(faces):,} faces…")
     root = node(np.arange(len(faces)), 0, "t")
     root["geometricError"] = max(root["geometricError"], 1e-3)
     if transform is not None:
         root["transform"] = transform.T.ravel().tolist()  # column-major
-    tileset = {"asset": {"version": "1.1", "generator": "Hylomorph Studio"},
-               "geometricError": root["geometricError"] * 4, "root": root}
+    tileset = {
+        "asset": {"version": "1.1", "generator": "Hylomorph Studio"},
+        "geometricError": root["geometricError"] * 4,
+        "root": root,
+    }
     (out_dir / "tileset.json").write_text(json.dumps(tileset, indent=1))
     return TilesResult(out_dir, counter[0], depth_reached[0], len(faces), transform is not None)

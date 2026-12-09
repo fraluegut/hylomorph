@@ -49,9 +49,7 @@ AUTO_EXHAUSTIVE_LIMIT = 250
 VOCAB_TREE_NEIGHBOURS = 50
 #: COLMAP's vocabulary tree (Flickr 100K images, 32K words: up to ~10 000 photos),
 #: downloaded once into the user's cache.
-VOCAB_TREE_URL = (
-    "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
-)
+VOCAB_TREE_URL = "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
 
 #: Lens model per camera group. Auto reads it from the photos (EXIF focal
 #: length in 35 mm terms, image shape); the others force it.
@@ -286,11 +284,17 @@ def lens_model(images: list[Image], choice: str = "Auto") -> str:
     """
     first = images[0]
     w, h = first.width or (first.exif.width or 0), first.height or (first.exif.height or 0)
-    if choice == "Spherical (360°)" or (choice == "Auto" and w and h and abs(w / h - 2.0) < 0.01 and w >= 2000):
+    if choice == "Spherical (360°)" or (
+        choice == "Auto" and w and h and abs(w / h - 2.0) < 0.01 and w >= 2000
+    ):
         return "EQUIRECTANGULAR"
     f35 = first.exif.focal_length_35mm
     if choice == "Fisheye" or (choice == "Auto" and f35 and f35 < FISHEYE_35MM):
-        return "OPENCV_FISHEYE" if len(images) >= MIN_PHOTOS_FOR_FULL_LENS_MODEL else "SIMPLE_RADIAL_FISHEYE"
+        return (
+            "OPENCV_FISHEYE"
+            if len(images) >= MIN_PHOTOS_FOR_FULL_LENS_MODEL
+            else "SIMPLE_RADIAL_FISHEYE"
+        )
     return "OPENCV" if len(images) >= MIN_PHOTOS_FOR_FULL_LENS_MODEL else "SIMPLE_RADIAL"
 
 
@@ -335,7 +339,9 @@ class _DatabaseProgress:
     database from a side thread: extracting all photos in one call is far
     faster than one call per photo, but gives no callback of its own."""
 
-    def __init__(self, database_path: Path, table: str, total: int, label: str, report: ProgressCallback):
+    def __init__(
+        self, database_path: Path, table: str, total: int, label: str, report: ProgressCallback
+    ):
         self._path, self._table, self._total, self._label = database_path, table, total, label
         self._report = report
         self._stop = threading.Event()
@@ -368,8 +374,14 @@ class _DatabaseProgress:
             last = done
             done = min(done, self._total)
             elapsed = time.monotonic() - self._start
-            eta = f", ~{elapsed / done * (self._total - done):.0f}s remaining" if 0 < done < self._total else ""
-            self._report(f"{self._label}: {done}/{self._total} photos ({elapsed:.0f}s elapsed{eta})…")
+            eta = (
+                f", ~{elapsed / done * (self._total - done):.0f}s remaining"
+                if 0 < done < self._total
+                else ""
+            )
+            self._report(
+                f"{self._label}: {done}/{self._total} photos ({elapsed:.0f}s elapsed{eta})…"
+            )
 
 
 def _pose_prior_count(database_path: Path) -> int:
@@ -446,7 +458,11 @@ def align_photos(
     # Stale outputs from an earlier alignment: a new database means new
     # features with the current settings; dense results belong to the old
     # model's coordinate frame.
-    for stale in (database_path, workspace_dir / "database.db-wal", workspace_dir / "database.db-shm"):
+    for stale in (
+        database_path,
+        workspace_dir / "database.db-wal",
+        workspace_dir / "database.db-shm",
+    ):
         stale.unlink(missing_ok=True)
     for stale_dir in (sparse_path, workspace_dir / "dense"):
         shutil.rmtree(stale_dir, ignore_errors=True)
@@ -458,7 +474,9 @@ def align_photos(
             raise ValueError(f"No alignment to add photos to in {extend}")
         shutil.copyfile(Path(extend) / "database.db", database_path)
         if settings.mapper == "Global":
-            report("Adding photos uses the incremental method (the global one always starts from scratch).")
+            report(
+                "Adding photos uses the incremental method (the global one always starts from scratch)."
+            )
 
     if photo_set is not None:
         names = dict(photo_set.files)
@@ -482,7 +500,11 @@ def align_photos(
 
         mask_dir = workspace_dir / "masks"
         count = photo_masks.write_colmap_masks(
-            chunk, chunk.masks_dir, mask_dir, {name: image_id for image_id, name in names.items()}, image_dir
+            chunk,
+            chunk.masks_dir,
+            mask_dir,
+            {name: image_id for image_id, name in names.items()},
+            image_dir,
         )
         if count:
             report(f"Applying masks to {count} photo(s): no tie points in masked areas.")
@@ -502,7 +524,9 @@ def align_photos(
     new_count = sum(len(g) for g in todo)
     if extend is not None:
         if new_count == 0:
-            raise ValueError("No new photos to add: every photo of the chunk is already in the alignment.")
+            raise ValueError(
+                "No new photos to add: every photo of the chunk is already in the alignment."
+            )
         report(f"Adding {new_count} photo(s) to the alignment of {total - new_count}.")
     report(
         f"Extracting SIFT features from {new_count} photos "
@@ -524,15 +548,19 @@ def align_photos(
                 reader_options.camera_params = ",".join(f"{v:.10g}" for v in params)
                 calibrated_groups += 1
                 fixed_groups += int(cal.fixed)
-                report(f"{len(group)} photo(s) use the chessboard calibration ({cal.photos} photos, "
-                       f"{cal.rms:.2f} px){', held fixed' if cal.fixed else ', refined by the alignment'}.")
+                report(
+                    f"{len(group)} photo(s) use the chessboard calibration ({cal.photos} photos, "
+                    f"{cal.rms:.2f} px){', held fixed' if cal.fixed else ', refined by the alignment'}."
+                )
             camera_mode = pycolmap.CameraMode.SINGLE
             known = [existing[n] for n in group if n in existing]
             if known:  # photos of a camera already calibrated in the alignment: the same camera
                 reader_options.existing_camera_id = known[0]
                 camera_mode = pycolmap.CameraMode.AUTO
             if model != "OPENCV" and model != "SIMPLE_RADIAL":
-                report(f"{len(group)} photo(s) with a {model.replace('_', ' ').lower()} lens model.")
+                report(
+                    f"{len(group)} photo(s) with a {model.replace('_', ' ').lower()} lens model."
+                )
             if mask_dir is not None:
                 reader_options.mask_path = str(mask_dir)
             pycolmap.extract_features(
@@ -555,31 +583,45 @@ def align_photos(
         pairing_options = pycolmap.SpatialPairingOptions()
         pairing_options.min_num_neighbors = 20
         pycolmap.match_spatial(
-            database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
+            database_path,
+            pairing_options=pairing_options,
+            cancellation_token=colmap_token(cancel_token),
         )
     elif pairing == "Vocabulary tree":
         try:
             tree = vocab_tree(report)
         except OSError as exc:
-            report(f"The vocabulary tree could not be downloaded ({exc}); matching sequentially instead.")
+            report(
+                f"The vocabulary tree could not be downloaded ({exc}); matching sequentially instead."
+            )
             pairing = "Sequential"
         else:
-            report(f"Matching each photo with the {VOCAB_TREE_NEIGHBOURS} that look most like it (vocabulary tree)…")
+            report(
+                f"Matching each photo with the {VOCAB_TREE_NEIGHBOURS} that look most like it (vocabulary tree)…"
+            )
             pairing_options = pycolmap.VocabTreePairingOptions()
             pairing_options.vocab_tree_path = str(tree)
             pairing_options.num_images = min(VOCAB_TREE_NEIGHBOURS, max(total - 1, 1))
             pycolmap.match_vocabtree(
-                database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
+                database_path,
+                pairing_options=pairing_options,
+                cancellation_token=colmap_token(cancel_token),
             )
     if pairing == "Sequential":
-        report(f"Matching each photo with the next {SEQUENTIAL_OVERLAP} in file-name order (sequential)…")
+        report(
+            f"Matching each photo with the next {SEQUENTIAL_OVERLAP} in file-name order (sequential)…"
+        )
         pairing_options = pycolmap.SequentialPairingOptions()
         pairing_options.overlap = SEQUENTIAL_OVERLAP
         pycolmap.match_sequential(
-            database_path, pairing_options=pairing_options, cancellation_token=colmap_token(cancel_token)
+            database_path,
+            pairing_options=pairing_options,
+            cancellation_token=colmap_token(cancel_token),
         )
     elif pairing not in ("Reference (GPS)", "Vocabulary tree"):
-        report(f"Matching all {total * (total - 1) // 2:,} photo pairs (exhaustive) — no per-pair progress…")
+        report(
+            f"Matching all {total * (total - 1) // 2:,} photo pairs (exhaustive) — no per-pair progress…"
+        )
         pycolmap.match_exhaustive(database_path, cancellation_token=colmap_token(cancel_token))
     check(cancel_token)
     report(f"Matching done ({time.monotonic() - match_start:.0f}s elapsed).")
@@ -605,14 +647,23 @@ def align_photos(
             # the cameras already aligned stay where they are: the frame,
             # region, scale and markers of the alignment stay valid
             mapper_options.fix_existing_frames = True
-        watch = _LiveMapping(workspace_dir / "snapshots", total, preview) if preview is not None else None
+        watch = (
+            _LiveMapping(workspace_dir / "snapshots", total, preview)
+            if preview is not None
+            else None
+        )
         if watch is not None:
             mapper_options.snapshot_path = str(watch.folder)
             mapper_options.snapshot_frames_freq = watch.every
         try:
             reconstructions = pycolmap.incremental_mapping(
-                database_path, image_dir, sparse_path, options=mapper_options, input_path=previous_model or "",
-                next_image_callback=watch, cancellation_token=colmap_token(cancel_token)
+                database_path,
+                image_dir,
+                sparse_path,
+                options=mapper_options,
+                input_path=previous_model or "",
+                next_image_callback=watch,
+                cancellation_token=colmap_token(cancel_token),
             )
         finally:
             if watch is not None:
@@ -625,7 +676,9 @@ def align_photos(
         for image in chunk.images.values():
             image.alignment_status = AlignmentStatus.FAILED
         chunk.sparse_cloud_status = ReconstructionStatus.FAILED
-        return AlignmentResult(0, chunk.photo_count, 0, database_path, sparse_path, image_dir=image_dir)
+        return AlignmentResult(
+            0, chunk.photo_count, 0, database_path, sparse_path, image_dir=image_dir
+        )
 
     best = max(reconstructions.values(), key=lambda rec: rec.num_reg_images())
     if len(reconstructions) > 1:
@@ -644,7 +697,9 @@ def align_photos(
     name_to_image = {names[img.id]: img for img in chunk.images.values()}
     aligned_names = {img.name for img in best.images.values()}
     for name, image in name_to_image.items():
-        image.alignment_status = AlignmentStatus.ALIGNED if name in aligned_names else AlignmentStatus.FAILED
+        image.alignment_status = (
+            AlignmentStatus.ALIGNED if name in aligned_names else AlignmentStatus.FAILED
+        )
 
     points_per_image = {img.name: img.num_points3D for img in best.images.values()}
     for name, image in name_to_image.items():
@@ -652,7 +707,9 @@ def align_photos(
 
     points = list(best.points3D.values())
     errors = np.fromiter((pt.error for pt in points), dtype=np.float64, count=len(points))
-    track_lengths = np.fromiter((pt.track.length() for pt in points), dtype=np.float64, count=len(points))
+    track_lengths = np.fromiter(
+        (pt.track.length() for pt in points), dtype=np.float64, count=len(points)
+    )
     point_cloud = _points_of(best)
     mean_error = float(errors.mean()) if errors.size else 0.0
     mean_track = float(track_lengths.mean()) if track_lengths.size else 0.0
@@ -701,8 +758,12 @@ def _calibration_for(chunk: Chunk, image: Image, staged: Path):
         width, height = image.width, image.height
     for entry in chunk.lens_calibrations:
         cal = LensCalibration.from_json(entry)
-        full = cal.matches(image.exif.camera_make, image.exif.camera_model, image.width or width,
-                           image.height or height)
+        full = cal.matches(
+            image.exif.camera_make,
+            image.exif.camera_model,
+            image.width or width,
+            image.height or height,
+        )
         params = cal.scaled_to(width, height) if full else None
         if params is not None:
             return cal, params
@@ -725,7 +786,11 @@ def _existing_images(database_path: Path) -> dict[str, int]:
 
 
 def _stage_images(
-    chunk: Chunk, names: dict[str, str], image_dir: Path, report: ProgressCallback, cancel_token: CancelToken | None
+    chunk: Chunk,
+    names: dict[str, str],
+    image_dir: Path,
+    report: ProgressCallback,
+    cancel_token: CancelToken | None,
 ) -> Path:
     """Put every photo into one folder, as COLMAP needs.
 
@@ -756,7 +821,9 @@ def _stage_images(
     started = time.monotonic()
     for i, (image, target) in enumerate(to_copy, start=1):
         check(cancel_token)
-        report(f"Copying photos from the Windows drive: {i}/{len(to_copy)} photos ({time.monotonic() - started:.0f}s elapsed)…")
+        report(
+            f"Copying photos from the Windows drive: {i}/{len(to_copy)} photos ({time.monotonic() - started:.0f}s elapsed)…"
+        )
         partial = target.with_name(target.name + ".part")
         shutil.copyfile(image.path, partial)
         partial.replace(target)

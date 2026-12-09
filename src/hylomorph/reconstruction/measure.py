@@ -53,7 +53,9 @@ def polygon_mask(info: DemInfo, polygon: np.ndarray) -> np.ndarray:
     cols = (p[:, 0] - info.x0) / info.resolution - 0.5
     rows = (info.y0 - p[:, 1]) / info.resolution - 0.5
     mask = PILImage.new("L", (info.width, info.height), 0)
-    ImageDraw.Draw(mask).polygon([(float(c), float(r)) for c, r in zip(cols, rows, strict=True)], fill=1)
+    ImageDraw.Draw(mask).polygon(
+        [(float(c), float(r)) for c, r in zip(cols, rows, strict=True)], fill=1
+    )
     return np.asarray(mask, dtype=bool)
 
 
@@ -71,7 +73,12 @@ def sample(z: np.ndarray, info: DemInfo, xy: np.ndarray) -> np.ndarray:
     out = np.zeros(len(xy))
     weight = np.zeros(len(xy))
     valid = _valid(z)
-    for dr, dc, w in ((0, 0, (1 - fr) * (1 - fc)), (0, 1, (1 - fr) * fc), (1, 0, fr * (1 - fc)), (1, 1, fr * fc)):
+    for dr, dc, w in (
+        (0, 0, (1 - fr) * (1 - fc)),
+        (0, 1, (1 - fr) * fc),
+        (1, 0, fr * (1 - fc)),
+        (1, 1, fr * fc),
+    ):
         rr, cc = r0 + dr, c0 + dc
         inside = (rr >= 0) & (rr < info.height) & (cc >= 0) & (cc < info.width)
         ok = np.zeros(len(xy), dtype=bool)
@@ -128,10 +135,11 @@ def surface_area(z: np.ndarray, mask: np.ndarray, resolution: float) -> float:
     return float((tilt[mask]).sum() * resolution * resolution)
 
 
-def base_surface(z: np.ndarray, info: DemInfo, polygon: np.ndarray, base: str,
-                 level: float | None = None) -> tuple[np.ndarray, float | None]:
+def base_surface(
+    z: np.ndarray, info: DemInfo, polygon: np.ndarray, base: str, level: float | None = None
+) -> tuple[np.ndarray, float | None]:
     """Base height on every cell, from the outline's heights (or level)."""
-    rows, cols = np.mgrid[0:info.height, 0:info.width]
+    rows, cols = np.mgrid[0 : info.height, 0 : info.width]
     x = info.x0 + (cols + 0.5) * info.resolution
     y = info.y0 - (rows + 0.5) * info.resolution
     if base == "Custom level":
@@ -155,8 +163,13 @@ def base_surface(z: np.ndarray, info: DemInfo, polygon: np.ndarray, base: str,
     return plane, float(coef[2])
 
 
-def volume(z: np.ndarray, info: DemInfo, polygon: np.ndarray, base: str = "Best fit plane",
-           level: float | None = None) -> VolumeResult:
+def volume(
+    z: np.ndarray,
+    info: DemInfo,
+    polygon: np.ndarray,
+    base: str = "Best fit plane",
+    level: float | None = None,
+) -> VolumeResult:
     polygon = np.asarray(polygon, dtype=np.float64)[:, :2]
     mask = polygon_mask(info, polygon)
     valid = _valid(z) & mask
@@ -209,8 +222,16 @@ def profile(z: np.ndarray, info: DemInfo, line: np.ndarray, step: float | None =
     ok = np.isfinite(dh)
     surface = float(np.hypot(seg[ok], dh[ok]).sum() + seg[~ok].sum())
     vertices = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))].tolist()
-    return Profile(distance, xy, h, float(distance[-1]), surface, float(dh[ok & (dh > 0)].sum()),
-                   float(-dh[ok & (dh < 0)].sum()), vertices)
+    return Profile(
+        distance,
+        xy,
+        h,
+        float(distance[-1]),
+        surface,
+        float(dh[ok & (dh > 0)].sum()),
+        float(-dh[ok & (dh < 0)].sum()),
+        vertices,
+    )
 
 
 # ------------------------------------------------------------------- contours
@@ -248,8 +269,20 @@ def _smooth(z: np.ndarray, valid: np.ndarray, sigma: float) -> np.ndarray:
 # Marching squares: corners (top-left, top-right, bottom-right,
 # bottom-left) above the level -> pairs of crossed edges (0 top, 1 right,
 # 2 bottom, 3 left). Saddles (5, 10) are split by the cell's mean.
-_CASES = {1: [(3, 0)], 2: [(0, 1)], 3: [(3, 1)], 4: [(1, 2)], 6: [(0, 2)], 7: [(3, 2)], 8: [(2, 3)],
-          9: [(2, 0)], 11: [(2, 1)], 12: [(1, 3)], 13: [(1, 0)], 14: [(0, 3)]}
+_CASES = {
+    1: [(3, 0)],
+    2: [(0, 1)],
+    3: [(3, 1)],
+    4: [(1, 2)],
+    6: [(0, 2)],
+    7: [(3, 2)],
+    8: [(2, 3)],
+    9: [(2, 0)],
+    11: [(2, 1)],
+    12: [(1, 3)],
+    13: [(1, 0)],
+    14: [(0, 3)],
+}
 # (centre above: the low corners are cut off; centre below: the high ones)
 _SADDLE = {5: ([(0, 1), (2, 3)], [(3, 0), (1, 2)]), 10: ([(3, 0), (1, 2)], [(0, 1), (2, 3)])}
 
@@ -258,7 +291,7 @@ def _trace(f: np.ndarray, level: float) -> list[tuple[np.ndarray, bool]]:
     """Iso-lines of a grid (NaN = no data) in (row, col) coordinates."""
     tl, tr, br, bl = f[:-1, :-1], f[:-1, 1:], f[1:, 1:], f[1:, :-1]
     ok = np.isfinite(tl) & np.isfinite(tr) & np.isfinite(br) & np.isfinite(bl)
-    idx = ((tl > level) * 1 + (tr > level) * 2 + (br > level) * 4 + (bl > level) * 8)
+    idx = (tl > level) * 1 + (tr > level) * 2 + (br > level) * 4 + (bl > level) * 8
     idx[~ok] = 0
     rows, cols = np.nonzero((idx != 0) & (idx != 15))
     if len(rows) == 0:
@@ -269,11 +302,23 @@ def _trace(f: np.ndarray, level: float) -> list[tuple[np.ndarray, bool]]:
         if edge == 0:
             a, b, key, p0, p1 = f[r, c], f[r, c + 1], ("h", r, c), (r, c), (r, c + 1)
         elif edge == 2:
-            a, b, key, p0, p1 = f[r + 1, c], f[r + 1, c + 1], ("h", r + 1, c), (r + 1, c), (r + 1, c + 1)
+            a, b, key, p0, p1 = (
+                f[r + 1, c],
+                f[r + 1, c + 1],
+                ("h", r + 1, c),
+                (r + 1, c),
+                (r + 1, c + 1),
+            )
         elif edge == 3:
             a, b, key, p0, p1 = f[r, c], f[r + 1, c], ("v", r, c), (r, c), (r + 1, c)
         else:
-            a, b, key, p0, p1 = f[r, c + 1], f[r + 1, c + 1], ("v", r, c + 1), (r, c + 1), (r + 1, c + 1)
+            a, b, key, p0, p1 = (
+                f[r, c + 1],
+                f[r + 1, c + 1],
+                ("v", r, c + 1),
+                (r, c + 1),
+                (r + 1, c + 1),
+            )
         t = (level - a) / (b - a) if b != a else 0.5
         return key, (p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t)
 
@@ -328,8 +373,12 @@ def simplify(points: np.ndarray, tolerance: float) -> np.ndarray:
             continue
         seg = points[b] - points[a]
         n = np.linalg.norm(seg)
-        rel = points[a + 1:b] - points[a]
-        d = np.abs(seg[0] * rel[:, 1] - seg[1] * rel[:, 0]) / n if n > 0 else np.linalg.norm(rel, axis=1)
+        rel = points[a + 1 : b] - points[a]
+        d = (
+            np.abs(seg[0] * rel[:, 1] - seg[1] * rel[:, 0]) / n
+            if n > 0
+            else np.linalg.norm(rel, axis=1)
+        )
         i = int(np.argmax(d))
         if d[i] > tolerance:
             keep[a + 1 + i] = True
@@ -337,8 +386,15 @@ def simplify(points: np.ndarray, tolerance: float) -> np.ndarray:
     return points[keep]
 
 
-def contours(z: np.ndarray, info: DemInfo, interval: float, major_every: int = 5, smoothing: float = 1.0,
-             start: float | None = None, progress=None) -> list[Contour]:
+def contours(
+    z: np.ndarray,
+    info: DemInfo,
+    interval: float,
+    major_every: int = 5,
+    smoothing: float = 1.0,
+    start: float | None = None,
+    progress=None,
+) -> list[Contour]:
     """Contour lines every `interval` (every `major_every`-th is major),
     after smoothing the DEM by `smoothing` cells (noise makes ragged
     lines)."""
@@ -351,7 +407,11 @@ def contours(z: np.ndarray, info: DemInfo, interval: float, major_every: int = 5
     res = info.resolution * factor
     if factor > 1:  # average blocks of cells
         h, w = (z.shape[0] // factor) * factor, (z.shape[1] // factor) * factor
-        zz = np.where(valid, z, 0.0)[:h, :w].reshape(h // factor, factor, w // factor, factor).sum(axis=(1, 3))
+        zz = (
+            np.where(valid, z, 0.0)[:h, :w]
+            .reshape(h // factor, factor, w // factor, factor)
+            .sum(axis=(1, 3))
+        )
         nn = valid[:h, :w].reshape(h // factor, factor, w // factor, factor).sum(axis=(1, 3))
         with np.errstate(invalid="ignore", divide="ignore"):
             grid = np.where(nn > factor * factor / 2, zz / np.maximum(nn, 1), np.nan)
@@ -382,18 +442,64 @@ def contours(z: np.ndarray, info: DemInfo, interval: float, major_every: int = 5
 def contours_dxf(lines: list[Contour], path, units_metres: bool = True) -> None:
     """DXF R12: each contour a 3D POLYLINE at its height, on layer
     CONTOUR_MAJOR or CONTOUR_MINOR (readable by any CAD/GIS)."""
-    out = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1009", "0", "ENDSEC",
-           "0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "2"]
+    out = [
+        "0",
+        "SECTION",
+        "2",
+        "HEADER",
+        "9",
+        "$ACADVER",
+        "1",
+        "AC1009",
+        "0",
+        "ENDSEC",
+        "0",
+        "SECTION",
+        "2",
+        "TABLES",
+        "0",
+        "TABLE",
+        "2",
+        "LAYER",
+        "70",
+        "2",
+    ]
     for name, colour in (("CONTOUR_MAJOR", 1), ("CONTOUR_MINOR", 8)):
         out += ["0", "LAYER", "2", name, "70", "0", "62", str(colour), "6", "CONTINUOUS"]
     out += ["0", "ENDTAB", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
     for line in lines:
         layer = "CONTOUR_MAJOR" if line.major else "CONTOUR_MINOR"
-        out += ["0", "POLYLINE", "8", layer, "66", "1", "10", "0.0", "20", "0.0", "30", f"{line.level:.4f}",
-                "70", str(8 | (1 if line.closed else 0))]
+        out += [
+            "0",
+            "POLYLINE",
+            "8",
+            layer,
+            "66",
+            "1",
+            "10",
+            "0.0",
+            "20",
+            "0.0",
+            "30",
+            f"{line.level:.4f}",
+            "70",
+            str(8 | (1 if line.closed else 0)),
+        ]
         for x, y in line.points:
-            out += ["0", "VERTEX", "8", layer, "10", f"{x:.4f}", "20", f"{y:.4f}", "30", f"{line.level:.4f}",
-                    "70", "32"]
+            out += [
+                "0",
+                "VERTEX",
+                "8",
+                layer,
+                "10",
+                f"{x:.4f}",
+                "20",
+                f"{y:.4f}",
+                "30",
+                f"{line.level:.4f}",
+                "70",
+                "32",
+            ]
         out += ["0", "SEQEND", "8", layer]
     out += ["0", "ENDSEC", "0", "EOF"]
     with open(path, "w", encoding="ascii", newline="\r\n") as f:
@@ -403,12 +509,20 @@ def contours_dxf(lines: list[Contour], path, units_metres: bool = True) -> None:
 def contours_geojson(lines: list[Contour], path, epsg: int | None = None) -> None:
     import json
 
-    features = [{"type": "Feature", "properties": {"elevation": round(c.level, 4), "major": c.major},
-                 "geometry": {"type": "LineString",
-                              "coordinates": [[round(float(x), 4), round(float(y), 4), round(c.level, 4)]
-                                              for x, y in (np.vstack([c.points, c.points[:1]]) if c.closed
-                                                           else c.points)]}}
-                for c in lines]
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"elevation": round(c.level, 4), "major": c.major},
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [
+                    [round(float(x), 4), round(float(y), 4), round(c.level, 4)]
+                    for x, y in (np.vstack([c.points, c.points[:1]]) if c.closed else c.points)
+                ],
+            },
+        }
+        for c in lines
+    ]
     data: dict = {"type": "FeatureCollection", "features": features}
     if epsg:
         data["crs"] = {"type": "name", "properties": {"name": f"urn:ogc:def:crs:EPSG::{epsg}"}}

@@ -40,7 +40,9 @@ def staged_names(chunk: Chunk) -> dict[str, str]:
     for image in chunk.images.values():
         counts[image.path.name] = counts.get(image.path.name, 0) + 1
     return {
-        image.id: image.path.name if counts[image.path.name] == 1 else f"{image.id}_{image.path.name}"
+        image.id: image.path.name
+        if counts[image.path.name] == 1
+        else f"{image.id}_{image.path.name}"
         for image in chunk.images.values()
     }
 
@@ -140,7 +142,9 @@ class Chunk(BaseModel):
     #: Rotate Object): display = model_rotation @ model + model_translation,
     #: where model space is the reconstruction after `up_axis`, centered on
     #: the aligned cameras' centroid. Identity until the user rotates it.
-    model_rotation: list[list[float]] = Field(default_factory=lambda: [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]])
+    model_rotation: list[list[float]] = Field(
+        default_factory=lambda: [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
+    )
     model_translation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
 
     #: Region of interest: a rectangular box aligned with the ground grid,

@@ -53,17 +53,45 @@ class Element:
 
 
 ELEMENTS: tuple[Element, ...] = (
-    Element("wall", "Wall", (0.55, 0.6, 0.7),
-            ("a stone wall", "a plastered wall", "a brick wall", "the facade of a house", "a whitewashed wall")),
-    Element("door", "Door", (0.6, 0.38, 0.18),
-            ("a wooden door", "a metal door", "a doorway", "a garage door", "a door in a wall")),
-    Element("window", "Window", (0.35, 0.7, 0.95),
-            ("a window", "a glass window", "window shutters", "a barred window", "a window in a wall")),
-    Element("floor", "Floor / ground", (0.82, 0.72, 0.52),
-            ("the ground", "a dirt path", "a concrete floor", "a paved courtyard", "grass", "gravel")),
-    Element("roof", "Roof", (0.8, 0.42, 0.3),
-            ("a tiled roof", "clay roof tiles", "a corrugated metal roof", "a flat roof", "a roof")),
-    Element("vegetation", "Vegetation", (0.25, 0.6, 0.25), ("trees", "bushes", "shrubs", "a hedge")),
+    Element(
+        "wall",
+        "Wall",
+        (0.55, 0.6, 0.7),
+        (
+            "a stone wall",
+            "a plastered wall",
+            "a brick wall",
+            "the facade of a house",
+            "a whitewashed wall",
+        ),
+    ),
+    Element(
+        "door",
+        "Door",
+        (0.6, 0.38, 0.18),
+        ("a wooden door", "a metal door", "a doorway", "a garage door", "a door in a wall"),
+    ),
+    Element(
+        "window",
+        "Window",
+        (0.35, 0.7, 0.95),
+        ("a window", "a glass window", "window shutters", "a barred window", "a window in a wall"),
+    ),
+    Element(
+        "floor",
+        "Floor / ground",
+        (0.82, 0.72, 0.52),
+        ("the ground", "a dirt path", "a concrete floor", "a paved courtyard", "grass", "gravel"),
+    ),
+    Element(
+        "roof",
+        "Roof",
+        (0.8, 0.42, 0.3),
+        ("a tiled roof", "clay roof tiles", "a corrugated metal roof", "a flat roof", "a roof"),
+    ),
+    Element(
+        "vegetation", "Vegetation", (0.25, 0.6, 0.25), ("trees", "bushes", "shrubs", "a hedge")
+    ),
     Element("other", "Other", (0.6, 0.6, 0.6), ()),
 )
 KEYS = [e.key for e in ELEMENTS]
@@ -112,18 +140,39 @@ class ElementMap:
     units: str = "m"
 
     def save(self, path: Path) -> Path:
-        np.savez(path, centres=self.centres, label=self.label, confidence=self.confidence,
-                 voxel=np.float64(self.voxel), units=np.array(self.units),
-                 openings=np.array(json.dumps([asdict(o) for o in self.openings])))
+        np.savez(
+            path,
+            centres=self.centres,
+            label=self.label,
+            confidence=self.confidence,
+            voxel=np.float64(self.voxel),
+            units=np.array(self.units),
+            openings=np.array(json.dumps([asdict(o) for o in self.openings])),
+        )
         return path
 
     @classmethod
     def load(cls, path: Path) -> ElementMap:
         with np.load(path) as data:
-            openings = [Opening(**{**o, "p0": tuple(o["p0"]), "p1": tuple(o["p1"]), "normal": tuple(o["normal"])})
-                        for o in json.loads(str(data["openings"]))]
-            return cls(data["centres"], data["label"], data["confidence"], float(data["voxel"]), openings,
-                       str(data["units"]))
+            openings = [
+                Opening(
+                    **{
+                        **o,
+                        "p0": tuple(o["p0"]),
+                        "p1": tuple(o["p1"]),
+                        "normal": tuple(o["normal"]),
+                    }
+                )
+                for o in json.loads(str(data["openings"]))
+            ]
+            return cls(
+                data["centres"],
+                data["label"],
+                data["confidence"],
+                float(data["voxel"]),
+                openings,
+                str(data["units"]),
+            )
 
     def counts(self) -> dict[str, int]:
         valid = self.label >= 0
@@ -135,14 +184,18 @@ class ElementMap:
         windows = sum(1 for o in self.openings if o.kind == "window")
         counts = self.counts()
         total = max(sum(counts.values()), 1)
-        shares = ", ".join(f"{e.name.lower()} {counts[e.key] / total:.0%}" for e in ELEMENTS if counts[e.key])
+        shares = ", ".join(
+            f"{e.name.lower()} {counts[e.key] / total:.0%}" for e in ELEMENTS if counts[e.key]
+        )
         return f"{doors} door(s), {windows} window(s); {shares}"
 
 
 # ------------------------------------------------------------------ geometry
 
 
-def ground_heights(xyz: np.ndarray, cell: float, window: float) -> Callable[[np.ndarray], np.ndarray]:
+def ground_heights(
+    xyz: np.ndarray, cell: float, window: float
+) -> Callable[[np.ndarray], np.ndarray]:
     """Ground under any x, y. Progressive morphological filter (Zhang et
     al. 2003): the lowest point per cell, opened with growing windows up
     to `window` (wider than a building); a cell that a window lowers by
@@ -191,8 +244,13 @@ def ground_heights(xyz: np.ndarray, cell: float, window: float) -> Callable[[np.
     return at
 
 
-def geometric_prior(normals: np.ndarray | None, height: np.ndarray, rgb: np.ndarray | None,
-                    metres: bool, scale: float) -> np.ndarray:
+def geometric_prior(
+    normals: np.ndarray | None,
+    height: np.ndarray,
+    rgb: np.ndarray | None,
+    metres: bool,
+    scale: float,
+) -> np.ndarray:
     """(n, elements) what the shape and height allow, before the photos."""
     n = len(height)
     prior = np.ones((n, len(KEYS)), np.float32)
@@ -222,9 +280,14 @@ def geometric_prior(normals: np.ndarray | None, height: np.ndarray, rgb: np.ndar
     return prior
 
 
-def find_openings(xyz: np.ndarray, rgb: np.ndarray | None, spacing: float, metres: bool,
-                  progress: Callable[[str], None] | None = None, cancel_token: CancelToken | None = None
-                  ) -> list[Opening]:
+def find_openings(
+    xyz: np.ndarray,
+    rgb: np.ndarray | None,
+    spacing: float,
+    metres: bool,
+    progress: Callable[[str], None] | None = None,
+    cancel_token: CancelToken | None = None,
+) -> list[Opening]:
     """Holes in the flat walls of the cloud (map frame, z up)."""
     from scipy import ndimage
 
@@ -269,7 +332,10 @@ def find_openings(xyz: np.ndarray, rgb: np.ndarray | None, spacing: float, metre
             if c0 == 0 or c1 == cols or r1 == rows:
                 continue  # open at a side or at the top: the end of a wall, a ruin
             width, height = (c1 - c0) * cell / unit, (r1 - r0) * cell / unit
-            if not (OPENING_WIDTH[0] <= width <= OPENING_WIDTH[1] and OPENING_HEIGHT[0] <= height <= OPENING_HEIGHT[1]):
+            if not (
+                OPENING_WIDTH[0] <= width <= OPENING_WIDTH[1]
+                and OPENING_HEIGHT[0] <= height <= OPENING_HEIGHT[1]
+            ):
                 continue
             if (holes[sl] == index).mean() < 0.6:
                 continue  # not a rectangle-ish hole
@@ -277,9 +343,17 @@ def find_openings(xyz: np.ndarray, rgb: np.ndarray | None, spacing: float, metre
             a0, a1 = a_lo + c0 * cell, a_lo + c1 * cell
             p0 = d[:2] * a0 + nrm[:2] * face
             p1 = d[:2] * a1 + nrm[:2] * face
-            found.append(Opening(kind, (float(p0[0]), float(p0[1])), (float(p1[0]), float(p1[1])),
-                                 float(z_lo + r0 * cell), float(z_lo + r1 * cell),
-                                 (float(nrm[0]), float(nrm[1])), DEFAULT_THICKNESS * unit))
+            found.append(
+                Opening(
+                    kind,
+                    (float(p0[0]), float(p0[1])),
+                    (float(p1[0]), float(p1[1])),
+                    float(z_lo + r0 * cell),
+                    float(z_lo + r1 * cell),
+                    (float(nrm[0]), float(nrm[1])),
+                    DEFAULT_THICKNESS * unit,
+                )
+            )
     return merge_openings(found, unit)
 
 
@@ -298,8 +372,11 @@ def merge_openings(openings: list[Opening], unit: float = 1.0) -> list[Opening]:
             kmid = (np.array(k.p0) + np.array(k.p1)) / 2
             across = abs(float((mid - kmid) @ kn))
             along = abs(float((mid - kmid) @ np.array([-kn[1], kn[0]])))
-            if across < 0.9 * unit and along < max(o.width, k.width) / 2 and \
-                    min(o.z1, k.z1) > max(o.z0, k.z0):
+            if (
+                across < 0.9 * unit
+                and along < max(o.width, k.width) / 2
+                and min(o.z1, k.z1) > max(o.z0, k.z0)
+            ):
                 twin = k
                 if across > 0.05 * unit:
                     k.thickness = float(across)
@@ -309,8 +386,9 @@ def merge_openings(openings: list[Opening], unit: float = 1.0) -> list[Opening]:
     return kept
 
 
-def plausible(openings: list[Opening], ground: Callable[[np.ndarray], np.ndarray], unit: float = 1.0
-              ) -> list[Opening]:
+def plausible(
+    openings: list[Opening], ground: Callable[[np.ndarray], np.ndarray], unit: float = 1.0
+) -> list[Opening]:
     """Doors from the ground up and tall enough; windows with a sill."""
     kept = []
     for o in openings:
@@ -334,7 +412,9 @@ def plausible(openings: list[Opening], ground: Callable[[np.ndarray], np.ndarray
 # ------------------------------------------------------------------ photos
 
 
-def _crops(sites, chosen: np.ndarray, image_dir: Path, metres: bool, say, cancel_token) -> list[np.ndarray]:
+def _crops(
+    sites, chosen: np.ndarray, image_dir: Path, metres: bool, say, cancel_token
+) -> list[np.ndarray]:
     """A few metres of the scene around each chosen site, from its best photo."""
     from PIL import Image
 
@@ -362,8 +442,9 @@ def _crops(sites, chosen: np.ndarray, image_dir: Path, metres: bool, say, cancel
     return [c for c in out if c is not None]
 
 
-def photo_probabilities(sites, image_dir: Path, aerial: bool, metres: bool, progress=None, cancel_token=None
-                        ) -> np.ndarray:
+def photo_probabilities(
+    sites, image_dir: Path, aerial: bool, metres: bool, progress=None, cancel_token=None
+) -> np.ndarray:
     """(n, elements) from SigLIP on texture groups (DINOv2)."""
     import torch
 
@@ -415,7 +496,9 @@ def photo_probabilities(sites, image_dir: Path, aerial: bool, metres: bool, prog
     return probs
 
 
-def photo_openings(centres: np.ndarray, label: np.ndarray, voxel: float, metres: bool) -> list[Opening]:
+def photo_openings(
+    centres: np.ndarray, label: np.ndarray, voxel: float, metres: bool
+) -> list[Opening]:
     """Groups of sites the photos call door or window, standing upright:
     closed doors, shutters (no hole in the cloud)."""
     from scipy import ndimage
@@ -443,15 +526,26 @@ def photo_openings(centres: np.ndarray, label: np.ndarray, voxel: float, metres:
             along = centred @ d
             width = (along.max() - along.min()) / unit
             height = (p[:, 2].max() - p[:, 2].min()) / unit
-            if not (OPENING_WIDTH[0] <= width <= OPENING_WIDTH[1] and OPENING_HEIGHT[0] * 0.8 <= height
-                    <= OPENING_HEIGHT[1]):
+            if not (
+                OPENING_WIDTH[0] <= width <= OPENING_WIDTH[1]
+                and OPENING_HEIGHT[0] * 0.8 <= height <= OPENING_HEIGHT[1]
+            ):
                 continue
             mid = p[:, :2].mean(axis=0)
             p0, p1 = mid + d * along.min(), mid + d * along.max()
             normal = np.array([-d[1], d[0]])
-            out.append(Opening(kind, (float(p0[0]), float(p0[1])), (float(p1[0]), float(p1[1])),
-                               float(p[:, 2].min()), float(p[:, 2].max()), (float(normal[0]), float(normal[1])),
-                               DEFAULT_THICKNESS * unit, "photos"))
+            out.append(
+                Opening(
+                    kind,
+                    (float(p0[0]), float(p0[1])),
+                    (float(p1[0]), float(p1[1])),
+                    float(p[:, 2].min()),
+                    float(p[:, 2].max()),
+                    (float(normal[0]), float(normal[1])),
+                    DEFAULT_THICKNESS * unit,
+                    "photos",
+                )
+            )
     return out
 
 
@@ -512,12 +606,21 @@ def detect_elements(
 
     sample = np.random.default_rng(1).choice(len(xyz), min(len(xyz), 3_000_000), replace=False)
     points = frame.to_plane(np.asarray(xyz)[sample])
-    openings = find_openings(points, None if rgb is None else np.asarray(rgb)[sample], sites.voxel / 2, metres,
-                             say, cancel_token)
+    openings = find_openings(
+        points,
+        None if rgb is None else np.asarray(rgb)[sample],
+        sites.voxel / 2,
+        metres,
+        say,
+        cancel_token,
+    )
     from_photos = photo_openings(centres, label, sites.voxel, metres)
     for o in from_photos:  # only where the cloud had no hole
         mid = (np.array(o.p0) + np.array(o.p1)) / 2
-        if all(np.linalg.norm(mid - (np.array(g.p0) + np.array(g.p1)) / 2) > max(g.width, o.width) for g in openings):
+        if all(
+            np.linalg.norm(mid - (np.array(g.p0) + np.array(g.p1)) / 2) > max(g.width, o.width)
+            for g in openings
+        ):
             openings.append(o)
     openings = plausible(openings, ground, unit)
     emap = ElementMap(centres.astype(np.float32), label, conf, sites.voxel, openings, frame.units)
@@ -529,8 +632,15 @@ def detect_elements(
 # ------------------------------------------------------------------ sections
 
 
-CLASS_OF = {"wall": "wall", "door": "door", "window": "window", "floor": "floor", "roof": "roof",
-            "vegetation": "vegetation", "other": "other"}
+CLASS_OF = {
+    "wall": "wall",
+    "door": "door",
+    "window": "window",
+    "floor": "floor",
+    "roof": "roof",
+    "vegetation": "vegetation",
+    "other": "other",
+}
 
 
 class SectionStyler:
@@ -592,7 +702,11 @@ class SectionStyler:
 
         classes, symbols = self.mark(cut, s, self.classes_of(cut, s))
         seg = classes if len(cut.segments) else np.zeros(0, dtype=object)
-        return sc.Styled(np.asarray(seg, dtype=str), sc.loop_classes(cut, seg) if len(seg) else []), symbols, None
+        return (
+            sc.Styled(np.asarray(seg, dtype=str), sc.loop_classes(cut, seg) if len(seg) else []),
+            symbols,
+            None,
+        )
 
     def _mark_plan(self, o: Opening, s, cut, classes, symbols) -> None:
         from hylomorph.reconstruction import sections as sc
@@ -606,7 +720,9 @@ class SectionStyler:
             mids = sc.from_paper(cut.segments.mean(axis=1), s)[:, :2]
             rel = mids - p0
             along, across = rel @ d, rel @ n
-            near = (np.abs(across) < t + 0.3) & ((np.abs(along) < 1.0) | (np.abs(along - o.width) < 1.0))
+            near = (np.abs(across) < t + 0.3) & (
+                (np.abs(along) < 1.0) | (np.abs(along - o.width) < 1.0)
+            )
             if near.any():
                 side = -1.0 if np.median(across[near]) < 0 else 1.0
             jamb_a = (np.abs(across) < t + 0.3) & (along > -0.6) & (along < 0.1)
@@ -651,7 +767,11 @@ class SectionStyler:
             half = o.thickness / 2 + 0.1
             if len(cut.segments):
                 mids = cut.segments.mean(axis=1)
-                inside = (np.abs(mids[:, 0] - u) < half + 0.15) & (mids[:, 1] > o.z0 + 0.02) & (mids[:, 1] < o.z1 - 0.02)
+                inside = (
+                    (np.abs(mids[:, 0] - u) < half + 0.15)
+                    & (mids[:, 1] > o.z0 + 0.02)
+                    & (mids[:, 1] < o.z1 - 0.02)
+                )
                 classes[inside] = o.kind
             symbols.append((o.kind, np.array([[u - half, o.z1], [u + half, o.z1]])))  # head
             if o.kind == "window":
@@ -662,5 +782,14 @@ class SectionStyler:
             symbols.append((o.kind, np.r_[paper, paper[:1]]))
 
 
-__all__ = ["ELEMENTS", "KEYS", "ElementMap", "Opening", "SectionStyler", "detect_elements", "find_openings",
-           "geometric_prior", "merge_openings"]
+__all__ = [
+    "ELEMENTS",
+    "KEYS",
+    "ElementMap",
+    "Opening",
+    "SectionStyler",
+    "detect_elements",
+    "find_openings",
+    "geometric_prior",
+    "merge_openings",
+]

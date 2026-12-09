@@ -24,16 +24,34 @@ from typing import Self
 _GLOG_RE = re.compile(r"^([IWEF])\d{8} (\d\d:\d\d:\d\d)\.\d+\s+\d+\s+([\w.]+):\d+\]\s?(.*)$")
 _LEVELS = {"I": "INFO", "W": "WARNING", "E": "ERROR", "F": "ERROR"}
 
-_PROGRESS_PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, int, int]]]] = [
-    (re.compile(r"Processed file \[(\d+)/(\d+)\]"), lambda m: ("Extracting features", int(m[1]), int(m[2]))),
+_PROGRESS_PATTERNS: list[
+    tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, int, int]]]
+] = [
+    (
+        re.compile(r"Processed file \[(\d+)/(\d+)\]"),
+        lambda m: ("Extracting features", int(m[1]), int(m[2])),
+    ),
     (
         re.compile(r"Processing block \[(\d+)/(\d+), (\d+)/(\d+)\]"),
-        lambda m: ("Matching (exhaustive)", (int(m[1]) - 1) * int(m[4]) + int(m[3]), int(m[2]) * int(m[4])),
+        lambda m: (
+            "Matching (exhaustive)",
+            (int(m[1]) - 1) * int(m[4]) + int(m[3]),
+            int(m[2]) * int(m[4]),
+        ),
     ),
     (re.compile(r"Processing block \[(\d+)/(\d+)\]"), lambda m: ("Matching", int(m[1]), int(m[2]))),
-    (re.compile(r"Undistorting image \[(\d+)/(\d+)\]"), lambda m: ("Undistorting", int(m[1]), int(m[2]))),
-    (re.compile(r"Processing view (\d+) / (\d+)"), lambda m: ("Patch-match stereo", int(m[1]), int(m[2]))),
-    (re.compile(r"Fusing image \[(\d+)/(\d+)\]"), lambda m: ("Fusing depth maps", int(m[1]), int(m[2]))),
+    (
+        re.compile(r"Undistorting image \[(\d+)/(\d+)\]"),
+        lambda m: ("Undistorting", int(m[1]), int(m[2])),
+    ),
+    (
+        re.compile(r"Processing view (\d+) / (\d+)"),
+        lambda m: ("Patch-match stereo", int(m[1]), int(m[2])),
+    ),
+    (
+        re.compile(r"Fusing image \[(\d+)/(\d+)\]"),
+        lambda m: ("Fusing depth maps", int(m[1]), int(m[2])),
+    ),
 ]
 _REGISTER_RE = re.compile(r"Registering image #\d+ \(num_reg_frames=(\d+)\)")
 
@@ -56,7 +74,9 @@ class _ProgressTranslator:
         if match:
             done = int(match[1])
             if self.photo_total:
-                return self._with_time("Structure-from-Motion", done, self.photo_total, "photos registered")
+                return self._with_time(
+                    "Structure-from-Motion", done, self.photo_total, "photos registered"
+                )
             return f"Structure-from-Motion: {done} photos registered…"
         return None
 
@@ -64,7 +84,11 @@ class _ProgressTranslator:
         now = time.monotonic()
         start = self.started.setdefault(label, now)
         elapsed = now - start
-        eta = f", ~{elapsed / done * (total - done):.0f}s remaining" if 1 < done < total and elapsed > 0 else ""
+        eta = (
+            f", ~{elapsed / done * (total - done):.0f}s remaining"
+            if 1 < done < total and elapsed > 0
+            else ""
+        )
         return f"{label}: {done}/{total} {unit} ({elapsed:.0f}s elapsed{eta})…"
 
 
@@ -83,7 +107,9 @@ class NativeOutputCapture:
     any code in this process is passed to `on_line` (raw text) and
     `on_progress` (when it carries progress), and echoed to the terminal."""
 
-    def __init__(self, on_line: Callable[[str], None], on_progress: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self, on_line: Callable[[str], None], on_progress: Callable[[str], None] | None = None
+    ) -> None:
         self._on_line = on_line
         self._on_progress = on_progress
         self._translate = _ProgressTranslator()

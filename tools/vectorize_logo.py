@@ -50,8 +50,12 @@ def trace(mask: np.ndarray, smooth: float = 1.0) -> str:
     cover = np.where(near & ~mask & (dist > 110), 0, cover)  # a neighbouring shape is not this one
     up = cv2.resize(cover, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
     up = cv2.GaussianBlur(up, (0, 0), 1.5) > 0.5
-    curves = potrace.Bitmap(~up).trace(turdsize=150, turnpolicy=potrace.POTRACE_TURNPOLICY_MINORITY,
-                                       alphamax=smooth, opticurve=False)  # potracer: False is ink
+    curves = potrace.Bitmap(~up).trace(
+        turdsize=150,
+        turnpolicy=potrace.POTRACE_TURNPOLICY_MINORITY,
+        alphamax=smooth,
+        opticurve=False,
+    )  # potracer: False is ink
 
     def pt(p) -> str:
         return f"{p.x / 4:.2f},{p.y / 4:.2f}"
@@ -74,7 +78,9 @@ def hex_colour(c) -> str:
 
 
 def mean_colour(mask: np.ndarray) -> str:
-    return hex_colour(img[cv2.erode(mask.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)].mean(axis=0))
+    return hex_colour(
+        img[cv2.erode(mask.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)].mean(axis=0)
+    )
 
 
 def gradient(mask: np.ndarray, gid: str) -> str:
@@ -89,15 +95,19 @@ def gradient(mask: np.ndarray, gid: str) -> str:
     t0, t1 = np.percentile((np.c_[xs, ys] - centre) @ u, [2, 98])
     p0, p1 = centre + u * t0, centre + u * t1
     c0, c1 = (coef[0] + coef[1] * p[0] + coef[2] * p[1] for p in (p0, p1))
-    return (f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{p0[0]:.1f}" y1="{p0[1]:.1f}" '
-            f'x2="{p1[0]:.1f}" y2="{p1[1]:.1f}"><stop offset="0" stop-color="{hex_colour(c0)}"/>'
-            f'<stop offset="1" stop-color="{hex_colour(c1)}"/></linearGradient>')
+    return (
+        f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{p0[0]:.1f}" y1="{p0[1]:.1f}" '
+        f'x2="{p1[0]:.1f}" y2="{p1[1]:.1f}"><stop offset="0" stop-color="{hex_colour(c0)}"/>'
+        f'<stop offset="1" stop-color="{hex_colour(c1)}"/></linearGradient>'
+    )
 
 
 ink = dist > 110
 count, label, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), 8)
 width = img.shape[1]
-symbol = [i for i in range(1, count) if stats[i, 4] > 2000 and stats[i, 0] + stats[i, 2] < 0.3 * width]
+symbol = [
+    i for i in range(1, count) if stats[i, 4] > 2000 and stats[i, 0] + stats[i, 2] < 0.3 * width
+]
 letters = [i for i in range(1, count) if stats[i, 4] > 1000 and stats[i, 0] > 0.28 * width]
 
 # The two upper swooshes touch: split them by colour (watershed from a
@@ -113,7 +123,9 @@ split = cv2.watershed(cv2.GaussianBlur(src, (5, 5), 0), markers)
 upper = (cv2.GaussianBlur(((split == 2) & both).astype(np.float32), (0, 0), 7) > 0.5) & both
 
 defs, paths = [], []
-pieces = [(both, (split == 3) & both), (upper, upper)] + [(label == i, label == i) for i in symbol if i != joined]
+pieces = [(both, (split == 3) & both), (upper, upper)] + [
+    (label == i, label == i) for i in symbol if i != joined
+]
 for k, (shape, colour_from) in enumerate(pieces):
     if shape.sum() < 5000:  # the dots
         fill = mean_colour(shape)
@@ -141,17 +153,31 @@ symbol_svg = "<g>" + "".join(paths) + "</g>"
 
 
 def svg(viewbox: str, body: str) -> str:
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{viewbox}" role="img"><title>Hylomorph</title>'
-            f'<defs>{"".join(defs)}</defs>{body}</svg>\n')
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{viewbox}" role="img"><title>Hylomorph</title>'
+        f"<defs>{''.join(defs)}</defs>{body}</svg>\n"
+    )
 
 
 OUT.mkdir(parents=True, exist_ok=True)
 full = f"{x0} {y0} {x1 - x0} {y1 - y0}"
-(OUT / "logo.svg").write_text(svg(full, symbol_svg + f'<path fill="{dark_colour}" d="{dark_d}"/>'
-                                         f'<path fill="{orange_colour}" d="{orange_d}"/>'))
-(OUT / "logo-dark.svg").write_text(svg(full, symbol_svg + f'<path fill="{NAME_LIGHT}" d="{dark_d}"/>'
-                                              f'<path fill="{orange_colour}" d="{orange_d}"/>'))
-(OUT / "mark.svg").write_text(svg(f"{cx - side / 2:.1f} {cy - side / 2:.1f} {side} {side}", symbol_svg))
+(OUT / "logo.svg").write_text(
+    svg(
+        full,
+        symbol_svg + f'<path fill="{dark_colour}" d="{dark_d}"/>'
+        f'<path fill="{orange_colour}" d="{orange_d}"/>',
+    )
+)
+(OUT / "logo-dark.svg").write_text(
+    svg(
+        full,
+        symbol_svg + f'<path fill="{NAME_LIGHT}" d="{dark_d}"/>'
+        f'<path fill="{orange_colour}" d="{orange_d}"/>',
+    )
+)
+(OUT / "mark.svg").write_text(
+    svg(f"{cx - side / 2:.1f} {cy - side / 2:.1f} {side} {side}", symbol_svg)
+)
 
 # icons, rendered by Qt from the symbol
 from PySide6.QtCore import QRectF
@@ -171,5 +197,7 @@ for n in ICON_SIZES:
 
 from PIL import Image
 
-Image.open(OUT / "icon-256.png").save(OUT / "hylomorph.ico", sizes=[(n, n) for n in ICON_SIZES if n <= 256])
+Image.open(OUT / "icon-256.png").save(
+    OUT / "hylomorph.ico", sizes=[(n, n) for n in ICON_SIZES if n <= 256]
+)
 print(f"name {dark_colour}, morph {orange_colour}; written to {OUT}")

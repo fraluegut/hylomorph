@@ -52,9 +52,14 @@ class Patch:
     def cells(self) -> int:
         return int((self.height != EMPTY).sum())
 
-    def outlines(self, tolerance: float | None = None, min_area: float | None = None,
-                 close: float | None = None, shape: str = "polygon", mask: np.ndarray | None = None,
-                 ) -> list[tuple[np.ndarray, list[np.ndarray]]]:
+    def outlines(
+        self,
+        tolerance: float | None = None,
+        min_area: float | None = None,
+        close: float | None = None,
+        shape: str = "polygon",
+        mask: np.ndarray | None = None,
+    ) -> list[tuple[np.ndarray, list[np.ndarray]]]:
         """The patch as simple polygons in its plane: [(outer, [holes])],
         each ring (k, 2) in plane units along `u`, `v` from `origin`.
         Gaps narrower than `close` (default two cells) are closed first;
@@ -67,23 +72,27 @@ class Patch:
         import cv2
 
         tolerance = tolerance or 2.0 * self.cell
-        min_area = min_area or 25.0 * self.cell ** 2
+        min_area = min_area or 25.0 * self.cell**2
         k = 2 * max(1, round((close or 2.0 * self.cell) / self.cell)) + 1
         mask = (self.height != EMPTY if mask is None else mask).astype(np.uint8)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        mask = cv2.morphologyEx(
+            mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        )
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
         if hierarchy is None:
             return []
 
         def ring(c: np.ndarray) -> np.ndarray | None:
-            if abs(cv2.contourArea(c)) * self.cell ** 2 < min_area:
+            if abs(cv2.contourArea(c)) * self.cell**2 < min_area:
                 return None
             if shape == "rectangle":
                 (cx, cy), (w, h), angle = cv2.minAreaRect(c)
                 if min(angle % 90, 90 - angle % 90) < RECTANGLE_SNAP_DEG:
                     x, y, w, h = cv2.boundingRect(c)
-                    c = np.array([[x, y], [x + w - 1, y], [x + w - 1, y + h - 1], [x, y + h - 1]], np.float64)
+                    c = np.array(
+                        [[x, y], [x + w - 1, y], [x + w - 1, y + h - 1], [x, y + h - 1]], np.float64
+                    )
                 else:
                     c = cv2.boxPoints(((cx, cy), (w, h), angle)).astype(np.float64)
             else:
@@ -113,8 +122,12 @@ class Patch:
     def points(self) -> tuple[np.ndarray, np.ndarray | None]:
         rows, cols = np.nonzero(self.height != EMPTY)
         h = self.height[rows, cols].astype(np.float64) * self.step
-        xyz = (self.origin + np.outer((cols + 0.5) * self.cell, self.u)
-               + np.outer((rows + 0.5) * self.cell, self.v) + np.outer(h, self.normal))
+        xyz = (
+            self.origin
+            + np.outer((cols + 0.5) * self.cell, self.u)
+            + np.outer((rows + 0.5) * self.cell, self.v)
+            + np.outer(h, self.normal)
+        )
         rgb = self.rgb[rows, cols] if self.rgb is not None else None
         return xyz, rgb
 
@@ -139,8 +152,10 @@ class Parametric:
         colour as a WebP image (`colour_quality` None: lossless)."""
         import cv2
 
-        arrays: dict[str, np.ndarray] = {"rest_xyz": self.rest_xyz.astype(np.float32),
-                                         "scale": np.array([self.cell, self.step])}
+        arrays: dict[str, np.ndarray] = {
+            "rest_xyz": self.rest_xyz.astype(np.float32),
+            "scale": np.array([self.cell, self.step]),
+        }
         if self.rest_rgb is not None:
             arrays["rest_rgb"] = self.rest_rgb
         for i, p in enumerate(self.patches):
@@ -149,8 +164,11 @@ class Parametric:
             arrays[f"p{i}_id"] = np.array([p.surface_id])
             arrays[f"p{i}_kind"] = np.array(p.kind)
             if p.rgb is not None:
-                params = ([cv2.IMWRITE_WEBP_QUALITY, 101] if colour_quality is None
-                          else [cv2.IMWRITE_WEBP_QUALITY, colour_quality])
+                params = (
+                    [cv2.IMWRITE_WEBP_QUALITY, 101]
+                    if colour_quality is None
+                    else [cv2.IMWRITE_WEBP_QUALITY, colour_quality]
+                )
                 ok, encoded = cv2.imencode(".webp", p.rgb[:, :, ::-1], params)
                 arrays[f"p{i}_rgb"] = encoded if ok else p.rgb
         buffer = io.BytesIO()
@@ -173,8 +191,20 @@ class Parametric:
                     rgb = f[f"p{i}_rgb"]
                     if rgb.ndim < 3:  # WebP bytes
                         rgb = cv2.imdecode(rgb, cv2.IMREAD_COLOR)[:, :, ::-1].copy()
-                patches.append(Patch(int(f[f"p{i}_id"][0]), str(f[f"p{i}_kind"]), origin, u, v, normal,
-                                     cell, step, height, rgb))
+                patches.append(
+                    Patch(
+                        int(f[f"p{i}_id"][0]),
+                        str(f[f"p{i}_kind"]),
+                        origin,
+                        u,
+                        v,
+                        normal,
+                        cell,
+                        step,
+                        height,
+                        rgb,
+                    )
+                )
                 i += 1
             rest_rgb = f.get("rest_rgb")
             return cls(patches, f["rest_xyz"], rest_rgb, cell, step)
@@ -192,11 +222,14 @@ def _axes(normal: np.ndarray, up: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return u, v
 
 
-def _grid_means(rows: np.ndarray, cols: np.ndarray, shape: tuple[int, int],
-                values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _grid_means(
+    rows: np.ndarray, cols: np.ndarray, shape: tuple[int, int], values: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     flat = rows * shape[1] + cols
     count = np.bincount(flat, minlength=shape[0] * shape[1])
-    sums = np.stack([np.bincount(flat, values[:, k], minlength=count.size) for k in range(values.shape[1])], 1)
+    sums = np.stack(
+        [np.bincount(flat, values[:, k], minlength=count.size) for k in range(values.shape[1])], 1
+    )
     return sums / np.maximum(count, 1)[:, None], count
 
 
@@ -288,14 +321,28 @@ def parametrize(
         median_h, count = _grid_medians(row * shape[1] + col, shape[0] * shape[1], h)
         height = np.full(shape[0] * shape[1], EMPTY, np.int16)
         filled = count > 0
-        height[filled] = np.clip(np.round(median_h[filled] / step), EMPTY + 1, np.iinfo(np.int16).max)
+        height[filled] = np.clip(
+            np.round(median_h[filled] / step), EMPTY + 1, np.iinfo(np.int16).max
+        )
         colour = None
         if rgb is not None:
             mean_c, _ = _grid_means(row, col, shape, np.asarray(rgb[idx], np.float64))
             colour = np.round(mean_c).astype(np.uint8).reshape(shape + (3,))
         origin = centre + lo[0] * u + lo[1] * v
-        patches.append(Patch(surface.id, surface.kind, origin, u, v, normal, cell, step,
-                             height.reshape(shape), colour))
+        patches.append(
+            Patch(
+                surface.id,
+                surface.kind,
+                origin,
+                u,
+                v,
+                normal,
+                cell,
+                step,
+                height.reshape(shape),
+                colour,
+            )
+        )
 
     rest = np.nonzero(owner < 0)[0]
     rest_xyz = xyz[rest]
@@ -303,8 +350,13 @@ def parametrize(
     if len(rest):  # thin the loose points to the cell size
         rest_xyz, rest_rgb = thinned(rest_xyz, rest_rgb, cell)
     say(f"{len(patches)} planes hold {len(xyz) - len(rest):,} points; {len(rest):,} stay loose")
-    return Parametric(patches, rest_xyz.astype(np.float32),
-                      None if rest_rgb is None else np.asarray(rest_rgb, np.uint8), cell, step)
+    return Parametric(
+        patches,
+        rest_xyz.astype(np.float32),
+        None if rest_rgb is None else np.asarray(rest_rgb, np.uint8),
+        cell,
+        step,
+    )
 
 
 def refine_up(surfaces: list[seg.Surface], up: np.ndarray, within_deg: float = 25.0) -> np.ndarray:
@@ -373,8 +425,9 @@ def detect_planes(
         if normal @ up < 0:
             normal, offset = -normal, -offset
         members = left[np.asarray(inliers)]
-        surface = seg.Surface(len(surfaces), seg._kind(normal, up), normal, offset,
-                              area=len(members) * voxel * voxel)
+        surface = seg.Surface(
+            len(surfaces), seg._kind(normal, up), normal, offset, area=len(members) * voxel * voxel
+        )
         voxel_labels[members] = surface.id
         surfaces.append(surface)
         left = np.setdiff1d(left, members, assume_unique=True)
@@ -401,9 +454,16 @@ def detect_planes(
     keep: list[seg.Surface] = []
     for surface in surfaces:
         # (a wall's normal may point either way: compare with signs aligned)
-        twin = next((k for k in keep if abs(surface.normal @ k.normal) > np.cos(np.radians(merge_deg))
-                     and abs(surface.offset - np.sign(surface.normal @ k.normal) * k.offset) < 3.0 * threshold),
-                    None)
+        twin = next(
+            (
+                k
+                for k in keep
+                if abs(surface.normal @ k.normal) > np.cos(np.radians(merge_deg))
+                and abs(surface.offset - np.sign(surface.normal @ k.normal) * k.offset)
+                < 3.0 * threshold
+            ),
+            None,
+        )
         if twin is None:
             keep.append(surface)
         else:
@@ -426,6 +486,7 @@ def detect_planes(
 @dataclass(frozen=True)
 class Simplification:
     """How hard to simplify, in point spacings (`spacing`) and degrees."""
+
     name: str
     threshold: float  # RANSAC: how far off its plane a point may lie
     merge_deg: float  # planes this close in angle (and offset) become one
@@ -434,7 +495,9 @@ class Simplification:
     close: float  # gaps in an outline narrower than this are closed
     min_area: float  # in spacings squared: smaller pieces are dropped
     shape: str  # polygon | hull | rectangle
-    bridge: float  # `connect`: a plane cuts another if its points come this close to the line (0: off)
+    bridge: (
+        float  # `connect`: a plane cuts another if its points come this close to the line (0: off)
+    )
     coverage: float  # `connect`: a face is kept when points cover this share of it
 
 
@@ -451,6 +514,7 @@ LEVELS = (
 @dataclass
 class Footprint:
     """Where a patch's surface is, seen or not (see `connect`)."""
+
     mask: np.ndarray  # bool (rows, cols): the surface
     synthetic: np.ndarray  # bool: the part of `mask` with no points, interpolated
     openings: np.ndarray  # bool: kept open: another plane is seen through them
@@ -489,7 +553,9 @@ def _box_section(p: Patch, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     plane units along `u`, `v` from `origin` (empty if they miss)."""
     import cv2
 
-    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    corners = np.array(
+        [[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    )
     d = (corners - p.origin) @ p.normal
     points = list(corners[np.abs(d) < 1e-12])
     for a in range(8):
@@ -507,8 +573,18 @@ def _regrid(p: Patch, left: int, right: int, bottom: int, top: int) -> Patch:
     """`p` with its grid grown by that many cells on each side."""
     height = np.pad(p.height, ((bottom, top), (left, right)), constant_values=EMPTY)
     rgb = None if p.rgb is None else np.pad(p.rgb, ((bottom, top), (left, right), (0, 0)))
-    return Patch(p.surface_id, p.kind, p.origin - p.cell * (left * p.u + bottom * p.v), p.u, p.v, p.normal,
-                 p.cell, p.step, height, rgb)
+    return Patch(
+        p.surface_id,
+        p.kind,
+        p.origin - p.cell * (left * p.u + bottom * p.v),
+        p.u,
+        p.v,
+        p.normal,
+        p.cell,
+        p.step,
+        height,
+        rgb,
+    )
 
 
 def connect(
@@ -574,7 +650,7 @@ def connect(
 
     result_patches, footprints = [], []
     for i, a in enumerate(grown):
-        rows, cols = np.mgrid[:a.height.shape[0], :a.height.shape[1]]
+        rows, cols = np.mgrid[: a.height.shape[0], : a.height.shape[1]]
         x, y = cols + 0.5, rows + 0.5
         code = np.zeros(a.height.shape, np.int64)
         opening = np.zeros(a.height.shape, bool)
@@ -612,7 +688,11 @@ def connect(
             elif cosine > np.cos(np.radians(parallel_deg)) and viewpoint is not None:
                 depth = (centres[j] - a.origin) @ a.normal
                 facing = float((np.asarray(viewpoint) - a.origin) @ a.normal)
-                behind = (np.sign(depth) != np.sign(facing)) & (np.abs(depth) > threshold) & (np.abs(depth) < max_depth)
+                behind = (
+                    (np.sign(depth) != np.sign(facing))
+                    & (np.abs(depth) > threshold)
+                    & (np.abs(depth) < max_depth)
+                )
                 if not behind.any():
                     continue
                 d = centres[j][behind] - a.origin
@@ -649,7 +729,9 @@ def connect(
             if rgb is not None:
                 rgb[synthetic] = a.rgb[nr[synthetic], nc[synthetic]]
         height[~mask] = EMPTY
-        result_patches.append(Patch(a.surface_id, a.kind, a.origin, a.u, a.v, a.normal, a.cell, a.step, height, rgb))
+        result_patches.append(
+            Patch(a.surface_id, a.kind, a.origin, a.u, a.v, a.normal, a.cell, a.step, height, rgb)
+        )
         footprints.append(Footprint(mask, synthetic, opening & ~mask))
     return result_patches, footprints
 
@@ -672,24 +754,45 @@ def simplify(
 
     s = LEVELS[level - 1]
     spacing = spacing or median_spacing(np.asarray(xyz, dtype=np.float64))
-    segmentation = detect_planes(xyz, up, s.threshold * spacing, merge_deg=s.merge_deg,
-                                 snap_deg=s.snap_deg, progress=progress)
+    segmentation = detect_planes(
+        xyz,
+        up,
+        s.threshold * spacing,
+        merge_deg=s.merge_deg,
+        snap_deg=s.snap_deg,
+        progress=progress,
+    )
     if s.snap_deg > 0:
         up = refine_up(segmentation.surfaces, up)
     model = parametrize(xyz, rgb, segmentation, up, cell=cell, progress=progress)
     if s.bridge > 0:
-        patches, footprints = connect(model.patches, s.bridge * spacing, viewpoint, threshold=s.threshold * spacing,
-                                      coverage=s.coverage)
+        patches, footprints = connect(
+            model.patches,
+            s.bridge * spacing,
+            viewpoint,
+            threshold=s.threshold * spacing,
+            coverage=s.coverage,
+        )
     else:
         patches = model.patches
-        footprints = [Footprint(p.height != EMPTY, np.zeros(p.height.shape, bool), np.zeros(p.height.shape, bool))
-                      for p in patches]
-    shapes = [p.outlines(s.tolerance * spacing, s.min_area * spacing ** 2, s.close * spacing, s.shape, f.mask)
-              for p, f in zip(patches, footprints, strict=True)]
+        footprints = [
+            Footprint(
+                p.height != EMPTY, np.zeros(p.height.shape, bool), np.zeros(p.height.shape, bool)
+            )
+            for p in patches
+        ]
+    shapes = [
+        p.outlines(
+            s.tolerance * spacing, s.min_area * spacing**2, s.close * spacing, s.shape, f.mask
+        )
+        for p, f in zip(patches, footprints, strict=True)
+    ]
     return Simplified(model, patches, footprints, shapes)
 
 
-def thinned(xyz: np.ndarray, rgb: np.ndarray | None, cell: float) -> tuple[np.ndarray, np.ndarray | None]:
+def thinned(
+    xyz: np.ndarray, rgb: np.ndarray | None, cell: float
+) -> tuple[np.ndarray, np.ndarray | None]:
     """The plain alternative: one averaged point per cell-sized voxel."""
     key = np.floor((xyz - xyz.min(0)) / cell).astype(np.int64)
     _, inverse = np.unique(key, axis=0, return_inverse=True)
@@ -699,8 +802,10 @@ def thinned(xyz: np.ndarray, rgb: np.ndarray | None, cell: float) -> tuple[np.nd
     pts = np.stack([np.bincount(inverse, xyz[:, k], n) for k in range(3)], 1) / count
     col = None
     if rgb is not None:
-        col = np.round(np.stack([np.bincount(inverse, rgb[:, k].astype(float), n) for k in range(3)], 1)
-                       / count).astype(np.uint8)
+        col = np.round(
+            np.stack([np.bincount(inverse, rgb[:, k].astype(float), n) for k in range(3)], 1)
+            / count
+        ).astype(np.uint8)
     return pts, col
 
 
@@ -717,5 +822,9 @@ def compare(original: np.ndarray, rebuilt: np.ndarray, sample: int = 200_000) ->
         return cKDTree(b).query(a, workers=-1)[0]
 
     there, back = side(original, rebuilt), side(rebuilt, original)
-    return {"median": float(np.median(there)), "p95": float(np.percentile(there, 95)),
-            "max": float(there.max()), "back_p95": float(np.percentile(back, 95))}
+    return {
+        "median": float(np.median(there)),
+        "p95": float(np.percentile(there, 95)),
+        "max": float(there.max()),
+        "back_p95": float(np.percentile(back, 95)),
+    }

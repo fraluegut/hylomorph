@@ -110,7 +110,9 @@ def test_open_repairs_links_left_into_a_gone_scratch_folder(tmp_path: Path) -> N
     staged.mkdir(parents=True)
     gone = Path(tempfile.gettempdir()) / "hylomorph_gone1234" / "video" / "c" / "f_000.jpg"
     (staged / "f_000.jpg").symlink_to(gone)
-    (staged / "other.jpg").symlink_to(Path(tempfile.gettempdir()) / "hylomorph_gone1234" / "video" / "nope.jpg")
+    (staged / "other.jpg").symlink_to(
+        Path(tempfile.gettempdir()) / "hylomorph_gone1234" / "video" / "nope.jpg"
+    )
 
     Project.open(tmp_path / "p.hyl")
     assert (staged / "f_000.jpg").read_bytes() == b"jpg"

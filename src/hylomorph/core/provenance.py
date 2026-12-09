@@ -51,7 +51,10 @@ ENGINES: dict[str, tuple[str, str | None]] = {
     "Build DEM": ("Hylomorph DEM", None),
     "Build Orthomosaic": ("Hylomorph orthomosaic", None),
     "Analyse Precision": ("Hylomorph precision map", None),
-    "Enhance Photos": ("Hylomorph enhancement (SCUNet, Restormer, Real-ESRGAN, SwinIR via spandrel)", "spandrel"),
+    "Enhance Photos": (
+        "Hylomorph enhancement (SCUNet, Restormer, Real-ESRGAN, SwinIR via spandrel)",
+        "spandrel",
+    ),
     "Photo Copy": ("Hylomorph photo copies (Pillow JPEG)", "pillow"),
     "Set Scale": ("Scale", None),
 }
@@ -62,7 +65,17 @@ REPLAYABLE = frozenset(ENGINES)
 #: Lists in results whose length says nothing new.
 SKIP_COUNTS = frozenset({"frame", "points_per_image", "camera_poses"})
 
-PACKAGES = ("hylomorph", "pycolmap", "open3d", "numpy", "scipy", "pillow", "tifffile", "PySide6", "torch")
+PACKAGES = (
+    "hylomorph",
+    "pycolmap",
+    "open3d",
+    "numpy",
+    "scipy",
+    "pillow",
+    "tifffile",
+    "PySide6",
+    "torch",
+)
 
 
 # ------------------------------------------------------------ environment
@@ -93,8 +106,13 @@ def _git_commit() -> str | None:
     if not (root / ".git").exists():
         return None
     try:
-        out = subprocess.run(["git", "-C", str(root), "describe", "--always", "--dirty"], capture_output=True,
-                             text=True, timeout=5, check=False)
+        out = subprocess.run(
+            ["git", "-C", str(root), "describe", "--always", "--dirty"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() or None
@@ -102,12 +120,21 @@ def _git_commit() -> str | None:
 
 def _gpu() -> str | None:
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-                             capture_output=True, text=True, timeout=5, check=False)
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     line = out.stdout.strip().splitlines()[0] if out.stdout.strip() else ""
-    return f"{line.split(',')[0].strip()} (driver {line.split(',')[1].strip()})" if "," in line else None
+    return (
+        f"{line.split(',')[0].strip()} (driver {line.split(',')[1].strip()})"
+        if "," in line
+        else None
+    )
 
 
 def environment() -> dict[str, Any]:
@@ -129,7 +156,11 @@ def environment() -> dict[str, Any]:
 
 def engine_info(stage: str) -> dict[str, Any]:
     name, package = ENGINES.get(stage, (stage, None))
-    return {"name": name, "package": package, "version": _version(package) if package else _version("hylomorph")}
+    return {
+        "name": name,
+        "package": package,
+        "version": _version(package) if package else _version("hylomorph"),
+    }
 
 
 # ------------------------------------------------------------------ steps
@@ -159,7 +190,11 @@ def result_metrics(result: Any) -> tuple[dict[str, Any], dict[str, str]]:
     outputs: dict[str, str] = {}
     if result is None:
         return metrics, outputs
-    if hasattr(result, "precision") and hasattr(result, "views") and isinstance(result.views, np.ndarray):
+    if (
+        hasattr(result, "precision")
+        and hasattr(result, "views")
+        and isinstance(result.views, np.ndarray)
+    ):
         sigma = np.asarray(result.precision, dtype=np.float64)
         finite = np.isfinite(sigma)
         metrics["points"] = len(sigma)
@@ -192,8 +227,15 @@ def result_metrics(result: Any) -> tuple[dict[str, Any], dict[str, str]]:
     return metrics, outputs
 
 
-def make_step(stage: str, settings: Any, result: Any, started: float, seconds: float, seed: int | None = SEED,
-              context: dict[str, Any] | None = None) -> dict[str, Any]:
+def make_step(
+    stage: str,
+    settings: Any,
+    result: Any,
+    started: float,
+    seconds: float,
+    seed: int | None = SEED,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     metrics, outputs = result_metrics(result)
     return {
         "stage": stage,
@@ -259,13 +301,19 @@ def photo_manifest(
 
 
 def hash_folder(
-    folder: Path, progress: Callable[[str], None] | None = None, cancel_token: CancelToken | None = None
+    folder: Path,
+    progress: Callable[[str], None] | None = None,
+    cancel_token: CancelToken | None = None,
 ) -> dict[str, Path]:
     """SHA-256 -> path for every image file in a folder (not recursive)."""
     from hylomorph.core.image import SUPPORTED_EXTENSIONS
 
     say = progress or (lambda _m: None)
-    files = sorted(p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS)
+    files = sorted(
+        p
+        for p in Path(folder).iterdir()
+        if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
+    )
     out: dict[str, Path] = {}
     for k, path in enumerate(files):
         check(cancel_token)
@@ -293,6 +341,7 @@ def match_photos(flow: dict[str, Any], available: dict[str, Path]) -> tuple[list
 
 def current_result(chunk) -> dict[str, Any]:
     """What the chunk holds now, in a few numbers."""
+
     def last(stage: str) -> dict[str, Any]:
         for step in reversed(chunk.processing_steps):
             if step.get("stage") == stage:
@@ -306,8 +355,11 @@ def current_result(chunk) -> dict[str, Any]:
         "mean_reprojection_error_px": align.get("mean_reprojection_error"),
         "tie_points": align.get("sparse_point_count"),
         "dense_points": last("Build Dense Cloud").get("point_count"),
-        "model_faces": (last("Clean Model").get("faces_after") if chunk.mesh_detail_path
-                        else last("Build Model").get("face_count")),
+        "model_faces": (
+            last("Clean Model").get("faces_after")
+            if chunk.mesh_detail_path
+            else last("Build Model").get("face_count")
+        ),
         "texture_size": last("Build Texture").get("texture_size"),
         "metres_per_unit": chunk.metres_per_unit,
         "dem_resolution": last("Build DEM").get("info.resolution"),
@@ -323,12 +375,16 @@ def fingerprint(flow: dict[str, Any]) -> str:
     the same flow on the same photos share it."""
     core = {
         "photos": sorted(p.get("sha256") or p["name"] for p in flow.get("photos", [])),
-        "steps": [[s.get("stage"), s.get("settings", {}), s.get("seed")] for s in flow.get("steps", [])],
+        "steps": [
+            [s.get("stage"), s.get("settings", {}), s.get("seed")] for s in flow.get("steps", [])
+        ],
     }
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def build_flow(project_name: str, chunk, photos: list[dict[str, Any]], env: dict[str, Any] | None = None) -> dict:
+def build_flow(
+    project_name: str, chunk, photos: list[dict[str, Any]], env: dict[str, Any] | None = None
+) -> dict:
     flow = {
         "format": FORMAT,
         "format_version": FORMAT_VERSION,
@@ -357,7 +413,9 @@ def load_flow(path: Path) -> dict[str, Any]:
     return data
 
 
-def replay_plan(flow: dict[str, Any]) -> tuple[list[tuple[str, dict[str, Any]]], list[dict[str, Any]]]:
+def replay_plan(
+    flow: dict[str, Any],
+) -> tuple[list[tuple[str, dict[str, Any]]], list[dict[str, Any]]]:
     """(jobs as (batch job kind, settings) in order, the manual steps that
     cannot be replayed). Only the steps leading to the result are listed,
     so a stage run twice counts once per run, in order."""
@@ -384,10 +442,19 @@ def compare(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         diff = {}
         if sa and sb:
             keys = set(sa.get("settings", {})) | set(sb.get("settings", {}))
-            diff = {key: (sa.get("settings", {}).get(key), sb.get("settings", {}).get(key)) for key in sorted(keys)
-                    if sa.get("settings", {}).get(key) != sb.get("settings", {}).get(key)}
-        steps.append({"a": sa, "b": sb, "settings_diff": diff,
-                      "same_stage": bool(sa and sb and sa.get("stage") == sb.get("stage"))})
+            diff = {
+                key: (sa.get("settings", {}).get(key), sb.get("settings", {}).get(key))
+                for key in sorted(keys)
+                if sa.get("settings", {}).get(key) != sb.get("settings", {}).get(key)
+            }
+        steps.append(
+            {
+                "a": sa,
+                "b": sb,
+                "settings_diff": diff,
+                "same_stage": bool(sa and sb and sa.get("stage") == sb.get("stage")),
+            }
+        )
     results = []
     ra, rb = a.get("result", {}), b.get("result", {})
     for key in list(dict.fromkeys([*ra, *rb])):

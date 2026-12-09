@@ -34,7 +34,9 @@ class MaterialsMixin(WindowPart):
 
     def _sync_materials(self, chunk) -> None:
         """Load the chunk's material files when they changed (open, undo)."""
-        paths = (chunk.materials_features_path, chunk.materials_labels_path) if chunk else (None, None)
+        paths = (
+            (chunk.materials_features_path, chunk.materials_labels_path) if chunk else (None, None)
+        )
         if paths == self._mat_paths:
             if (chunk.materials_pbr_dir if chunk else None) != self._detail[0]:
                 self._update_material_source()
@@ -103,12 +105,16 @@ class MaterialsMixin(WindowPart):
         (layer, repeats per unit) of confidently labelled ones."""
         if self._mat_sites is None or self._mat_map is None:
             return None
-        values, label, conf = materials.vertex_materials(self._mat_sites, self._mat_map, xyz, with_labels=True)
+        values, label, conf = materials.vertex_materials(
+            self._mat_sites, self._mat_map, xyz, with_labels=True
+        )
         layers = self._detail[2]
         if self._detail[1] is None or not layers:
             return values
-        table = np.array([layers.get(m.name, (-1.0, 0.0)) for m in self._mat_map.materials] + [(-1.0, 0.0)],
-                         dtype=np.float32)
+        table = np.array(
+            [layers.get(m.name, (-1.0, 0.0)) for m in self._mat_map.materials] + [(-1.0, 0.0)],
+            dtype=np.float32,
+        )
         ok = (label >= 0) & (conf >= DETAIL_MIN_CONFIDENCE)
         detail = table[np.where(ok, label, len(table) - 1)]
         return np.concatenate([values, detail], axis=1)
@@ -116,9 +122,11 @@ class MaterialsMixin(WindowPart):
     def _material_point_site(self, cloud) -> np.ndarray | None:
         if cloud is None or self._mat_sites is None:
             return None
-        if self._mat_point_site is not None and self._mat_point_site[0] == id(cloud) and len(
-            self._mat_point_site[1]
-        ) == len(cloud):
+        if (
+            self._mat_point_site is not None
+            and self._mat_point_site[0] == id(cloud)
+            and len(self._mat_point_site[1]) == len(cloud)
+        ):
             return self._mat_point_site[1]
         site = materials.site_of_points(self._mat_sites, cloud.xyz)
         self._mat_point_site = (id(cloud), site)
@@ -169,7 +177,9 @@ class MaterialsMixin(WindowPart):
             return
         dense = self._dense_clouds.get(chunk.id)
         if dense is None or chunk.dense_cloud_status != ReconstructionStatus.BUILT:
-            QMessageBox.information(self, title, "Build the dense cloud first: materials are found on its points.")
+            QMessageBox.information(
+                self, title, "Build the dense cloud first: materials are found on its points."
+            )
             return
         if not chunk.sparse_model_dir or not chunk.alignment_image_dir:
             QMessageBox.information(self, title, "Needs the alignment (Align Photos).")
@@ -240,7 +250,8 @@ class MaterialsMixin(WindowPart):
         self._after_stage = self._show_materials
         names = ", ".join(m.name for m in result.map.materials)
         self.statusBar().showMessage(
-            f"Materials: {names}. Wrong somewhere? Paint Material (P) on a few spots, then Reclassify.", 30000
+            f"Materials: {names}. Wrong somewhere? Paint Material (P) on a few spots, then Reclassify.",
+            30000,
         )
 
     def _save_material_map(self, label: str) -> None:
@@ -249,7 +260,10 @@ class MaterialsMixin(WindowPart):
         if chunk is None or self._mat_map is None or not chunk.materials_features_path:
             return
 
-        path = Path(chunk.materials_features_path).parent / f"labels_{time.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.npz"
+        path = (
+            Path(chunk.materials_features_path).parent
+            / f"labels_{time.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.npz"
+        )
         self._mat_map.save(path)
         chunk.materials_labels_path = str(path)
         self._mat_paths = (chunk.materials_features_path, chunk.materials_labels_path)
@@ -275,7 +289,8 @@ class MaterialsMixin(WindowPart):
             return
         if not (self._mat_map.user_label >= 0).any():
             QMessageBox.information(
-                self, "Reclassify Materials",
+                self,
+                "Reclassify Materials",
                 "Paint a few examples first: select a material in the Materials panel, Paint Material (P), "
                 "and drag over some points that are that material.",
             )
@@ -307,7 +322,9 @@ class MaterialsMixin(WindowPart):
         self.materials_panel.paint_button.blockSignals(False)
         row = self.materials_panel.current_row()
         name = self._mat_map.materials[row].name if 0 <= row < len(self._mat_map.materials) else "?"
-        self.statusBar().showMessage(f"Paint Material: drag over points that are {name} (Materials panel row).", 8000)
+        self.statusBar().showMessage(
+            f"Paint Material: drag over points that are {name} (Materials panel row).", 8000
+        )
 
     def _on_paint_toggled(self, on: bool) -> None:
         (self.act_paint_material if on else self.act_navigate).trigger()
@@ -324,7 +341,10 @@ class MaterialsMixin(WindowPart):
 
             self._mat_tree = cKDTree(self._mat_sites.centres)
         radius = self.materials_panel.brush.value() * self._mat_sites.voxel
-        near = np.asarray(self._mat_tree.query_ball_point(self._mat_sites.centres[site[index]], radius), dtype=np.int64)
+        near = np.asarray(
+            self._mat_tree.query_ball_point(self._mat_sites.centres[site[index]], radius),
+            dtype=np.int64,
+        )
         if len(near) == 0:
             return
         m = self._mat_map
@@ -351,7 +371,8 @@ class MaterialsMixin(WindowPart):
         sites = sites[sites >= 0]
         if len(sites) == 0:
             QMessageBox.information(
-                self, "Assign Selection",
+                self,
+                "Assign Selection",
                 "Select points first: Rectangle Selection (M) or Pick Surface (S), then Assign Selection.",
             )
             return
@@ -413,7 +434,8 @@ class MaterialsMixin(WindowPart):
         shown = self.viewport.highlight_points(label == row)
         self.statusBar().showMessage(
             f"{self._mat_map.materials[row].name}: {int((label == row).sum()):,} points ({shown:,} drawn) — "
-            "Esc clears, Delete removes them.", 10000
+            "Esc clears, Delete removes them.",
+            10000,
         )
 
     def _build_pbr(self) -> None:
@@ -422,7 +444,11 @@ class MaterialsMixin(WindowPart):
         if chunk is None or self._mat_map is None or self._mat_sites is None:
             QMessageBox.information(self, title, "Run Detect Materials first.")
             return
-        if not chunk.sparse_model_dir or not chunk.alignment_image_dir or not chunk.materials_features_path:
+        if (
+            not chunk.sparse_model_dir
+            or not chunk.alignment_image_dir
+            or not chunk.materials_features_path
+        ):
             QMessageBox.information(self, title, "Needs the alignment and the detected materials.")
             return
         originals = self._original_photos(chunk)
@@ -431,8 +457,11 @@ class MaterialsMixin(WindowPart):
             f"Build a tileable texture set for each of the {len(self._mat_map.materials)} materials "
             "(base colour, normal, roughness, height; metallic for metals), sampled from flat, clearly seen "
             "areas of each one.\n\n"
-            + (f"Real scale: 1 unit = {scale:.4g} m — texture sizes are in metres."
-               if scale else "No real scale yet (Tools > Scale…): sizes will be in model units.")
+            + (
+                f"Real scale: 1 unit = {scale:.4g} m — texture sizes are in metres."
+                if scale
+                else "No real scale yet (Tools > Scale…): sizes will be in model units."
+            )
             + ("\nUsing the original photos (full resolution)." if originals else "")
             + "\n\nColour comes from the photos (haze and the day's light stay in it); roughness and metallic "
             "come from each material's kind."
@@ -444,8 +473,14 @@ class MaterialsMixin(WindowPart):
         self._run_stage(
             title,
             pbr.build_pbr,
-            (self._mat_sites, self._mat_map, Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), out,
-             self.viewport.up_in_cloud()),
+            (
+                self._mat_sites,
+                self._mat_map,
+                Path(chunk.sparse_model_dir),
+                Path(chunk.alignment_image_dir),
+                out,
+                self.viewport.up_in_cloud(),
+            ),
             self._on_pbr_built,
             kwargs={"metres_per_unit": scale, "originals": originals},
             estimate=("pbr", pbr.estimate_seconds(len(self._mat_map.materials), len(chunk.images))),
@@ -483,8 +518,11 @@ class MaterialsMixin(WindowPart):
         grid_host = QWidget()
         grid = QGridLayout(grid_host)
         for row, item in enumerate(data["materials"]):
-            size = (f"{item['tile_size_m']:.2f} m repeat, {item['texel_mm']:.1f} mm/texel"
-                    if item.get("tile_size_m") else f"{item['tile_size']:.3g} units repeat")
+            size = (
+                f"{item['tile_size_m']:.2f} m repeat, {item['texel_mm']:.1f} mm/texel"
+                if item.get("tile_size_m")
+                else f"{item['tile_size']:.3g} units repeat"
+            )
             info = QLabel(
                 f"<b>{item['name']}</b> ({item['kind']})<br>{size}<br>roughness {item['roughness']:.2f}, "
                 f"metallic {item['metallic']:.0f}<br>{item['patches']} samples"
@@ -500,7 +538,9 @@ class MaterialsMixin(WindowPart):
         scroll.setWidgetResizable(True)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         open_button = buttons.addButton("Open Folder", QDialogButtonBox.ButtonRole.ActionRole)
-        open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+        open_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        )
         buttons.rejected.connect(dialog.reject)
         layout = QVBoxLayout(dialog)
         layout.addWidget(QLabel(f"Base colour | normal | roughness — in {folder}"))
@@ -513,19 +553,29 @@ class MaterialsMixin(WindowPart):
         chunk = self.project.active_chunk if self.project else None
         title = "Export Model for Blender"
         if chunk is None or chunk.mesh_status != ReconstructionStatus.BUILT or not chunk.mesh_path:
-            QMessageBox.information(self, title, "Build Model first: the export is the mesh with its materials.")
+            QMessageBox.information(
+                self, title, "Build Model first: the export is the mesh with its materials."
+            )
             return
         notes = []
         if self._mat_map is None:
-            notes.append("No materials detected: the model gets one material with its vertex colours "
-                         "(AI > Detect Materials, then Build PBR Textures, for real materials).")
+            notes.append(
+                "No materials detected: the model gets one material with its vertex colours "
+                "(AI > Detect Materials, then Build PBR Textures, for real materials)."
+            )
         elif not chunk.materials_pbr_dir:
-            notes.append("No PBR textures yet: materials get flat colours (Build PBR Textures for textures).")
+            notes.append(
+                "No PBR textures yet: materials get flat colours (Build PBR Textures for textures)."
+            )
         if not chunk.metres_per_unit:
-            notes.append("No real scale: exported in model units (Tools > Scale & Orient from GPS, or Set Scale).")
-        if notes and QMessageBox.question(
-            self, title, "\n\n".join(notes) + "\n\nExport anyway?"
-        ) != QMessageBox.StandardButton.Yes:
+            notes.append(
+                "No real scale: exported in model units (Tools > Scale & Orient from GPS, or Set Scale)."
+            )
+        if (
+            notes
+            and QMessageBox.question(self, title, "\n\n".join(notes) + "\n\nExport anyway?")
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         folder = pick_folder(self, "Export to folder")
         if folder is None:
@@ -536,7 +586,14 @@ class MaterialsMixin(WindowPart):
         self._run_stage(
             title,
             export.export_model,
-            (Path(chunk.mesh_path), self._mat_sites, self._mat_map, pbr_dir, out, self.viewport.display_transform()),
+            (
+                Path(chunk.mesh_path),
+                self._mat_sites,
+                self._mat_map,
+                pbr_dir,
+                out,
+                self.viewport.display_transform(),
+            ),
             self._on_exported,
             kwargs={"metres_per_unit": chunk.metres_per_unit},
             estimate=("export", export.estimate_seconds(chunk.mesh_face_count)),
@@ -557,6 +614,8 @@ class MaterialsMixin(WindowPart):
         )
         open_button = box.addButton("Open Folder", QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Close)
-        open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.out_dir))))
+        open_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.out_dir)))
+        )
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         box.show()

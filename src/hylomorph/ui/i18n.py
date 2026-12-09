@@ -194,7 +194,11 @@ class _Watcher(QObject):
     """Translates each window, dialog and menu as it is shown."""
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and (obj.isWindow() or isinstance(obj, QDockWidget)):
+        if (
+            event.type() == QEvent.Type.Show
+            and isinstance(obj, QWidget)
+            and (obj.isWindow() or isinstance(obj, QDockWidget))
+        ):
             try:
                 translate_tree(obj)
             except RuntimeError:  # deleted meanwhile

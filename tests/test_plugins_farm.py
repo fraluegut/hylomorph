@@ -55,10 +55,12 @@ def test_plugin_cannot_replace_a_builtin_or_return_junk(config, tmp_path):
     folder = tmp_path / "p"
     folder.mkdir()
     (folder / "clash.py").write_text(
-        'NODE = {"name": "Build Model", "input": "dense", "output": "mesh"}\ndef run(c, s, p): pass\n')
+        'NODE = {"name": "Build Model", "input": "dense", "output": "mesh"}\ndef run(c, s, p): pass\n'
+    )
     (folder / "junk.py").write_text(
         'NODE = {"name": "Junk", "input": "mesh", "output": None}\n'
-        'def run(c, s, p):\n    return {"mesh_path": "/no/such/file.ply"}\n')
+        'def run(c, s, p):\n    return {"mesh_path": "/no/such/file.ply"}\n'
+    )
     report = dict(plugins.load([folder]))
     assert "built-in" in report[folder / "clash.py"]
     assert report[folder / "junk.py"] is None

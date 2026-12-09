@@ -33,7 +33,11 @@ def _chunk(tmp_path: Path, count: int = 5) -> Chunk:
 
 def test_filter_syntax():
     assert PP.matches(">0.5", 0.7, True) and not PP.matches(">0.5", 0.3, True)
-    assert PP.matches("<=2", 2.0, True) and PP.matches("1..3", 2.5, True) and not PP.matches("3..1", 0.5, True)
+    assert (
+        PP.matches("<=2", 2.0, True)
+        and PP.matches("1..3", 2.5, True)
+        and not PP.matches("3..1", 0.5, True)
+    )
     assert PP.matches("=40", 40, True) and not PP.matches(">1", None, True)
     assert PP.matches("fc63", "DJI FC6310", False) and not PP.matches("canon", "DJI FC6310", False)
     assert PP.matches("12", 3120, True)  # no operator: text anywhere
@@ -48,7 +52,10 @@ def test_details_filters_and_shared_selection(app, tmp_path: Path):
     ids = sorted(chunk.images, key=lambda i: chunk.images[i].name)
     from hylomorph.core.photo_stats import PhotoStats
 
-    panel.set_stats({image_id: PhotoStats(100 * k, 0.2 * k, 3.0, 0.01, 10.0) for k, image_id in enumerate(ids)}, "m")
+    panel.set_stats(
+        {image_id: PhotoStats(100 * k, 0.2 * k, 3.0, 0.01, 10.0) for k, image_id in enumerate(ids)},
+        "m",
+    )
     panel.set_mode("details")
     error = PP.KEYS.index("error")
     panel.filters.edits[error].setText(">0.5")
@@ -78,10 +85,16 @@ def test_mask_overlay_darkens_the_masked_out_part(app, tmp_path: Path):
     keep = np.ones(rgb.shape[:2], bool)
     keep[:, : rgb.shape[1] // 2] = False
     plain = PP._icon(str(image.path)).pixmap(rgb.shape[1], rgb.shape[0]).toImage()
-    masked = PP._icon(str(image.path), keep, masked_key=True).pixmap(rgb.shape[1], rgb.shape[0]).toImage()
+    masked = (
+        PP._icon(str(image.path), keep, masked_key=True)
+        .pixmap(rgb.shape[1], rgb.shape[0])
+        .toImage()
+    )
     left = masked.pixelColor(2, rgb.shape[0] // 2)
     right = masked.pixelColor(rgb.shape[1] - 3, rgb.shape[0] // 2)
-    assert left.red() > left.blue() and right == plain.pixelColor(rgb.shape[1] - 3, rgb.shape[0] // 2)
+    assert left.red() > left.blue() and right == plain.pixelColor(
+        rgb.shape[1] - 3, rgb.shape[0] // 2
+    )
 
 
 def test_themes_switch_colours(app):

@@ -124,7 +124,9 @@ class BrickProgressBar(QWidget):
                 self._brick(painter, slot.translated(0, lift), color, 3.0, gradient=True)
 
     @staticmethod
-    def _brick(painter: QPainter, rect: QRectF, color: QColor, radius: float, gradient: bool = False) -> None:
+    def _brick(
+        painter: QPainter, rect: QRectF, color: QColor, radius: float, gradient: bool = False
+    ) -> None:
         path = QPainterPath()
         path.addRoundedRect(rect, radius, radius)
         if gradient:
@@ -146,7 +148,13 @@ def format_clock(seconds: float) -> str:
 class StageProgressDialog(QDialog):
     cancel_requested = Signal()
 
-    def __init__(self, title: str, estimate_seconds: float | None, cancellable: bool, parent: QWidget | None = None):
+    def __init__(
+        self,
+        title: str,
+        estimate_seconds: float | None,
+        cancellable: bool,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setWindowModality(Qt.WindowModality.WindowModal)
@@ -211,7 +219,9 @@ class StageProgressDialog(QDialog):
             )
         else:
             # Over the estimate: never fake completion — creep towards the end.
-            fraction = 0.97 + 0.02 * (1 - math.exp(-(elapsed - 0.97 * self._estimate) / max(self._estimate, 1)))
+            fraction = 0.97 + 0.02 * (
+                1 - math.exp(-(elapsed - 0.97 * self._estimate) / max(self._estimate, 1))
+            )
             self.overall_label.setText(
                 f"Elapsed {format_clock(elapsed)}  ·  taking longer than the estimate "
                 f"({format_clock(self._estimate)})…"

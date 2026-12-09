@@ -32,11 +32,22 @@ from PySide6.QtWidgets import (
 
 from hylomorph.ui.theme import COLORS
 
-SUBMITTED, RUNNING, SUCCESS, ERROR, STOPPED, SKIPPED = "SUBMITTED", "RUNNING", "SUCCESS", "ERROR", "STOPPED", "SKIPPED"
+SUBMITTED, RUNNING, SUCCESS, ERROR, STOPPED, SKIPPED = (
+    "SUBMITTED",
+    "RUNNING",
+    "SUCCESS",
+    "ERROR",
+    "STOPPED",
+    "SKIPPED",
+)
 FINISHED = frozenset({SUCCESS, ERROR, STOPPED, SKIPPED})
 STATE_COLOURS = {
-    SUBMITTED: QColor("#7d8591"), RUNNING: QColor("#2f80ed"), SUCCESS: QColor("#3fae5e"),
-    ERROR: QColor("#d64545"), STOPPED: QColor("#d89a1d"), SKIPPED: QColor("#5b6370"),
+    SUBMITTED: QColor("#7d8591"),
+    RUNNING: QColor("#2f80ed"),
+    SUCCESS: QColor("#3fae5e"),
+    ERROR: QColor("#d64545"),
+    STOPPED: QColor("#d89a1d"),
+    SKIPPED: QColor("#5b6370"),
 }
 COLUMNS = ("Nb", "Node", "Chunk", "State", "Time", "Exec Mode", "Progress")
 
@@ -82,8 +93,15 @@ class TaskList(QObject):
         super().__init__(parent)
         self.tasks: list[Task] = []
 
-    def add(self, node: str, chunk: str = "", state: str = SUBMITTED, mode: str = "LOCAL", batch: str = "",
-            note: str = "") -> Task:
+    def add(
+        self,
+        node: str,
+        chunk: str = "",
+        state: str = SUBMITTED,
+        mode: str = "LOCAL",
+        batch: str = "",
+        note: str = "",
+    ) -> Task:
         task = Task(len(self.tasks) + 1, node, chunk, state, mode, batch, note)
         if state == RUNNING:
             task.started = time.monotonic()
@@ -224,7 +242,15 @@ class TaskManagerPanel(QWidget):
         tasks = self.tasks.tasks
         self.table.setRowCount(len(tasks))
         for row, task in enumerate(tasks):
-            values = (str(task.number), task.node, task.chunk, task.state, _clock(task.seconds()), task.mode, "")
+            values = (
+                str(task.number),
+                task.node,
+                task.chunk,
+                task.state,
+                _clock(task.seconds()),
+                task.mode,
+                "",
+            )
             for column, text in enumerate(values):
                 item = self.table.item(row, column)
                 if item is None:
@@ -238,7 +264,9 @@ class TaskManagerPanel(QWidget):
         counts = {}
         for task in tasks:
             counts[task.state] = counts.get(task.state, 0) + 1
-        self.summary.setText("  ·  ".join(f"{n} {state.lower()}" for state, n in counts.items()) or "No tasks yet.")
+        self.summary.setText(
+            "  ·  ".join(f"{n} {state.lower()}" for state, n in counts.items()) or "No tasks yet."
+        )
         running = self.tasks.running() is not None
         self.stop.setEnabled(running)
         if running:
@@ -257,7 +285,9 @@ class TaskManagerPanel(QWidget):
 
     def _selection(self) -> None:
         task = self.selected_task()
-        self.open_log.setEnabled(task is not None and task.log is not None and Path(task.log).is_file())
+        self.open_log.setEnabled(
+            task is not None and task.log is not None and Path(task.log).is_file()
+        )
 
     def _open_log(self) -> None:
         task = self.selected_task()

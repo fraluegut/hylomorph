@@ -30,7 +30,9 @@ def test_flatten_keeps_relief_and_merge_replaces_the_area():
     assert np.std(flat[:-1, 0]) < np.std(noisy[:, 0]) * 0.5
     assert abs(flat[-1, 0] - 1.2) < 1e-9
 
-    old = SparsePointCloud(np.vstack([wall[::10], [[5.0, 5.0, 5.0]]]), np.zeros((len(wall[::10]) + 1, 3)))
+    old = SparsePointCloud(
+        np.vstack([wall[::10], [[5.0, 5.0, 5.0]]]), np.zeros((len(wall[::10]) + 1, 3))
+    )
     new = SparsePointCloud(wall, np.full((len(wall), 3), 255))
     merged = refine._concat(old.subset(~box.contains(old.xyz)), new)
     assert len(merged) == len(wall) + 1  # the far point kept, the wall replaced

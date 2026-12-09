@@ -49,7 +49,12 @@ class History:
         del self._entries[self._index + 1 :]  # a new change discards redo
         now = time.time()
         top = self._entries[-1] if self._entries else None
-        if top is not None and self._index > 0 and top.label == label and now - top.timestamp < COALESCE_SECONDS:
+        if (
+            top is not None
+            and self._index > 0
+            and top.label == label
+            and now - top.timestamp < COALESCE_SECONDS
+        ):
             top.state, top.timestamp = state, now
             return
         self._entries.append(HistoryEntry(label, state, now))
@@ -121,7 +126,10 @@ class History:
     def save(self, path: Path) -> None:
         payload = {
             "index": self._index,
-            "entries": [{"label": e.label, "timestamp": e.timestamp, "state": e.state} for e in self._entries],
+            "entries": [
+                {"label": e.label, "timestamp": e.timestamp, "state": e.state}
+                for e in self._entries
+            ],
         }
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload), encoding="utf-8")
@@ -133,7 +141,8 @@ class History:
             payload = json.loads(path.read_text(encoding="utf-8"))
             history = cls()
             history._entries = [
-                HistoryEntry(e["label"], e["state"], float(e["timestamp"])) for e in payload["entries"]
+                HistoryEntry(e["label"], e["state"], float(e["timestamp"]))
+                for e in payload["entries"]
             ]
             history._index = int(payload["index"])
         except (OSError, ValueError, KeyError, TypeError):

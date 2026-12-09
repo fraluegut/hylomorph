@@ -13,7 +13,17 @@ from hylomorph import updates
 
 
 def test_versions_order_as_pep_440():
-    order = ["0.1.0a1", "0.1.0b1", "0.1.0b2", "0.1.0rc1", "0.1.0", "0.1.0.post1", "0.1.1", "0.2", "1.0.0"]
+    order = [
+        "0.1.0a1",
+        "0.1.0b1",
+        "0.1.0b2",
+        "0.1.0rc1",
+        "0.1.0",
+        "0.1.0.post1",
+        "0.1.1",
+        "0.2",
+        "1.0.0",
+    ]
     keys = [updates.parse_version(v) for v in order]
     assert keys == sorted(keys)
     assert updates.parse_version("v0.2.0") == updates.parse_version("0.2")
@@ -24,21 +34,44 @@ def test_versions_order_as_pep_440():
 
 
 def _release(tag, draft=False, assets=()):
-    return {"tag_name": tag, "draft": draft, "html_url": f"https://example/{tag}", "body": f"notes {tag}",
-            "assets": [{"name": n, "browser_download_url": f"https://example/{tag}/{n}"} for n in assets]}
+    return {
+        "tag_name": tag,
+        "draft": draft,
+        "html_url": f"https://example/{tag}",
+        "body": f"notes {tag}",
+        "assets": [
+            {"name": n, "browser_download_url": f"https://example/{tag}/{n}"} for n in assets
+        ],
+    }
 
 
 def test_pick_offers_betas_only_to_a_beta():
-    data = [_release("v0.3.0", draft=True), _release("v0.2.0b1"), _release("v0.1.0"), _release("v0.1.5")]
+    data = [
+        _release("v0.3.0", draft=True),
+        _release("v0.2.0b1"),
+        _release("v0.1.0"),
+        _release("v0.1.5"),
+    ]
     assert updates.pick(data, "0.1.0b1").version == "0.2.0b1"
     assert updates.pick(data, "0.1.0").version == "0.1.5"
     assert updates.pick([], "0.1.0") is None
 
 
 def test_installer_for_each_platform():
-    r = updates.pick([_release("v0.2.0", assets=["Hylomorph-Setup-0.2.0.exe", "hylomorph-launcher-linux",
-                                                  "hylomorph-launcher-windows.exe", "hylomorph-0.2.0-linux.tar.gz"])],
-                     "0.1.0")
+    r = updates.pick(
+        [
+            _release(
+                "v0.2.0",
+                assets=[
+                    "Hylomorph-Setup-0.2.0.exe",
+                    "hylomorph-launcher-linux",
+                    "hylomorph-launcher-windows.exe",
+                    "hylomorph-0.2.0-linux.tar.gz",
+                ],
+            )
+        ],
+        "0.1.0",
+    )
     assert r.installer("win32")[0] == "Hylomorph-Setup-0.2.0.exe"
     assert r.installer("linux")[0] == "hylomorph-launcher-linux"
     assert r.installer("darwin") is None
@@ -90,7 +123,9 @@ def test_spanish_catalog_is_valid():
         if english.startswith("//"):
             continue
         # a placeholder in one is in the other; a menu's & mnemonic kept
-        assert sorted(re.findall(r"\{\w+\}", english)) == sorted(re.findall(r"\{\w+\}", spanish)), english
+        assert sorted(re.findall(r"\{\w+\}", english)) == sorted(re.findall(r"\{\w+\}", spanish)), (
+            english
+        )
         assert english.startswith("&") == spanish.startswith("&") or "&" in spanish, english
 
 
@@ -119,7 +154,12 @@ def test_tr_tail_context_and_widgets(qtbot, monkeypatch):
     menu.addAction(action)
     i18n.translate_tree(root)
     assert (root.windowTitle(), label.text(), button.text(), box.title(), menu.title()) == (
-        "Actualizaciones", "Mostrar:", "Calcular", "En memoria", "&Archivo")
+        "Actualizaciones",
+        "Mostrar:",
+        "Calcular",
+        "En memoria",
+        "&Archivo",
+    )
     assert (action.text(), action.toolTip()) == ("Deshacer", "Deshacer (Ctrl+Z)")
     action.setToolTip("Build Model first")  # set later by the code: translated as it changes
     assert action.toolTip() == "Primero crea el modelo"
@@ -129,7 +169,12 @@ def test_first_run_saves_the_choices(qtbot):
     from hylomorph.ui import first_run, i18n
 
     s = first_run._settings()
-    for key in (first_run.SETTING_DONE, first_run.SETTING_UPDATES, i18n.SETTING, first_run.SETTING_THEME):
+    for key in (
+        first_run.SETTING_DONE,
+        first_run.SETTING_UPDATES,
+        i18n.SETTING,
+        first_run.SETTING_THEME,
+    ):
         s.remove(key)
     assert first_run.needed()
     dialog = first_run.FirstRunDialog()

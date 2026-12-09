@@ -31,7 +31,10 @@ class PropertiesPanel(QWidget):
             ("Alignment", image.alignment_status.value.capitalize()),
             ("Feature points", str(image.feature_count) or "—"),
             ("Camera", image.exif.camera_model or "Unknown"),
-            ("Focal length", f"{image.exif.focal_length_mm:.1f} mm" if image.exif.focal_length_mm else "—"),
+            (
+                "Focal length",
+                f"{image.exif.focal_length_mm:.1f} mm" if image.exif.focal_length_mm else "—",
+            ),
             ("ISO", str(image.exif.iso) if image.exif.iso else "—"),
             ("Captured", image.exif.datetime_original or "—"),
         ]

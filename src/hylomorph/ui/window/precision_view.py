@@ -33,7 +33,10 @@ class PrecisionMixin(WindowPart):
             (dense.xyz, Path(chunk.sparse_model_dir), chunk.dense_cloud_path or "", matching),
             self._on_precision_analysed,
             step=("Analyse Precision", None, {"matching_size": matching}),
-            estimate=("precision", precision.estimate_seconds(len(dense), chunk.camera_count_aligned)),
+            estimate=(
+                "precision",
+                precision.estimate_seconds(len(dense), chunk.camera_count_aligned),
+            ),
         )
 
     def _on_precision_analysed(self, result: precision.PrecisionMap) -> None:
@@ -70,7 +73,9 @@ class PrecisionMixin(WindowPart):
         if self._precision is None or dense is None:
             return None
         map_ = self._precision[1]
-        if len(map_) != len(dense) or (map_.cloud_path and map_.cloud_path != chunk.dense_cloud_path):
+        if len(map_) != len(dense) or (
+            map_.cloud_path and map_.cloud_path != chunk.dense_cloud_path
+        ):
             return None
         return map_
 
@@ -91,8 +96,11 @@ class PrecisionMixin(WindowPart):
         if map_ is None:
             return None
         chunk = self.project.active_chunk
-        on_model = self.viewport.displayed_cloud_kind is None and chunk.mesh_path and \
-            chunk.mesh_status == ReconstructionStatus.BUILT
+        on_model = (
+            self.viewport.displayed_cloud_kind is None
+            and chunk.mesh_path
+            and chunk.mesh_status == ReconstructionStatus.BUILT
+        )
         if not on_model:
             if measure == "model_distance":
                 return None
@@ -116,8 +124,11 @@ class PrecisionMixin(WindowPart):
         chunk = self.project.active_chunk if self.project else None
         if map_ is None or chunk is None:
             return None
-        has_elements = bool(chunk.elements_path) and chunk.elements_cloud_path == chunk.dense_cloud_path \
+        has_elements = (
+            bool(chunk.elements_path)
+            and chunk.elements_cloud_path == chunk.dense_cloud_path
             and Path(chunk.elements_path).is_file()
+        )
         key = (id(map_), self._zone_target, chunk.elements_path if has_elements else None)
         if self._zones_cache is not None and self._zones_cache[0] == key:
             return self._zones_cache[1]
@@ -132,15 +143,32 @@ class PrecisionMixin(WindowPart):
             if dense.normals is not None:
                 normals = np.asarray(dense.normals, np.float64) @ linear.T
                 normals /= np.maximum(np.linalg.norm(normals, axis=1), 1e-12)[:, None]
-            scaled = precision.PrecisionMap(map_.views, map_.gsd * scale, map_.gsd_best * scale, map_.angle,
-                                            map_.noise * scale, map_.precision * scale, map_.sigma_px)
+            scaled = precision.PrecisionMap(
+                map_.views,
+                map_.gsd * scale,
+                map_.gsd_best * scale,
+                map_.angle,
+                map_.noise * scale,
+                map_.precision * scale,
+                map_.sigma_px,
+            )
             labels = None
             if has_elements:
-                labels = elements.SectionStyler(elements.ElementMap.load(Path(chunk.elements_path))).labels_at(xyz)
+                labels = elements.SectionStyler(
+                    elements.ElementMap.load(Path(chunk.elements_path))
+                ).labels_at(xyz)
             metres = frame.units == "m"
             target = None if self._zone_target is None else self._zone_target
-            zmap = zones.for_cloud(xyz, normals, dense.rgb, scaled, metres, target,
-                                   self._full_resolution_gain(chunk), labels)
+            zmap = zones.for_cloud(
+                xyz,
+                normals,
+                dense.rgb,
+                scaled,
+                metres,
+                target,
+                self._full_resolution_gain(chunk),
+                labels,
+            )
             self._zone_target = zmap.target
             key = (id(map_), self._zone_target, chunk.elements_path if has_elements else None)
             self._zones_cache = (key, zmap, "m" if metres else "units")
@@ -195,7 +223,9 @@ class PrecisionMixin(WindowPart):
             rows,
         )
         panel.threshold.setDecimals(0 if unit == "mm" else 4)
-        panel.set_threshold_unit(f"{unit} target", round(zmap.target * factor, 0 if unit == "mm" else 4))
+        panel.set_threshold_unit(
+            f"{unit} target", round(zmap.target * factor, 0 if unit == "mm" else 4)
+        )
         if panel.colour.isChecked():
             self._apply_precision_colours()
 
@@ -209,7 +239,9 @@ class PrecisionMixin(WindowPart):
 
     def _update_precision_view(self) -> None:
         measure = self.precision_panel.current_measure()
-        self.precision_panel.select_button.setText("Select To Refine" if measure == "zones" else "Select Worse")
+        self.precision_panel.select_button.setText(
+            "Select To Refine" if measure == "zones" else "Select Worse"
+        )
         chunk = self.project.active_chunk if self.project else None
         if measure == "zones" and self._current_precision() is not None:
             self._update_zones_view()
@@ -226,8 +258,11 @@ class PrecisionMixin(WindowPart):
         if got is None or map_ is None:
             self.precision_panel.set_data(None)
             if map_ is not None and measure == "model_distance":
-                self.precision_panel.set_data("Distance to the cloud is measured on a model: show the model "
-                                              "(Solid) to see it.", [])
+                self.precision_panel.set_data(
+                    "Distance to the cloud is measured on a model: show the model "
+                    "(Solid) to see it.",
+                    [],
+                )
             return
         values, where = got
         unit, factor = self._precision_unit(measure)
@@ -238,14 +273,14 @@ class PrecisionMixin(WindowPart):
         label = precision.MEASURES[measure][0]
         note = {
             "precision": f"From pixel size, view angles and photos per point; σ = {map_.sigma_px:.2f} px "
-                         "(alignment reprojection error, at least 0.5 px).",
+            "(alignment reprojection error, at least 0.5 px).",
             "views": "Like Metashape's confidence: photos that see the point unhidden.",
             "gsd": "Size of one pixel of the dense matching on the surface (smaller is better).",
             "angle": "Spread of the viewing rays: small spread means poor depth.",
             "noise": "Scatter about the local plane: real noise on smooth surfaces; includes roughness "
-                     "on gravel or foliage.",
+            "on gravel or foliage.",
             "model_distance": "Model surface far from any measured point was invented (filled holes, "
-                              "extrapolation).",
+            "extrapolation).",
         }[measure]
         self.precision_panel.set_data(
             f"<b>{label}</b> on the {where}: median {median:.3g} {unit}. {note}", rows
@@ -271,8 +306,11 @@ class PrecisionMixin(WindowPart):
                 return
             rgba = zmap.colours()
             chunk = self.project.active_chunk
-            on_model = self.viewport.displayed_cloud_kind is None and chunk.mesh_path and \
-                chunk.mesh_status == ReconstructionStatus.BUILT
+            on_model = (
+                self.viewport.displayed_cloud_kind is None
+                and chunk.mesh_path
+                and chunk.mesh_status == ReconstructionStatus.BUILT
+            )
             if not on_model:
                 self.viewport.set_point_overlay(rgba)
                 return
@@ -280,7 +318,9 @@ class PrecisionMixin(WindowPart):
             if mesh is not None:
                 from scipy.spatial import cKDTree
 
-                _, nearest = cKDTree(np.asarray(self._dense_clouds[chunk.id].xyz)).query(mesh[0], k=1, workers=-1)
+                _, nearest = cKDTree(np.asarray(self._dense_clouds[chunk.id].xyz)).query(
+                    mesh[0], k=1, workers=-1
+                )
                 self.viewport.set_mesh_colors(rgba[nearest, :3])
             return
         got = self._precision_values(measure)
@@ -312,7 +352,9 @@ class PrecisionMixin(WindowPart):
             return
         measure = self.precision_panel.current_measure()
         if measure == "model_distance":
-            QMessageBox.information(self, "Select Worse", "Selection works on the cloud: pick another measure.")
+            QMessageBox.information(
+                self, "Select Worse", "Selection works on the cloud: pick another measure."
+            )
             return
         if measure == "zones":
             zmap = self._zones()
@@ -326,7 +368,8 @@ class PrecisionMixin(WindowPart):
             self.statusBar().showMessage(
                 f"{int(chosen.sum()):,} zones to refine ({area:,.0f} of "
                 f"{zmap.areas()['refine']:,.0f} to refine, the 80% that gains most; {shown:,} points on "
-                "screen). Refine Picked Surface (S on one of them) rebuilds a surface at full detail.", 15000
+                "screen). Refine Picked Surface (S on one of them) rebuilds a surface at full detail.",
+                15000,
             )
             return
         if self._ensure_cloud_view() is None:
@@ -338,5 +381,6 @@ class PrecisionMixin(WindowPart):
         shown = self.viewport.highlight_points(mask, (1.0, 0.1, 0.9, 1.0))
         self.statusBar().showMessage(
             f"{int(mask.sum()):,} points worse than {threshold:g} {unit} ({shown:,} on screen). "
-            "Delete removes them; Refine Picked Surface rebuilds a zone at full detail.", 10000
+            "Delete removes them; Refine Picked Surface rebuilds a zone at full detail.",
+            10000,
         )

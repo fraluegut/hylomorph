@@ -73,9 +73,13 @@ class QualityPanel(QWidget):
                 ),
             ]
             if chunk.metres_per_unit:
-                lines.append(f"Scale: 1 unit = {chunk.metres_per_unit:.4g} m — from {chunk.scale_source}")
+                lines.append(
+                    f"Scale: 1 unit = {chunk.metres_per_unit:.4g} m — from {chunk.scale_source}"
+                )
             else:
-                lines.append("Scale: unknown — Tools > Scale & Orient from GPS, or measure a known distance")
+                lines.append(
+                    "Scale: unknown — Tools > Scale & Orient from GPS, or measure a known distance"
+                )
             if chunk.dense_cloud_status == ReconstructionStatus.BUILT:
                 lines.append(f"Dense cloud: {chunk.dense_point_count:,} points")
             elif chunk.dense_cloud_status == ReconstructionStatus.BUILDING:
@@ -83,13 +87,17 @@ class QualityPanel(QWidget):
             elif chunk.dense_cloud_status == ReconstructionStatus.FAILED:
                 lines.append("Dense cloud: failed")
             if chunk.mesh_status == ReconstructionStatus.BUILT:
-                lines.append(f"Mesh: {chunk.mesh_vertex_count:,} vertices, {chunk.mesh_face_count:,} faces")
+                lines.append(
+                    f"Mesh: {chunk.mesh_vertex_count:,} vertices, {chunk.mesh_face_count:,} faces"
+                )
             elif chunk.mesh_status == ReconstructionStatus.BUILDING:
                 lines.append("Mesh: building…")
             elif chunk.mesh_status == ReconstructionStatus.FAILED:
                 lines.append("Mesh: failed")
             if chunk.texture_status == ReconstructionStatus.BUILT:
-                lines.append(f"Texture: {chunk.texture_size}x{chunk.texture_size} — {chunk.texture_dir}/model.obj")
+                lines.append(
+                    f"Texture: {chunk.texture_size}x{chunk.texture_size} — {chunk.texture_dir}/model.obj"
+                )
             elif chunk.texture_status == ReconstructionStatus.BUILDING:
                 lines.append("Texture: building…")
             elif chunk.texture_status == ReconstructionStatus.FAILED:
@@ -102,7 +110,9 @@ class QualityPanel(QWidget):
             self.table.setItem(row, 0, QTableWidgetItem(image.name))
 
             points_item = QTableWidgetItem(str(image.feature_count) if image.feature_count else "—")
-            points_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            points_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
             self.table.setItem(row, 1, points_item)
 
             status_item = QTableWidgetItem(image.alignment_status.value.capitalize())

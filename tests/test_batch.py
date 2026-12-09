@@ -31,8 +31,10 @@ def test_every_choice_field_default_is_one_of_its_choices():
 
 
 def test_save_and_load_round_trip(tmp_path: Path):
-    jobs = [batch.BatchJob("Align Photos", {"accuracy": "Medium"}),
-            batch.BatchJob("Export DEM", {"folder": "/x"}, all_chunks=False, enabled=False)]
+    jobs = [
+        batch.BatchJob("Align Photos", {"accuracy": "Medium"}),
+        batch.BatchJob("Export DEM", {"folder": "/x"}, all_chunks=False, enabled=False),
+    ]
     batch.save_jobs(tmp_path / "b.json", jobs)
     back = batch.load_jobs(tmp_path / "b.json")
     assert [j.kind for j in back] == ["Align Photos", "Export DEM"]
@@ -41,8 +43,16 @@ def test_save_and_load_round_trip(tmp_path: Path):
 
 
 def test_plan_runs_each_job_over_its_chunks_then_the_next():
-    jobs = [batch.BatchJob("Align Photos"), batch.BatchJob("Build Dense Cloud", all_chunks=False),
-            batch.BatchJob("Build Model", enabled=False), batch.BatchJob("Save Project")]
+    jobs = [
+        batch.BatchJob("Align Photos"),
+        batch.BatchJob("Build Dense Cloud", all_chunks=False),
+        batch.BatchJob("Build Model", enabled=False),
+        batch.BatchJob("Save Project"),
+    ]
     steps = batch.plan(jobs, ["a", "b"], "b")
     assert [(c, j.kind) for c, j in steps] == [
-        ("a", "Align Photos"), ("b", "Align Photos"), ("b", "Build Dense Cloud"), (None, "Save Project")]
+        ("a", "Align Photos"),
+        ("b", "Align Photos"),
+        ("b", "Build Dense Cloud"),
+        (None, "Save Project"),
+    ]

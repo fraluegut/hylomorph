@@ -50,7 +50,9 @@ def test_photo_copy_keeps_exif_and_originals(tmp_path: Path) -> None:
     exif = PILImage.Exif()
     exif[0x010F] = "TestMake"  # Make
     for i in range(2):
-        PILImage.new("RGB", (800, 600), (i * 90, 120, 200)).save(source / f"p{i}.jpg", quality=100, exif=exif)
+        PILImage.new("RGB", (800, 600), (i * 90, 120, 200)).save(
+            source / f"p{i}.jpg", quality=100, exif=exif
+        )
     project = Project.new("p")
     chunk = project.active_chunk
     chunk.add_photos(sorted(source.glob("*.jpg")))
@@ -78,7 +80,9 @@ def test_gps_fit_recovers_scale_and_rejects_bad_gps():
     rng = np.random.default_rng(4)
     enu = np.c_[rng.uniform(-80, 80, (60, 2)), rng.uniform(40, 60, 60)]  # a drone flight, metres
     angle = 0.7
-    rot = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+    rot = np.array(
+        [[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]]
+    )
     model = (enu - [5, 3, 1]) @ rot / 12.5  # unknown frame, 1 unit = 12.5 m
     noisy = enu + rng.normal(0, 0.8, enu.shape)
     noisy[:4] += 60  # four photos with broken GPS

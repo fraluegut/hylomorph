@@ -148,8 +148,13 @@ def build_mesh(
     return MeshResult(vertex_count=vertex_count, face_count=face_count, mesh_path=output_path)
 
 
-def _delaunay_surface(chunk: Chunk, point_cloud: SparsePointCloud, settings: MeshSettings, report,
-                      cancel_token: CancelToken | None):
+def _delaunay_surface(
+    chunk: Chunk,
+    point_cloud: SparsePointCloud,
+    settings: MeshSettings,
+    report,
+    cancel_token: CancelToken | None,
+):
     import numpy as np
 
     from hylomorph.engines.colmap.mvs import read_ply_points
@@ -158,17 +163,25 @@ def _delaunay_surface(chunk: Chunk, point_cloud: SparsePointCloud, settings: Mes
     fused = Path(chunk.dense_cloud_path or "")
     vis_path = fused.with_name(fused.name + ".vis")
     if settings.source != "Dense cloud" or not vis_path.exists():
-        raise ValueError("Delaunay meshing needs the dense cloud and the photos that saw each point "
-                         "(fused.ply.vis): build the dense cloud again, or use Poisson.")
+        raise ValueError(
+            "Delaunay meshing needs the dense cloud and the photos that saw each point "
+            "(fused.ply.vis): build the dense cloud again, or use Poisson."
+        )
     report("Reading which photos saw each dense point…")
     original = read_ply_points(fused)
-    visibility = delaunay.visibility_for(point_cloud.xyz, original.xyz, delaunay.read_visibility(vis_path))
+    visibility = delaunay.visibility_for(
+        point_cloud.xyz, original.xyz, delaunay.read_visibility(vis_path)
+    )
     cameras = delaunay.dense_cameras(fused.parent)
-    mesh = delaunay.visibility_surface(point_cloud.xyz, point_cloud.rgb, visibility, cameras, report,
-                                       cancel_token)
+    mesh = delaunay.visibility_surface(
+        point_cloud.xyz, point_cloud.rgb, visibility, cameras, report, cancel_token
+    )
     v, f = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
     if len(f):
-        edges = np.stack([np.linalg.norm(v[f[:, a]] - v[f[:, b]], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))], 1)
+        edges = np.stack(
+            [np.linalg.norm(v[f[:, a]] - v[f[:, b]], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))],
+            1,
+        )
         longest = edges.max(axis=1)
         large = longest > LARGE_TRIANGLE_FACTOR * np.median(longest)
         if large.any() and settings.interpolation != "Extrapolated":
@@ -233,7 +246,9 @@ def poisson_surface(
     densities_arr = np.asarray(densities)
     if settings.interpolation == "Enabled":
         report("Trimming low-confidence surface fringe…")
-        mesh.remove_vertices_by_mask(densities_arr < np.quantile(densities_arr, DENSITY_TRIM_QUANTILE))
+        mesh.remove_vertices_by_mask(
+            densities_arr < np.quantile(densities_arr, DENSITY_TRIM_QUANTILE)
+        )
     elif settings.interpolation == "Disabled":
         report("Removing surface not supported by points…")
         spacing = float(np.median(np.asarray(pcd.compute_nearest_neighbor_distance())))
@@ -253,7 +268,11 @@ def poisson_depth(points, settings: MeshSettings) -> int:
     if points.shape[0] < 10:
         return MIN_DEPTH
     rng = np.random.default_rng(0)
-    sample = points if points.shape[0] <= SPACING_SAMPLE else points[rng.choice(points.shape[0], SPACING_SAMPLE, replace=False)]
+    sample = (
+        points
+        if points.shape[0] <= SPACING_SAMPLE
+        else points[rng.choice(points.shape[0], SPACING_SAMPLE, replace=False)]
+    )
     cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(sample))
     spacing = float(np.median(np.asarray(cloud.compute_nearest_neighbor_distance())))
     # A random sample is sparser than the full cloud by sqrt(ratio) on a surface.
@@ -261,7 +280,11 @@ def poisson_depth(points, settings: MeshSettings) -> int:
     extent = float((points.max(axis=0) - points.min(axis=0)).max())
     if spacing <= 0 or extent <= 0:
         return MIN_DEPTH
-    offset = 0 if settings.face_count == "Custom" else FACE_COUNT_PRESETS.get(settings.face_count, (0, 1))[1]
+    offset = (
+        0
+        if settings.face_count == "Custom"
+        else FACE_COUNT_PRESETS.get(settings.face_count, (0, 1))[1]
+    )
     return int(np.clip(round(np.log2(extent / spacing)) - offset, MIN_DEPTH, MAX_DEPTH))
 
 

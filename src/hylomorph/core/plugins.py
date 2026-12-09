@@ -77,8 +77,12 @@ def _validate(module: ModuleType, path: Path) -> dict[str, Any]:
     name = node.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ValueError("NODE needs a name")
-    if node.get("input") not in TYPES or (node.get("output") is not None and node.get("output") not in TYPES):
-        raise ValueError(f"NODE input/output must be one of {', '.join(TYPES)} (output may be None)")
+    if node.get("input") not in TYPES or (
+        node.get("output") is not None and node.get("output") not in TYPES
+    ):
+        raise ValueError(
+            f"NODE input/output must be one of {', '.join(TYPES)} (output may be None)"
+        )
     if not isinstance(node.get("settings", {}), dict):
         raise TypeError("NODE settings must be a dict of defaults")
     return node
@@ -93,8 +97,13 @@ def register(module: ModuleType, path: Path | None = None) -> str:
     if name in batch.JOB_TYPES and name not in PLUGINS:
         raise ValueError(f"'{name}' is already a built-in step")
     choices = {k: tuple(v) for k, v in (node.get("choices") or {}).items()}
-    batch.JOB_TYPES[name] = batch.JobType(name, None, choices, extra=dict(node.get("settings") or {}),
-                                          help=str(node.get("help", "Custom node")) + " (plugin)")
+    batch.JOB_TYPES[name] = batch.JobType(
+        name,
+        None,
+        choices,
+        extra=dict(node.get("settings") or {}),
+        help=str(node.get("help", "Custom node")) + " (plugin)",
+    )
     batch.PER_CHUNK = frozenset(batch.PER_CHUNK | {name})
     graph.PORTS[name] = ((node["input"],), node.get("output"))
     PLUGINS[name] = module
@@ -132,8 +141,13 @@ def load_once() -> list[tuple[Path, str | None]]:
     return _LOADED
 
 
-def run(name: str, context: PluginContext, settings: dict[str, Any],
-        progress: Callable[[str], None] | None = None, cancel_token=None) -> dict[str, str]:
+def run(
+    name: str,
+    context: PluginContext,
+    settings: dict[str, Any],
+    progress: Callable[[str], None] | None = None,
+    cancel_token=None,
+) -> dict[str, str]:
     """Run a plugin node; returns the chunk fields it changed."""
     module = PLUGINS[name]
     say = progress or (lambda _m: None)
@@ -144,7 +158,9 @@ def run(name: str, context: PluginContext, settings: dict[str, Any],
         raise TypeError(f"{name}: run() must return a dict (or None)")
     unknown = set(result) - set(RESULT_KEYS)
     if unknown:
-        raise ValueError(f"{name}: unknown results {', '.join(sorted(unknown))} (allowed: {', '.join(RESULT_KEYS)})")
+        raise ValueError(
+            f"{name}: unknown results {', '.join(sorted(unknown))} (allowed: {', '.join(RESULT_KEYS)})"
+        )
     for key, value in result.items():
         if not Path(value).exists():
             raise ValueError(f"{name}: {key} {value} does not exist")

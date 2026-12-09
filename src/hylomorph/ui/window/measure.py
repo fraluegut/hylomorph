@@ -22,7 +22,11 @@ class MeasureMixin(WindowPart):
             return
         self._last_measurement = units
         self.act_scale_measure.setEnabled(units > 0)
-        hint = "" if chunk.metres_per_unit else " — Tools > Set Scale from Measurement… to give its real length"
+        hint = (
+            ""
+            if chunk.metres_per_unit
+            else " — Tools > Set Scale from Measurement… to give its real length"
+        )
         self.statusBar().showMessage(f"Distance: {chunk.length_text(units)}{hint}")
 
     def _scale_from_measurement(self) -> None:
@@ -31,7 +35,13 @@ class MeasureMixin(WindowPart):
             return
         current = self._last_measurement * chunk.metres_per_unit if chunk.metres_per_unit else 1.0
         metres, ok = QInputDialog.getDouble(
-            self, "Set Scale", "Real length of the measured distance (metres):", current, 0.001, 1e6, 3
+            self,
+            "Set Scale",
+            "Real length of the measured distance (metres):",
+            current,
+            0.001,
+            1e6,
+            3,
         )
         if not ok or metres <= 0:
             return
@@ -53,7 +63,8 @@ class MeasureMixin(WindowPart):
         fit = georef.gps_fit_for_chunk(chunk, poses)
         if fit is None:
             QMessageBox.information(
-                self, "Scale from GPS",
+                self,
+                "Scale from GPS",
                 "Not enough aligned photos with GPS positions (needs at least three, taken from different "
                 "places). Measure a known distance instead: Measure Distance (D), then Set Scale from "
                 "Measurement.",

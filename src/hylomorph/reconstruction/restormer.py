@@ -141,13 +141,27 @@ class Upsample(nn.Module):
 
 
 class Restormer(nn.Module):
-    def __init__(self, inp_channels=3, out_channels=3, dim=48, num_blocks=(4, 6, 6, 8), num_refinement_blocks=4,
-                 heads=(1, 2, 4, 8), ffn_expansion_factor=2.66, bias=False, layernorm_type="WithBias"):
+    def __init__(
+        self,
+        inp_channels=3,
+        out_channels=3,
+        dim=48,
+        num_blocks=(4, 6, 6, 8),
+        num_refinement_blocks=4,
+        heads=(1, 2, 4, 8),
+        ffn_expansion_factor=2.66,
+        bias=False,
+        layernorm_type="WithBias",
+    ):
         super().__init__()
 
         def blocks(d, n, h):
-            return nn.Sequential(*[TransformerBlock(d, h, ffn_expansion_factor, bias, layernorm_type)
-                                   for _ in range(n)])
+            return nn.Sequential(
+                *[
+                    TransformerBlock(d, h, ffn_expansion_factor, bias, layernorm_type)
+                    for _ in range(n)
+                ]
+            )
 
         self.patch_embed = OverlapPatchEmbed(inp_channels, dim)
         self.encoder_level1 = blocks(dim, num_blocks[0], heads[0])

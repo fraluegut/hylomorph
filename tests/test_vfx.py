@@ -11,7 +11,9 @@ import pytest
 from hylomorph.core.chunk import Chunk
 from hylomorph.reconstruction import hdr, video
 
-SAMPLES = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+SAMPLES = sorted(
+    (Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG")
+)
 
 
 def test_keyframes_skip_blur_and_standing_still():
@@ -31,7 +33,9 @@ def test_keyframes_skip_blur_and_standing_still():
 def test_video_frames_become_photos(tmp_path: Path):
     pytest.importorskip("imageio_ffmpeg")
     clip = video.make_test_video(tmp_path / "clip.mp4", frames=45)
-    frames = video.extract_keyframes(clip, tmp_path / "frames", video.VideoSettings(max_frames=9, focal_35mm=26))
+    frames = video.extract_keyframes(
+        clip, tmp_path / "frames", video.VideoSettings(max_frames=9, focal_35mm=26)
+    )
     assert 5 <= len(frames) <= 9
     numbers = [int(p.stem.rsplit("_", 1)[1]) for p in frames]
     assert all(k % 3 != 1 for k in numbers)  # the blurred frames (every third) are not kept
@@ -46,11 +50,15 @@ def test_brackets_are_grouped():
     shots = []
     for b in range(3):  # three brackets of 1/250, 1/60, 1/15, ten seconds apart
         for k, e in enumerate((1 / 250, 1 / 60, 1 / 15)):
-            shots.append(hdr.Shot(Path(f"b{b}_{k}.jpg"), e, t0 + timedelta(seconds=10 * b + 0.3 * k)))
+            shots.append(
+                hdr.Shot(Path(f"b{b}_{k}.jpg"), e, t0 + timedelta(seconds=10 * b + 0.3 * k))
+            )
     shots.append(hdr.Shot(Path("single.jpg"), 1 / 60, t0 + timedelta(seconds=100)))
     groups = hdr.group_brackets(shots)
     assert [len(g) for g in groups] == [3, 3, 3, 1]
-    assert hdr.exposure_seconds("1/250") == pytest.approx(0.004) and hdr.exposure_seconds("2") == 2.0
+    assert (
+        hdr.exposure_seconds("1/250") == pytest.approx(0.004) and hdr.exposure_seconds("2") == 2.0
+    )
 
 
 def test_bracket_fusion_keeps_shadows_and_highlights(tmp_path: Path):
@@ -76,7 +84,7 @@ def test_panorama_from_overlapping_photos(tmp_path: Path):
     paths = []
     for k in range(5):
         path = tmp_path / f"p{k}.jpg"
-        cv2.imwrite(str(path), scene[50:550, k * 400:k * 400 + 800])
+        cv2.imwrite(str(path), scene[50:550, k * 400 : k * 400 + 800])
         paths.append(path)
     out = panorama.build_panorama(paths, tmp_path / "pano.jpg")
     h, w = cv2.imread(str(out)).shape[:2]

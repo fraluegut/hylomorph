@@ -77,14 +77,21 @@ class UpdateChecker(QObject):
         if error:
             logger.info("Update check failed: %s", error)
             if not self._quiet:
-                QMessageBox.warning(self.window, tr("Updates"), tr("Could not check for updates: {error}").format(error=error))
+                QMessageBox.warning(
+                    self.window,
+                    tr("Updates"),
+                    tr("Could not check for updates: {error}").format(error=error),
+                )
             return
         newer = release is not None and updates.is_newer(release.version, __version__)
         if not newer:
             logger.info("Up to date (%s)", __version__)
             if not self._quiet:
-                QMessageBox.information(self.window, tr("Updates"),
-                                        tr("You have the latest version ({current}).").format(current=__version__))
+                QMessageBox.information(
+                    self.window,
+                    tr("Updates"),
+                    tr("You have the latest version ({current}).").format(current=__version__),
+                )
             return
         if self._quiet and _settings().value(SKIPPED, "") == release.version:
             logger.info("Version %s available, skipped", release.version)
@@ -95,16 +102,23 @@ class UpdateChecker(QObject):
         box = QMessageBox(self.window)
         box.setWindowTitle(tr("Updates"))
         box.setIcon(QMessageBox.Icon.Information)
-        box.setText(tr("Hylomorph Studio {version} is available (you have {current}).").format(
-            version=release.version, current=__version__))
+        box.setText(
+            tr("Hylomorph Studio {version} is available (you have {current}).").format(
+                version=release.version, current=__version__
+            )
+        )
         if release.notes.strip():
             box.setDetailedText(release.notes.strip())
         box.setTextFormat(Qt.TextFormat.RichText)
-        box.setInformativeText(f'<a href="{release.page}">{tr("What\'s new")}</a>')
+        box.setInformativeText(f'<a href="{release.page}">{tr("What's new")}</a>')
         for label in box.findChildren(QLabel):
             label.setOpenExternalLinks(True)
         update = box.addButton(tr("Update now"), QMessageBox.ButtonRole.AcceptRole)
-        skip = box.addButton(tr("Skip this version"), QMessageBox.ButtonRole.DestructiveRole) if self._quiet else None
+        skip = (
+            box.addButton(tr("Skip this version"), QMessageBox.ButtonRole.DestructiveRole)
+            if self._quiet
+            else None
+        )
         box.addButton(tr("Not now"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(update)
         box.exec()
@@ -120,9 +134,14 @@ class UpdateChecker(QObject):
         launcher = updates.launcher_path()
         asset = release.installer()
         if launcher is None or asset is None:
-            QMessageBox.information(self.window, tr("Updates"), tr(
-                "This copy runs from the source code, not from the installer: update it with git pull. "
-                "The release page opens in the browser."))
+            QMessageBox.information(
+                self.window,
+                tr("Updates"),
+                tr(
+                    "This copy runs from the source code, not from the installer: update it with git pull. "
+                    "The release page opens in the browser."
+                ),
+            )
             QDesktopServices.openUrl(QUrl(release.page))
             return
         name, url = asset
@@ -134,22 +153,37 @@ class UpdateChecker(QObject):
         if path is None:
             return
         if sys.platform == "win32":
-            QMessageBox.information(self.window, tr("Updates"), tr(
-                "Hylomorph will close to install the new version and open again when it is done."))
+            QMessageBox.information(
+                self.window,
+                tr("Updates"),
+                tr(
+                    "Hylomorph will close to install the new version and open again when it is done."
+                ),
+            )
             if self._close_window():
                 # /SILENT: progress only; the setup opens Hylomorph again at its end
-                subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
-                                 creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), close_fds=True)
+                subprocess.Popen(
+                    [str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                    creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                    close_fds=True,
+                )
                 QApplication.quit()
             return
         try:
             updates.replace_launcher(path, launcher)
         except OSError as e:
-            QMessageBox.warning(self.window, tr("Updates"), tr("The download failed: {error}").format(error=e))
+            QMessageBox.warning(
+                self.window, tr("Updates"), tr("The download failed: {error}").format(error=e)
+            )
             return
-        QMessageBox.information(self.window, tr("Updates"), tr(
-            "Installed. Hylomorph will restart now to finish the update (the first start after an update "
-            "takes a minute)."))
+        QMessageBox.information(
+            self.window,
+            tr("Updates"),
+            tr(
+                "Installed. Hylomorph will restart now to finish the update (the first start after an update "
+                "takes a minute)."
+            ),
+        )
         if self._close_window():
             QProcess.startDetached(str(launcher), [])
             QApplication.quit()
@@ -160,7 +194,9 @@ class UpdateChecker(QObject):
         return bool(self.window.close())
 
     def _download(self, url: str, target: Path, name: str) -> Path | None:
-        dialog = QProgressDialog(tr("Downloading {name}…").format(name=name), tr("Cancel"), 0, 0, self.window)
+        dialog = QProgressDialog(
+            tr("Downloading {name}…").format(name=name), tr("Cancel"), 0, 0, self.window
+        )
         dialog.setWindowTitle(tr("Updates"))
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
         dialog.setMinimumDuration(0)
@@ -185,7 +221,11 @@ class UpdateChecker(QObject):
 
         def work():
             try:
-                updates.download(url, target, lambda d, t: (signals.progress.emit(d, t), not cancelled.is_set())[1])
+                updates.download(
+                    url,
+                    target,
+                    lambda d, t: (signals.progress.emit(d, t), not cancelled.is_set())[1],
+                )
                 signals.downloaded.emit(str(target), "")
             except Exception as e:  # noqa: BLE001
                 signals.downloaded.emit("", str(e) or type(e).__name__)
@@ -197,7 +237,10 @@ class UpdateChecker(QObject):
             return None
         if result["error"]:
             if not cancelled.is_set():
-                QMessageBox.warning(self.window, tr("Updates"),
-                                    tr("The download failed: {error}").format(error=result["error"]))
+                QMessageBox.warning(
+                    self.window,
+                    tr("Updates"),
+                    tr("The download failed: {error}").format(error=result["error"]),
+                )
             return None
         return Path(result["path"])

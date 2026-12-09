@@ -158,7 +158,9 @@ def dense_reconstruct(
     if settings.remove_highlights:
         image_dir = _remove_highlights(model_dir, Path(image_dir), dense_dir, report, cancel_token)
 
-    undistort_size = -1 if preset.max_image_size == -1 else max(preset.max_image_size, MIN_UNDISTORT_SIZE)
+    undistort_size = (
+        -1 if preset.max_image_size == -1 else max(preset.max_image_size, MIN_UNDISTORT_SIZE)
+    )
     report(
         "Undistorting images for dense stereo"
         + (f" (longest side {undistort_size}px)…" if undistort_size > 0 else " (full resolution)…")
@@ -175,17 +177,26 @@ def dense_reconstruct(
     )
     check(cancel_token)
 
-    undistorted = sorted((dense_dir / "images").iterdir()) if (dense_dir / "images").is_dir() else []
+    undistorted = (
+        sorted((dense_dir / "images").iterdir()) if (dense_dir / "images").is_dir() else []
+    )
     n_images = len(undistorted)
     if n_images == 0:
         chunk.dense_cloud_status = ReconstructionStatus.FAILED
-        missing = next((p for p in sorted(Path(image_dir).iterdir()) if not p.exists()), None) \
-            if Path(image_dir).is_dir() else None
+        missing = (
+            next((p for p in sorted(Path(image_dir).iterdir()) if not p.exists()), None)
+            if Path(image_dir).is_dir()
+            else None
+        )
         raise ValueError(
             "No photo could be read for dense stereo"
-            + (f" (e.g. {missing.name} is a link to {missing.readlink()}, which is gone)" if missing else
-               f" in {image_dir}")
-            + ". Run Align Photos again to gather the photos.")
+            + (
+                f" (e.g. {missing.name} is a link to {missing.readlink()}, which is gone)"
+                if missing
+                else f" in {image_dir}"
+            )
+            + ". Run Align Photos again to gather the photos."
+        )
     width, height = _image_size(undistorted[0]) if undistorted else (0, 0)
     units = work_units(preset, n_images, width, height)
     report(
@@ -227,15 +238,21 @@ def dense_reconstruct(
 
     freed = _remove_depth_maps(dense_dir)
     if freed:
-        report(f"Removed intermediate depth/normal maps ({freed / 1e9:.1f} GB) — the fused cloud is kept.")
+        report(
+            f"Removed intermediate depth/normal maps ({freed / 1e9:.1f} GB) — the fused cloud is kept."
+        )
 
     point_cloud = read_ply_points(fused_path) if fused_path.exists() else None
     if point_cloud is None or len(point_cloud) == 0:
         chunk.dense_cloud_status = ReconstructionStatus.FAILED
-        raise ValueError("Dense stereo fused no points: the photos matched too little depth. "
-                         "Try a higher quality, or check the alignment and the region.")
+        raise ValueError(
+            "Dense stereo fused no points: the photos matched too little depth. "
+            "Try a higher quality, or check the alignment and the region."
+        )
     if settings.fill_holes:
-        point_cloud = _fill_holes(point_cloud, model_dir, image_dir, fused_path, report, cancel_token)
+        point_cloud = _fill_holes(
+            point_cloud, model_dir, image_dir, fused_path, report, cancel_token
+        )
     chunk.dense_point_count = len(point_cloud)
     chunk.dense_cloud_status = ReconstructionStatus.BUILT
     report(f"Done: {len(point_cloud):,} dense points fused.")
@@ -256,7 +273,9 @@ SURFACE_PASS = QualityPreset("Surface", 400, 6, 2, False, "")
 SURFACE_PASS_UNDISTORT = 800
 
 
-def _remove_highlights(model_dir: Path, image_dir: Path, dense_dir: Path, report, cancel_token) -> Path:
+def _remove_highlights(
+    model_dir: Path, image_dir: Path, dense_dir: Path, report, cancel_token
+) -> Path:
     """The extra Remove reflections step: a quick dense pass for the
     surface, then each photo with its reflections taken out into
     `dense_dir`/highlights (masks of what was taken in its masks/). Returns
@@ -270,43 +289,79 @@ def _remove_highlights(model_dir: Path, image_dir: Path, dense_dir: Path, report
     report("Reflections: a quick dense pass for the surface…")
     undistort_options = pycolmap.UndistortCameraOptions()
     undistort_options.max_image_size = SURFACE_PASS_UNDISTORT
-    pycolmap.undistort_images(output_path=work, input_path=model_dir, image_path=image_dir,
-                              num_patch_match_src_images=SURFACE_PASS.neighbours,
-                              undistort_options=undistort_options, cancellation_token=colmap_token(cancel_token))
+    pycolmap.undistort_images(
+        output_path=work,
+        input_path=model_dir,
+        image_path=image_dir,
+        num_patch_match_src_images=SURFACE_PASS.neighbours,
+        undistort_options=undistort_options,
+        cancellation_token=colmap_token(cancel_token),
+    )
     check(cancel_token)
     options = pycolmap.PatchMatchOptions()
     options.max_image_size = SURFACE_PASS.max_image_size
     options.geom_consistency = False
     options.num_iterations = SURFACE_PASS.iterations
-    pycolmap.patch_match_stereo(work, options=options, cancellation_token=colmap_token(cancel_token))
+    pycolmap.patch_match_stereo(
+        work, options=options, cancellation_token=colmap_token(cancel_token)
+    )
     check(cancel_token)
     fusion_options = pycolmap.StereoFusionOptions()
     fusion_options.max_image_size = SURFACE_PASS.max_image_size
-    pycolmap.stereo_fusion(work / "fused.ply", work, input_type="photometric", options=fusion_options,
-                           output_type="PLY", cancellation_token=colmap_token(cancel_token))
+    pycolmap.stereo_fusion(
+        work / "fused.ply",
+        work,
+        input_type="photometric",
+        options=fusion_options,
+        output_type="PLY",
+        cancellation_token=colmap_token(cancel_token),
+    )
     check(cancel_token)
     cloud = read_ply_points(work / "fused.ply") if (work / "fused.ply").exists() else None
     shutil.rmtree(work, ignore_errors=True)
     if cloud is None or len(cloud) < 1000:
-        raise ValueError("Remove reflections: the quick dense pass found too little surface to look for "
-                         "reflections on. Build the dense cloud without that option.")
+        raise ValueError(
+            "Remove reflections: the quick dense pass found too little surface to look for "
+            "reflections on. Build the dense cloud without that option."
+        )
     cleaned = dense_dir / "highlights"
-    highlights.remove_highlights(model_dir, image_dir, cloud.xyz, cleaned,
-                                 normals=cloud.normals if cloud.normals is not None and len(cloud.normals) == len(cloud) else None,
-                                 progress=report, cancel_token=cancel_token)
+    highlights.remove_highlights(
+        model_dir,
+        image_dir,
+        cloud.xyz,
+        cleaned,
+        normals=cloud.normals
+        if cloud.normals is not None and len(cloud.normals) == len(cloud)
+        else None,
+        progress=report,
+        cancel_token=cancel_token,
+    )
     return cleaned
 
 
-def _fill_holes(cloud: SparsePointCloud, model_dir: Path, image_dir: Path, fused_path: Path, report,
-                cancel_token) -> SparsePointCloud:
+def _fill_holes(
+    cloud: SparsePointCloud,
+    model_dir: Path,
+    image_dir: Path,
+    fused_path: Path,
+    report,
+    cancel_token,
+) -> SparsePointCloud:
     """The extra Fill holes step: the measured cloud is kept as
     fused_measured.ply, the points added as filled.ply, and fused.ply
     becomes both together."""
     from hylomorph.reconstruction import hole_fill
 
     report("Filling holes in smooth surfaces…")
-    result = hole_fill.fill_holes(cloud.xyz, cloud.rgb, cloud.normals, model_dir, image_dir,
-                                  progress=report, cancel_token=cancel_token)
+    result = hole_fill.fill_holes(
+        cloud.xyz,
+        cloud.rgb,
+        cloud.normals,
+        model_dir,
+        image_dir,
+        progress=report,
+        cancel_token=cancel_token,
+    )
     check(cancel_token)
     if result.added == 0:
         report("No closed holes to fill.")
@@ -317,8 +372,10 @@ def _fill_holes(cloud: SparsePointCloud, model_dir: Path, image_dir: Path, fused
     write_ply_points(added, fused_path.with_name("filled.ply"))
     merged = SparsePointCloud(xyz=result.xyz, rgb=result.rgb, normals=result.normals)
     write_ply_points(merged, fused_path)
-    report(f"Filled holes with {result.added:,} points ({100 * result.added / n:.0f}% of the measured cloud); "
-           "they are also in filled.ply.")
+    report(
+        f"Filled holes with {result.added:,} points ({100 * result.added / n:.0f}% of the measured cloud); "
+        "they are also in filled.ply."
+    )
     return merged
 
 
@@ -332,7 +389,9 @@ def _depth_map_size(path: Path) -> tuple[int, int] | None:
         return None
 
 
-def _fusion_masks(chunk: Chunk, model_dir: Path, dense_dir: Path, input_type: str, report) -> Path | None:
+def _fusion_masks(
+    chunk: Chunk, model_dir: Path, dense_dir: Path, input_type: str, report
+) -> Path | None:
     """The chunk's photo masks carried into the undistorted images, at the
     depth maps' size, for stereo fusion (masked pixels give no points)."""
     if not chunk.masks_dir or not chunk.masks_enabled:
@@ -344,7 +403,9 @@ def _fusion_masks(chunk: Chunk, model_dir: Path, dense_dir: Path, input_type: st
         size = _depth_map_size(path)
         if size is not None:
             sizes[path.name[: -len(f".{input_type}.bin")]] = size
-    carried = photo_masks.undistorted_masks(chunk, chunk.masks_dir, model_dir, dense_dir / "sparse", sizes)
+    carried = photo_masks.undistorted_masks(
+        chunk, chunk.masks_dir, model_dir, dense_dir / "sparse", sizes
+    )
     if not carried:
         return None
     out = dense_dir / "masks"
@@ -411,10 +472,22 @@ def write_ply_points(cloud: SparsePointCloud, path: Path) -> None:
 
 
 _PLY_TYPES = {
-    "char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1",
-    "short": "i2", "int16": "i2", "ushort": "u2", "uint16": "u2",
-    "int": "i4", "int32": "i4", "uint": "u4", "uint32": "u4",
-    "float": "f4", "float32": "f4", "double": "f8", "float64": "f8",
+    "char": "i1",
+    "int8": "i1",
+    "uchar": "u1",
+    "uint8": "u1",
+    "short": "i2",
+    "int16": "i2",
+    "ushort": "u2",
+    "uint16": "u2",
+    "int": "i4",
+    "int32": "i4",
+    "uint": "u4",
+    "uint32": "u4",
+    "float": "f4",
+    "float32": "f4",
+    "double": "f8",
+    "float64": "f8",
 }
 
 

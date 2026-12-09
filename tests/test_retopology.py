@@ -15,7 +15,12 @@ def _grid(n: int, size: float = 1.0, height=None):
     z = np.zeros_like(xs) if height is None else height(xs, ys)
     vertices = np.c_[xs.reshape(-1), ys.reshape(-1), z.reshape(-1)]
     idx = np.arange(n * n).reshape(n, n)
-    a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
+    a, b, c, d = (
+        idx[:-1, :-1].ravel(),
+        idx[:-1, 1:].ravel(),
+        idx[1:, :-1].ravel(),
+        idx[1:, 1:].ravel(),
+    )
     return vertices, np.r_[np.c_[a, b, d], np.c_[a, d, c]]
 
 
@@ -33,7 +38,9 @@ def test_bump_keeps_its_triangles_and_stays_within_tolerance():
     bump = lambda x, y: 0.05 * np.exp(-((x - 0.5) ** 2 + (y - 0.5) ** 2) / (2 * 0.06**2))
     vertices, faces = _grid(80, height=bump)
     tol = 0.002
-    out_v, out_f, _, _ = R.simplify(vertices, faces, np.full(len(vertices), tol), strict=np.ones(len(vertices), bool))
+    out_v, out_f, _, _ = R.simplify(
+        vertices, faces, np.full(len(vertices), tol), strict=np.ones(len(vertices), bool)
+    )
     assert len(out_f) < len(faces) / 10
     near = np.hypot(out_v[:, 0] - 0.5, out_v[:, 1] - 0.5) < 0.2
     assert near.sum() > 0.6 * len(out_v)  # the vertices went to the bump
@@ -58,10 +65,15 @@ def test_edge_flip_turns_two_needles_into_fat_triangles():
     flipped, count = R._flip_edges(vertices, faces, np.full(len(vertices), 1.0))
     assert count == 1
     assert sorted(map(sorted, flipped.tolist())) == [[0, 2, 3], [1, 2, 3]]
-    after = R._quality(vertices[flipped[:, 0]], vertices[flipped[:, 1]], vertices[flipped[:, 2]]).min()
+    after = R._quality(
+        vertices[flipped[:, 0]], vertices[flipped[:, 1]], vertices[flipped[:, 2]]
+    ).min()
     assert after > before
     # Same orientation as before (normals still +z).
-    n = np.cross(vertices[flipped[:, 1]] - vertices[flipped[:, 0]], vertices[flipped[:, 2]] - vertices[flipped[:, 0]])
+    n = np.cross(
+        vertices[flipped[:, 1]] - vertices[flipped[:, 0]],
+        vertices[flipped[:, 2]] - vertices[flipped[:, 0]],
+    )
     assert (n[:, 2] > 0).all()
 
 
@@ -80,14 +92,18 @@ def _scene(rng: np.random.Generator, step: float = 0.02, noise: float = 0.002):
     gy = gy.ravel() + rng.uniform(0, step, gx.size)
     ground = np.c_[gx, gy, rng.normal(0, noise, gx.size)]
     xyz = np.r_[wall, ground]
-    normals = np.r_[np.tile([0.0, -1.0, 0.0], (len(wall), 1)), np.tile([0.0, 0.0, 1.0], (len(ground), 1))]
+    normals = np.r_[
+        np.tile([0.0, -1.0, 0.0], (len(wall), 1)), np.tile([0.0, 0.0, 1.0], (len(ground), 1))
+    ]
     return SparsePointCloud(xyz, np.full((len(xyz), 3), 140, np.uint8), normals)
 
 
 def test_clean_model_flattens_the_wall_and_keeps_the_chip(tmp_path: Path):
     pytest.importorskip("open3d")
     cloud = _scene(np.random.default_rng(1))
-    result = R.clean_model(cloud, tmp_path / "clean.ply", R.CleanSettings(), np.array([0.0, 0.0, 1.0]))
+    result = R.clean_model(
+        cloud, tmp_path / "clean.ply", R.CleanSettings(), np.array([0.0, 0.0, 1.0])
+    )
     assert result.planes == 2
     assert result.relief_patches >= 1
     assert result.faces_after < result.faces_before / 15

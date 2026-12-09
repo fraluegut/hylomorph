@@ -121,7 +121,9 @@ def prefetch(
             if progress is not None and (i % 4 == 0 or i == len(todo)):
                 elapsed = time.monotonic() - started
                 eta = f", ~{elapsed / i * (len(todo) - i):.0f}s remaining" if i < len(todo) else ""
-                progress(f"Loading photo previews: {i}/{len(todo)} photos ({elapsed:.0f}s elapsed{eta})…")
+                progress(
+                    f"Loading photo previews: {i}/{len(todo)} photos ({elapsed:.0f}s elapsed{eta})…"
+                )
 
 
 # ------------------------------------------------------------ background

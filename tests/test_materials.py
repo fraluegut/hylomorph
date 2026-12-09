@@ -14,7 +14,11 @@ from hylomorph.reconstruction import materials as M
 def _sites(n_side: int = 30, dim: int = 16, seed: int = 0) -> tuple[M.SiteFeatures, np.ndarray]:
     """A flat grid: left half one texture, right half another."""
     rng = np.random.default_rng(seed)
-    g = np.stack(np.meshgrid(np.arange(n_side), np.arange(n_side)), -1).reshape(-1, 2).astype(np.float32)
+    g = (
+        np.stack(np.meshgrid(np.arange(n_side), np.arange(n_side)), -1)
+        .reshape(-1, 2)
+        .astype(np.float32)
+    )
     centres = np.c_[g, np.zeros(len(g), dtype=np.float32)]
     truth = (g[:, 0] >= n_side / 2).astype(int)
     protos = rng.normal(size=(2, dim))
@@ -22,8 +26,14 @@ def _sites(n_side: int = 30, dim: int = 16, seed: int = 0) -> tuple[M.SiteFeatur
     feats /= np.linalg.norm(feats, axis=1, keepdims=True)
     n = len(g)
     sites = M.SiteFeatures(
-        centres, feats.astype(np.float16), np.ones(n, np.float32), np.zeros(n, np.int32),
-        np.zeros((n, 2), np.float32), np.ones(n, np.float32), 1.0, ["a.jpg"],
+        centres,
+        feats.astype(np.float16),
+        np.ones(n, np.float32),
+        np.zeros(n, np.int32),
+        np.zeros((n, 2), np.float32),
+        np.ones(n, np.float32),
+        1.0,
+        ["a.jpg"],
     )
     return sites, truth
 
@@ -31,7 +41,9 @@ def _sites(n_side: int = 30, dim: int = 16, seed: int = 0) -> tuple[M.SiteFeatur
 def _empty_map(n: int, kinds=("metal", "wood")) -> M.MaterialMap:
     return M.MaterialMap(
         [M.Material.of_kind(k) for k in kinds],
-        np.full(n, M.UNKNOWN, np.int16), np.zeros(n, np.float16), np.full(n, M.UNKNOWN, np.int16),
+        np.full(n, M.UNKNOWN, np.int16),
+        np.zeros(n, np.float16),
+        np.full(n, M.UNKNOWN, np.int16),
     )
 
 

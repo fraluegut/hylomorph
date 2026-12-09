@@ -49,7 +49,9 @@ class ModellingMixin(WindowPart):
                 "There is no dense cloud yet. A model built from the tie points alone "
                 f"({len(sparse):,} points) will be coarse.\n\n"
                 "Build the dense cloud first? (Recommended — then run Build Model again.)",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel,
             )
             if answer == QMessageBox.StandardButton.Yes:
                 self._build_dense_cloud()
@@ -69,7 +71,9 @@ class ModellingMixin(WindowPart):
                 point_cloud = point_cloud.subset(mask)
                 settings.limited_to_region = True
         centers = [pose.center for pose in self._camera_poses.get(chunk.id, [])]
-        output_path = self.project.processing_dir / "meshes" / chunk.id / f"{self._version_name('model')}.ply"
+        output_path = (
+            self.project.processing_dir / "meshes" / chunk.id / f"{self._version_name('model')}.ply"
+        )
         self._run_stage(
             f"Building model for {chunk.name}",
             meshing.build_mesh,
@@ -77,7 +81,10 @@ class ModellingMixin(WindowPart):
             self._on_mesh_succeeded,
             step=("Build Model", settings, None),
             kwargs={"settings": settings, "camera_centers": centers or None},
-            estimate=("mesh", estimates.mesh_seconds(len(point_cloud), settings.method, settings.face_count)),
+            estimate=(
+                "mesh",
+                estimates.mesh_seconds(len(point_cloud), settings.method, settings.face_count),
+            ),
         )
 
     def _ask_mesh_settings(
@@ -92,7 +99,9 @@ class ModellingMixin(WindowPart):
         if dense is not None:
             source_box.addItem(f"Dense cloud ({len(dense):,} points)", "Dense cloud")
         if sparse is not None:
-            source_box.addItem(f"Sparse cloud / tie points ({len(sparse):,} points)", "Sparse cloud")
+            source_box.addItem(
+                f"Sparse cloud / tie points ({len(sparse):,} points)", "Sparse cloud"
+            )
         form.addRow("Source data:", source_box)
 
         method_box = QComboBox(dialog)
@@ -102,7 +111,8 @@ class ModellingMixin(WindowPart):
             "Poisson: a smooth closed surface fitted to the points (objects shot all round).\n"
             "Delaunay (visibility): the space each photo saw through is empty, the surface is where the "
             "lines of sight stop: sharp edges and flat faces, open where nothing was seen (buildings, "
-            "facades, terrain, rooms). Dense cloud only; as in Meshroom.")
+            "facades, terrain, rooms). Dense cloud only; as in Meshroom."
+        )
         form.addRow("Method:", method_box)
 
         def method_needs_dense() -> None:
@@ -140,7 +150,9 @@ class ModellingMixin(WindowPart):
 
         refresh_face_labels()
         source_box.currentIndexChanged.connect(refresh_face_labels)
-        face_box.currentIndexChanged.connect(lambda: custom_spin.setEnabled(face_box.currentData() == "Custom"))
+        face_box.currentIndexChanged.connect(
+            lambda: custom_spin.setEnabled(face_box.currentData() == "Custom")
+        )
         custom_spin.setEnabled(False)
         face_box.setToolTip("Maximum number of faces; the surface is decimated down to it")
         form.addRow("Face count:", face_box)
@@ -180,8 +192,11 @@ class ModellingMixin(WindowPart):
 
         live = LiveEstimate(
             "mesh",
-            lambda: estimates.mesh_seconds(points_used(), method_box.currentData(), face_box.currentData() or "Medium"),
-            form, note=lambda: f"for {points_used():,} points",
+            lambda: estimates.mesh_seconds(
+                points_used(), method_box.currentData(), face_box.currentData() or "Medium"
+            ),
+            form,
+            note=lambda: f"for {points_used():,} points",
         )
         live.per_item(source_box, method_box, face_box).watch(region_box).update()
 
@@ -215,9 +230,11 @@ class ModellingMixin(WindowPart):
             dialog = QDialog(self)
             dialog.setWindowTitle("Refine Mesh")
             form = QFormLayout(dialog)
-            intro = QLabel("Each vertex moves along its normal to where the photos agree best (normalised cross "
-                           "correlation between the best photo and its neighbours). Edges covering many pixels "
-                           "are subdivided first. Slow on big models: minutes.")
+            intro = QLabel(
+                "Each vertex moves along its normal to where the photos agree best (normalised cross "
+                "correlation between the best photo and its neighbours). Edges covering many pixels "
+                "are subdivided first. Slow on big models: minutes."
+            )
             intro.setWordWrap(True)
             form.addRow(intro)
             rounds = QSpinBox(dialog)
@@ -230,17 +247,29 @@ class ModellingMixin(WindowPart):
             search.setValue(1.5)
             search.setToolTip("How far the first round searches, in mean edge lengths")
             form.addRow("Search:", search)
-            LiveEstimate("refine_mesh", lambda: estimates.refine_mesh_seconds(
-                chunk.mesh_face_count, chunk.camera_count_aligned, rounds.value()), form,
-                note=lambda: f"for {chunk.mesh_face_count:,} faces").watch(rounds).update()
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            LiveEstimate(
+                "refine_mesh",
+                lambda: estimates.refine_mesh_seconds(
+                    chunk.mesh_face_count, chunk.camera_count_aligned, rounds.value()
+                ),
+                form,
+                note=lambda: f"for {chunk.mesh_face_count:,} faces",
+            ).watch(rounds).update()
+            buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+            )
             buttons.accepted.connect(dialog.accept)
             buttons.rejected.connect(dialog.reject)
             form.addRow(buttons)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
             settings = refine_mesh.RefineSettings(rounds=rounds.value(), search=search.value())
-        output_path = self.project.processing_dir / "meshes" / chunk.id / f"{self._version_name('refined')}.ply"
+        output_path = (
+            self.project.processing_dir
+            / "meshes"
+            / chunk.id
+            / f"{self._version_name('refined')}.ply"
+        )
         self._run_stage(
             f"Refining the model of {chunk.name}",
             refine_mesh.refine_chunk,
@@ -248,8 +277,12 @@ class ModellingMixin(WindowPart):
             self._on_mesh_succeeded,
             step=("Refine Mesh", settings, None),
             kwargs={"settings": settings},
-            estimate=("refine_mesh", estimates.refine_mesh_seconds(chunk.mesh_face_count, chunk.camera_count_aligned,
-                                                                   settings.rounds)),
+            estimate=(
+                "refine_mesh",
+                estimates.refine_mesh_seconds(
+                    chunk.mesh_face_count, chunk.camera_count_aligned, settings.rounds
+                ),
+            ),
         )
 
     def _build_splats(self) -> None:
@@ -270,10 +303,16 @@ class ModellingMixin(WindowPart):
             dialog = QDialog(self)
             dialog.setWindowTitle("Build Gaussian Splats")
             form = QFormLayout(dialog)
-            seed = "the dense cloud" if chunk.dense_cloud_path else "the tie points (a dense cloud first gives more detail)"
-            intro = QLabel(f"Fit millions of small coloured, see-through ellipsoids to the {chunk.camera_count_aligned} "
-                           f"aligned photos, starting from {seed}. A photographic view to look at and fly through; "
-                           "not a surface for measuring.")
+            seed = (
+                "the dense cloud"
+                if chunk.dense_cloud_path
+                else "the tie points (a dense cloud first gives more detail)"
+            )
+            intro = QLabel(
+                f"Fit millions of small coloured, see-through ellipsoids to the {chunk.camera_count_aligned} "
+                f"aligned photos, starting from {seed}. A photographic view to look at and fly through; "
+                "not a surface for measuring."
+            )
             intro.setWordWrap(True)
             form.addRow(intro)
             quality = QComboBox(dialog)
@@ -292,23 +331,42 @@ class ModellingMixin(WindowPart):
             size.setRange(400, 8000)
             size.setValue(1600)
             size.setSuffix(" px")
-            size.setToolTip("Photos are scaled to this longest side for training (bigger: sharper, slower, more memory)")
+            size.setToolTip(
+                "Photos are scaled to this longest side for training (bigger: sharper, slower, more memory)"
+            )
             form.addRow("Photo size:", size)
-            live = LiveEstimate("splats", lambda: self._splat_model_seconds(
-                chunk, splats_module.QUALITY_ITERATIONS[quality.currentData()], size.value(), cap.value()), form)
+            live = LiveEstimate(
+                "splats",
+                lambda: self._splat_model_seconds(
+                    chunk,
+                    splats_module.QUALITY_ITERATIONS[quality.currentData()],
+                    size.value(),
+                    cap.value(),
+                ),
+                form,
+            )
             live.label.setMinimumWidth(380)
             live.per_item(quality).watch(cap, size).update()
-            watch = self._show_while_building_box(dialog, "the splats sharpen in the 3D view as they train")
+            watch = self._show_while_building_box(
+                dialog, "the splats sharpen in the 3D view as they train"
+            )
             form.addRow("", watch)
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+            )
             buttons.accepted.connect(dialog.accept)
             buttons.rejected.connect(dialog.reject)
             form.addRow(buttons)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
-            settings = splats_module.SplatSettings(quality=quality.currentData(), max_gaussians=cap.value(),
-                                                   max_image_size=size.value())
-        output_dir = self.project.processing_dir / "splats" / chunk.id / self._version_name("splats")
+            settings = splats_module.SplatSettings(
+                quality=quality.currentData(),
+                max_gaussians=cap.value(),
+                max_image_size=size.value(),
+            )
+        output_dir = (
+            self.project.processing_dir / "splats" / chunk.id / self._version_name("splats")
+        )
         self._run_stage(
             f"Building Gaussian splats of {chunk.name}",
             splats_module.train_chunk,
@@ -316,8 +374,12 @@ class ModellingMixin(WindowPart):
             self._on_splats_built,
             step=("Build Gaussian Splats", settings, None),
             kwargs={"settings": settings},
-            estimate=("splats", self._splat_model_seconds(chunk, settings.steps(), settings.max_image_size,
-                                                          settings.max_gaussians)),
+            estimate=(
+                "splats",
+                self._splat_model_seconds(
+                    chunk, settings.steps(), settings.max_image_size, settings.max_gaussians
+                ),
+            ),
             live=self.viewport.show_live_splats if self._show_while_building() else None,
         )
 
@@ -325,21 +387,28 @@ class ModellingMixin(WindowPart):
     def _show_while_building() -> bool:
         """Draw the model as it forms (splats, alignment…)? One setting
         for every stage that can."""
-        return QSettings("Hylomorph", "Hylomorph Studio").value("live/show_while_building", True, type=bool)
+        return QSettings("Hylomorph", "Hylomorph Studio").value(
+            "live/show_while_building", True, type=bool
+        )
 
     def _show_while_building_box(self, parent, what: str) -> QCheckBox:
         box = QCheckBox("Show while building", parent)
         box.setToolTip(f"Watch the result form: {what}. Costs a little time.")
         box.setChecked(self._show_while_building())
-        box.toggled.connect(lambda on: QSettings("Hylomorph", "Hylomorph Studio").setValue(
-            "live/show_while_building", bool(on)))
+        box.toggled.connect(
+            lambda on: QSettings("Hylomorph", "Hylomorph Studio").setValue(
+                "live/show_while_building", bool(on)
+            )
+        )
         return box
 
     @staticmethod
     def _splat_model_seconds(chunk, steps: int, image_size: int, max_gaussians: int) -> float:
         width, height = estimates.typical_size(chunk)
         aspect = min(width, height) / max(width, height) if width and height else 0.75
-        return estimates.splat_seconds(steps, image_size, max_gaussians, chunk.camera_count_aligned, aspect)
+        return estimates.splat_seconds(
+            steps, image_size, max_gaussians, chunk.camera_count_aligned, aspect
+        )
 
     def _on_splats_built(self, result) -> None:
         if self.project is None or self.project.active_chunk is None:
@@ -360,8 +429,12 @@ class ModellingMixin(WindowPart):
             return
         from hylomorph.reconstruction import splats as splats_module
 
-        path, _ = QFileDialog.getSaveFileName(self, "Export Gaussian Splats", f"{chunk.name}_splats.ply",
-                                              "Gaussian splats (*.ply);;Web viewers (*.splat)")
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Gaussian Splats",
+            f"{chunk.name}_splats.ply",
+            "Gaussian splats (*.ply);;Web viewers (*.splat)",
+        )
         if not path:
             return
         try:

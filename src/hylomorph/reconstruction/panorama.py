@@ -15,9 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECTIONS = ("Spherical", "Cylindrical", "Plane")
-_STATUS = {1: "not enough overlap between the photos (or too few features)",
-           2: "the camera rotations could not be estimated (homographies failed)",
-           3: "the camera parameters could not be adjusted"}
+_STATUS = {
+    1: "not enough overlap between the photos (or too few features)",
+    2: "the camera rotations could not be estimated (homographies failed)",
+    3: "the camera parameters could not be adjusted",
+}
 
 
 @dataclass
@@ -55,7 +57,9 @@ def build_panorama(
             say(f"Reading photos: {k}/{len(photos)}…")
     say(f"Stitching {len(images)} photos ({s.projection.lower()} projection)…")
     stitcher = cv2.Stitcher_create(cv2.Stitcher_PANORAMA)
-    warper = {"Spherical": "spherical", "Cylindrical": "cylindrical", "Plane": "plane"}[s.projection]
+    warper = {"Spherical": "spherical", "Cylindrical": "cylindrical", "Plane": "plane"}[
+        s.projection
+    ]
     if hasattr(stitcher, "setWarper"):
         try:
             stitcher.setWarper(cv2.PyRotationWarper(warper, 1.0))
@@ -63,7 +67,9 @@ def build_panorama(
             pass
     status, pano = stitcher.stitch(images)
     if status != 0 or pano is None:
-        raise ValueError(f"The photos could not be stitched: {_STATUS.get(status, f'error {status}')}")
+        raise ValueError(
+            f"The photos could not be stitched: {_STATUS.get(status, f'error {status}')}"
+        )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(output_path), pano, [cv2.IMWRITE_JPEG_QUALITY, s.jpeg_quality])
     say(f"Done: {pano.shape[1]}×{pano.shape[0]} panorama, {output_path}.")

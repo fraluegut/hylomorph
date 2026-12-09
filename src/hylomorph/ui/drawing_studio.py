@@ -33,9 +33,16 @@ from hylomorph.reconstruction import drawing_studio as ds
 from hylomorph.ui.maps import _ZoomView
 from hylomorph.ui.stratigraphy_panel import StratigraphyPanel
 
-LAYERS = (("photo", "Photo"), ("shadows", "Shadows"), ("units", "Units (stratigraphy)"), ("shapes", "Shapes"),
-          ("outline", "Outline"), ("structure", "Structure"),
-          ("ornament", "Ornament"), ("surface", "Surface lines"))
+LAYERS = (
+    ("photo", "Photo"),
+    ("shadows", "Shadows"),
+    ("units", "Units (stratigraphy)"),
+    ("shapes", "Shapes"),
+    ("outline", "Outline"),
+    ("structure", "Structure"),
+    ("ornament", "Ornament"),
+    ("surface", "Surface lines"),
+)
 
 
 class _PickView(_ZoomView):
@@ -98,11 +105,18 @@ class DrawingStudio(QDialog):
     from another view or projection (a background stage) and to call
     `set_studio` with the result."""
 
-    def __init__(self, parent: QWidget, studio: ds.Studio, title: str,
-                 rebuild: Callable[[ds.StudioSettings, ds.Studio], None], out_dir: Path,
-                 on_reveal: Callable[[Path], None] | None = None,
-                 find_shapes: Callable[[ds.Studio], None] | None = None,
-                 open_tab: Callable | None = None, look: ds.Look | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        studio: ds.Studio,
+        title: str,
+        rebuild: Callable[[ds.StudioSettings, ds.Studio], None],
+        out_dir: Path,
+        on_reveal: Callable[[Path], None] | None = None,
+        find_shapes: Callable[[ds.Studio], None] | None = None,
+        open_tab: Callable | None = None,
+        look: ds.Look | None = None,
+    ) -> None:
         """`out_dir`: the studio's folder in the project, where it keeps
         itself (saved a moment after each change, and when closed);
         `open_tab(key, widget, title)` shows a window in the main window's
@@ -135,17 +149,20 @@ class DrawingStudio(QDialog):
         self.parts_box = QGroupBox("Parts")
         self.parts_layout = QVBoxLayout(self.parts_box)
         side.addWidget(self.parts_box)
-        self.strat_panel = StratigraphyPanel(self._group_units, self._units_changed, self._unit_picked,
-                                             open_tab=open_tab)
+        self.strat_panel = StratigraphyPanel(
+            self._group_units, self._units_changed, self._unit_picked, open_tab=open_tab
+        )
         side.addWidget(self.strat_panel)
         side.addStretch(1)
         buttons = QHBoxLayout()
         fit = QPushButton("Fit")
         fit.clicked.connect(self.fit)
         save = QPushButton("Export…")
-        save.setToolTip("drawing.png as shown, each layer as a PNG, the lines as SVG and DXF (true scale "
-                        "for an orthographic view), the units and the Harris matrix, to a folder of your "
-                        "choice (the studio itself is kept with the project as you work)")
+        save.setToolTip(
+            "drawing.png as shown, each layer as a PNG, the lines as SVG and DXF (true scale "
+            "for an orthographic view), the units and the Harris matrix, to a folder of your "
+            "choice (the studio itself is kept with the project as you work)"
+        )
         save.clicked.connect(self.save)
         buttons.addWidget(fit)
         buttons.addWidget(save)
@@ -194,7 +211,9 @@ class DrawingStudio(QDialog):
 
         self.detail.addItems(list(DETAIL_LEVELS))
         redraw = QPushButton("Draw again")
-        redraw.setToolTip("See the model again from this view (a few seconds; the layers are recomputed)")
+        redraw.setToolTip(
+            "See the model again from this view (a few seconds; the layers are recomputed)"
+        )
         redraw.clicked.connect(self._redraw)
         self.projection.currentIndexChanged.connect(self._perspective_controls)
         self.view_combo.currentIndexChanged.connect(self._perspective_controls)
@@ -210,7 +229,10 @@ class DrawingStudio(QDialog):
         return box
 
     def _perspective_controls(self) -> None:
-        free = self.projection.currentData() == "perspective" and self.view_combo.currentData() == "Front"
+        free = (
+            self.projection.currentData() == "perspective"
+            and self.view_combo.currentData() == "Front"
+        )
         for w in (self.fov, self.vp_x, self.vp_y):
             w.setEnabled(free)
 
@@ -218,14 +240,18 @@ class DrawingStudio(QDialog):
         box = QGroupBox("Light")
         form = QFormLayout(box)
         self.light_angle = _slider(0, 359, int(ds.DEFAULT_LIGHT_ANGLE))
-        self.light_angle.setToolTip("Where the light comes from in the picture: 0 right, 90 above, "
-                                    "135 upper left (the convention), 180 left")
+        self.light_angle.setToolTip(
+            "Where the light comes from in the picture: 0 right, 90 above, "
+            "135 upper left (the convention), 180 left"
+        )
         self.light_elev = _slider(5, 85, round(ds.DEFAULT_LIGHT_ELEVATION))
         self.light_elev.setToolTip("How far the light comes from in front: low = long shadows")
         self.light_label = QLabel()
         classic = QPushButton("Classic 45°")
-        classic.setToolTip("From the upper left along a cube's diagonal: every shadow as long as the depth "
-                           "that casts it")
+        classic.setToolTip(
+            "From the upper left along a cube's diagonal: every shadow as long as the depth "
+            "that casts it"
+        )
         classic.clicked.connect(self._classic_light)
         for s in (self.light_angle, self.light_elev):
             s.valueChanged.connect(self._light_moved)
@@ -295,19 +321,29 @@ class DrawingStudio(QDialog):
         layers = self.studio.layers
         if self.find_shapes is not None and ai.is_available():
             again = bool(layers.shapes)
-            button = QPushButton("Find the shapes again" if again else "Find the shapes (closed outlines)…")
-            button.setToolTip("Every object as a closed shape: each ashlar, a door's leaves, a plate, a plaque, a "
-                              "knob; nested (the knob in its leaf), fitted as rectangles, circles or polygons, and "
-                              "named. SAM 2 and SigLIP 2 on the GPU: a few minutes (weights download once).")
+            button = QPushButton(
+                "Find the shapes again" if again else "Find the shapes (closed outlines)…"
+            )
+            button.setToolTip(
+                "Every object as a closed shape: each ashlar, a door's leaves, a plate, a plaque, a "
+                "knob; nested (the knob in its leaf), fitted as rectangles, circles or polygons, and "
+                "named. SAM 2 and SigLIP 2 on the GPU: a few minutes (weights download once)."
+            )
             button.clicked.connect(lambda: self.find_shapes(self.studio))
             self.parts_layout.addWidget(button)
         named = self._named()
         if not named:
-            self.parts_layout.addWidget(QLabel("No parts recognised" if ai.is_available() else ai.missing_reason()))
+            self.parts_layout.addWidget(
+                QLabel("No parts recognised" if ai.is_available() else ai.missing_reason())
+            )
             return
         what = f"{len(layers.shapes)} shapes" if layers.shapes else "What the AI recognised"
-        self.parts_layout.addWidget(QLabel(f"<small>{what}: fade or hide them by name (what a hidden shape "
-                                           "holds goes with it); pick another name if one is wrong.</small>"))
+        self.parts_layout.addWidget(
+            QLabel(
+                f"<small>{what}: fade or hide them by name (what a hidden shape "
+                "holds goes with it); pick another name if one is wrong.</small>"
+            )
+        )
         vocabulary = self._vocabulary()
         for kind in el.KINDS:
             rows = [(n, items) for n, items in named.items() if items[0][0] == kind]
@@ -320,7 +356,11 @@ class DrawingStudio(QDialog):
                 h.setContentsMargins(0, 0, 0, 0)
                 count = f"{len(items)} × " if layers.shapes and len(items) > 1 else ""
                 share = 100 * sum(a for _k, a in items)
-                check = QCheckBox(f"{count}{name} ({share:.0f}%)" if share >= 1 else f"{count}{name} ({share:.1f}%)")
+                check = QCheckBox(
+                    f"{count}{name} ({share:.0f}%)"
+                    if share >= 1
+                    else f"{count}{name} ({share:.1f}%)"
+                )
                 check.setChecked(self.look.elements.get(name, 1.0) > 0)
                 slider = _slider(0, 100, int(100 * (self.look.elements.get(name, 1.0) or 1.0)))
                 slider.setMaximumWidth(110)
@@ -330,7 +370,9 @@ class DrawingStudio(QDialog):
                     if other != name:
                         rename.addItem(other, other)
                 rename.setMaximumWidth(110)
-                rename.activated.connect(lambda _i, n=name, c=rename: self._rename(n, c.currentData()))
+                rename.activated.connect(
+                    lambda _i, n=name, c=rename: self._rename(n, c.currentData())
+                )
                 check.toggled.connect(self._parts_changed)
                 slider.valueChanged.connect(self._parts_changed)
                 h.addWidget(check, 1)
@@ -393,8 +435,11 @@ class DrawingStudio(QDialog):
         s = studio.layers.settings
         if self.size_combo.findData(s.long_side) < 0:
             self.size_combo.addItem(f"{s.long_side} px", s.long_side)
-        for combo, value in ((self.view_combo, s.view), (self.projection, s.projection),
-                             (self.size_combo, s.long_side)):
+        for combo, value in (
+            (self.view_combo, s.view),
+            (self.projection, s.projection),
+            (self.size_combo, s.long_side),
+        ):
             combo.blockSignals(True)
             combo.setCurrentIndex(max(0, combo.findData(value)))
             combo.blockSignals(False)
@@ -457,12 +502,16 @@ class DrawingStudio(QDialog):
         except (OSError, ValueError) as exc:
             import logging
 
-            logging.getLogger(__name__).warning("Could not keep the drawing studio in %s: %s", self.out_dir, exc)
+            logging.getLogger(__name__).warning(
+                "Could not keep the drawing studio in %s: %s", self.out_dir, exc
+            )
 
     def closeEvent(self, event) -> None:
         self._light_timer.stop()
-        if self._light_timer.isActive() or self.studio.light_angles != (float(self.light_angle.value()),
-                                                                        float(self.light_elev.value())):
+        if self._light_timer.isActive() or self.studio.light_angles != (
+            float(self.light_angle.value()),
+            float(self.light_elev.value()),
+        ):
             self._relight(1)
         self.keep()
         if self.strat_panel.matrix_window is not None:
@@ -470,11 +519,17 @@ class DrawingStudio(QDialog):
         super().closeEvent(event)
 
     def _settings(self) -> ds.StudioSettings:
-        return replace(self.studio.layers.settings, view=self.view_combo.currentData(),
-                       projection=self.projection.currentData(), fov=float(self.fov.value()),
-                       vanishing=(self.vp_x.value() / 100, self.vp_y.value() / 100),
-                       long_side=int(self.size_combo.currentData()), detail=self.detail.currentText(),
-                       structure_px=self.widths["structure"].value(), ornament_px=self.widths["ornament"].value())
+        return replace(
+            self.studio.layers.settings,
+            view=self.view_combo.currentData(),
+            projection=self.projection.currentData(),
+            fov=float(self.fov.value()),
+            vanishing=(self.vp_x.value() / 100, self.vp_y.value() / 100),
+            long_side=int(self.size_combo.currentData()),
+            detail=self.detail.currentText(),
+            structure_px=self.widths["structure"].value(),
+            ornament_px=self.widths["ornament"].value(),
+        )
 
     def _redraw(self) -> None:
         self.rebuild(self._settings(), self.studio)
@@ -486,8 +541,10 @@ class DrawingStudio(QDialog):
         self._refresh()
 
     def _parts_changed(self) -> None:
-        self.look.elements = {name: (slider.value() / 100 if check.isChecked() else 0.0)
-                              for name, (check, slider) in self.part_widgets.items()}
+        self.look.elements = {
+            name: (slider.value() / 100 if check.isChecked() else 0.0)
+            for name, (check, slider) in self.part_widgets.items()
+        }
         hidden = {n for n, v in self.look.elements.items() if v == 0}
         if hidden != getattr(self, "_hidden", set()):
             self._hidden = hidden
@@ -502,7 +559,9 @@ class DrawingStudio(QDialog):
             return
         kind = next(k for n, k, _p in self._vocabulary() if n == new)
         layers = self.studio.layers
-        for e in (layers.shapes or []) + (layers.elements.elements if layers.elements is not None else []):
+        for e in (layers.shapes or []) + (
+            layers.elements.elements if layers.elements is not None else []
+        ):
             if e.name == old:
                 e.name, e.kind = new, kind
         self.look.elements.pop(old, None)
@@ -516,7 +575,10 @@ class DrawingStudio(QDialog):
         self._refresh()
 
     def _classic_light(self) -> None:
-        for s, v in ((self.light_angle, ds.DEFAULT_LIGHT_ANGLE), (self.light_elev, ds.DEFAULT_LIGHT_ELEVATION)):
+        for s, v in (
+            (self.light_angle, ds.DEFAULT_LIGHT_ANGLE),
+            (self.light_elev, ds.DEFAULT_LIGHT_ELEVATION),
+        ):
             s.blockSignals(True)
             s.setValue(round(v))
             s.blockSignals(False)
@@ -582,20 +644,33 @@ class DrawingStudio(QDialog):
             if len(xs) == 0:
                 continue
             x, y = int(np.median(xs)), int(np.median(ys))
-            cv2.putText(out, e.name, (x - int(40 * scale), y), cv2.FONT_HERSHEY_SIMPLEX, 0.9 * scale, (0, 0, 0),
-                        max(1, int(2 * scale)), cv2.LINE_AA)
+            cv2.putText(
+                out,
+                e.name,
+                (x - int(40 * scale), y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.9 * scale,
+                (0, 0, 0),
+                max(1, int(2 * scale)),
+                cv2.LINE_AA,
+            )
         return out
 
     def fit(self) -> None:
         self.view.fitInView(self.item, Qt.AspectRatioMode.KeepAspectRatio)
 
     def save(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Save the drawing in", str(self.out_dir.parent))
+        folder = QFileDialog.getExistingDirectory(
+            self, "Save the drawing in", str(self.out_dir.parent)
+        )
         if not folder:
             return
         out = Path(folder) / self.out_dir.name
-        if self.studio.light_angles != (float(self.light_angle.value()), float(self.light_elev.value())) \
-                or self._light_timer.isActive():
+        if (
+            self.studio.light_angles
+            != (float(self.light_angle.value()), float(self.light_elev.value()))
+            or self._light_timer.isActive()
+        ):
             self._light_timer.stop()
             self._relight(1)
         ds.save(self.studio.layers, self.studio.darkness, self.look, out, self.studio.light_angles)

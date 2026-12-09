@@ -13,10 +13,35 @@ pytest.importorskip("open3d")
 
 def _box(lo, hi):
     (x0, y0, z0), (x1, y1, z1) = lo, hi
-    v = np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
-                  [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], float)
-    f = np.array([[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4],
-                  [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]])
+    v = np.array(
+        [
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x0, y1, z0],
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x0, y1, z1],
+        ],
+        float,
+    )
+    f = np.array(
+        [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ]
+    )
     return v, f
 
 
@@ -24,8 +49,9 @@ def _wall_with_block() -> ds.Model:
     """A 4 x 3 wall facing +z (0.2 thick) and a 1 x 1 block 0.5 proud of it."""
     v1, f1 = _box((-2, -1.5, -0.2), (2, 1.5, 0.0))
     v2, f2 = _box((-0.5, -0.5, 0.0), (0.5, 0.5, 0.5))
-    return ds.Model(np.vstack([v1, v2]), np.vstack([f1, f2 + len(v1)]),
-                    colours=np.full((16, 3), 200, np.uint8))
+    return ds.Model(
+        np.vstack([v1, v2]), np.vstack([f1, f2 + len(v1)]), colours=np.full((16, 3), 200, np.uint8)
+    )
 
 
 FRONT = np.eye(3)  # right x, up y, toward z
@@ -44,7 +70,9 @@ def test_orthographic_render_measures_depth():
     r = ds.render(m, cam)
     h, w = r.valid.shape
     assert r.valid[h // 2, w // 2] and r.valid[h // 10, w // 10]
-    assert abs((r.depth[h // 2, w // 2] - r.depth[h // 10, w // 10]) - 0.5) < 1e-3  # the block stands 0.5 proud
+    assert (
+        abs((r.depth[h // 2, w // 2] - r.depth[h // 10, w // 10]) - 0.5) < 1e-3
+    )  # the block stands 0.5 proud
     assert np.allclose(r.normal[h // 2, w // 2], [0, 0, 1], atol=0.02)  # smooth normals
 
 
@@ -73,7 +101,9 @@ def test_light_from_the_right_moves_the_shadow():
 
 def test_perspective_sees_the_block_sides_and_frames_it():
     m = _wall_with_block()
-    cam = ds.frame_camera(m.vertices, FRONT, "perspective", long_side=400, fov_degrees=60, vanishing=(-0.5, 0.0))
+    cam = ds.frame_camera(
+        m.vertices, FRONT, "perspective", long_side=400, fov_degrees=60, vanishing=(-0.5, 0.0)
+    )
     r = ds.render(m, cam)
     assert r.valid.mean() > 0.6  # the lens shift frames the wall tightly
     vx, _vy = cam.vanishing_point()
@@ -102,9 +132,14 @@ def test_compose_hides_a_part_and_exports():
     layers = ds.build_layers(m, cam, ds.StudioSettings(surface_lines=False, elements=False))
     labels = np.where(layers.render.valid, 0, -1).astype(np.int32)
     h, w = labels.shape
-    labels[h // 3: 2 * h // 3, w // 3: 2 * w // 3] = 1
-    layers.elements = el.Elements(labels, [el.Element(0, "Ashlar wall", "structure", 1, 0.8, (0, 0, w, h)),
-                                           el.Element(1, "Sign", "fixture", 1, 0.2, (0, 0, w, h))])
+    labels[h // 3 : 2 * h // 3, w // 3 : 2 * w // 3] = 1
+    layers.elements = el.Elements(
+        labels,
+        [
+            el.Element(0, "Ashlar wall", "structure", 1, 0.8, (0, 0, w, h)),
+            el.Element(1, "Sign", "fixture", 1, 0.2, (0, 0, w, h)),
+        ],
+    )
     _cast, dark = ds.light(m, layers.render)
     shown = ds.compose(layers, dark, ds.Look(photo=1.0))
     hidden = ds.compose(layers, dark, ds.Look(photo=1.0, elements={"fixture": 0.0}))
@@ -131,7 +166,11 @@ def test_save_writes_svg_and_dxf(tmp_path):
 
 def test_front_view_is_the_side_photographed():
     m = _wall_with_block()
-    behind = ds.ViewSpec(np.array([[-1.0, 0, 0], [0, 1.0, 0], [0, 0, -1.0]]), np.array([0, 0, -10.0]),
-                         np.array([0, 1.0, 0]), cameras=np.array([[0, 0, 8.0], [1, 0, 9.0]]))
+    behind = ds.ViewSpec(
+        np.array([[-1.0, 0, 0], [0, 1.0, 0], [0, 0, -1.0]]),
+        np.array([0, 0, -10.0]),
+        np.array([0, 1.0, 0]),
+        cameras=np.array([[0, 0, 8.0], [1, 0, 9.0]]),
+    )
     cam = ds.make_camera(m, behind, ds.StudioSettings(long_side=200))
     assert np.allclose(cam.rows[2], [0, 0, 1], atol=1e-6)

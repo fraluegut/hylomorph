@@ -34,7 +34,9 @@ from PySide6.QtWidgets import (
 from hylomorph.reconstruction import mapping
 
 
-def _resolution_row(dialog: QDialog, units: str, auto_text: str) -> tuple[QWidget, QCheckBox, QDoubleSpinBox]:
+def _resolution_row(
+    dialog: QDialog, units: str, auto_text: str
+) -> tuple[QWidget, QCheckBox, QDoubleSpinBox]:
     auto = QCheckBox(auto_text, dialog)
     auto.setChecked(True)
     spin = QDoubleSpinBox(dialog)
@@ -53,7 +55,12 @@ def _resolution_row(dialog: QDialog, units: str, auto_text: str) -> tuple[QWidge
 
 
 def ask_dem_settings(
-    parent: QWidget, frame: mapping.MapFrame, has_dense: bool, has_mesh: bool, has_region: bool, points: int
+    parent: QWidget,
+    frame: mapping.MapFrame,
+    has_dense: bool,
+    has_mesh: bool,
+    has_region: bool,
+    points: int,
 ) -> tuple[mapping.DemSettings, bool] | None:
     """(settings, limit to the region box) or None if cancelled."""
     dialog = QDialog(parent)
@@ -105,7 +112,9 @@ def ask_dem_settings(
     estimate = QLabel(f"Estimated time: about {mapping.dem_estimate_seconds(points):.0f} s")
     estimate.setStyleSheet("color: gray;")
     form.addRow(estimate)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
@@ -183,8 +192,10 @@ def ask_ortho_settings(
     for key in mapping.VIEWS:
         view.addItem(f"{key}{' (map, from above)' if key == 'Top' else ''}", key)
     view.setCurrentIndex(view.findData("Top"))
-    view.setToolTip("The side the image is seen from. Front looks along +Y, Left along +X, as the viewport's "
-                    "numpad views. Any side but Top is projected onto the model or the dense cloud.")
+    view.setToolTip(
+        "The side the image is seen from. Front looks along +Y, Left along +X, as the viewport's "
+        "numpad views. Any side but Top is projected onto the model or the dense cloud."
+    )
     form.addRow("View:", view)
 
     surface = QComboBox(dialog)
@@ -216,10 +227,14 @@ def ask_ortho_settings(
     form.addRow(masks)
     region = QCheckBox("Only inside the region box", dialog)
     region.setEnabled(has_region)
-    region.setToolTip("Builds the surface from what is inside the region only (not with an existing DEM: "
-                      "that has its own extent).")
+    region.setToolTip(
+        "Builds the surface from what is inside the region only (not with an existing DEM: "
+        "that has its own extent)."
+    )
     form.addRow(region)
-    row, auto, spin = _resolution_row(dialog, frame.units, "Automatic (the photos' pixel on the surface)")
+    row, auto, spin = _resolution_row(
+        dialog, frame.units, "Automatic (the photos' pixel on the surface)"
+    )
     form.addRow("Pixel size:", row)
 
     out_box = QGroupBox("Output", dialog)
@@ -237,8 +252,10 @@ def ask_ortho_settings(
     georef = QCheckBox(out_box)
     georef.setChecked(True)
     out_form.addRow(georef)
-    mats = QCheckBox("Materials layer (materials.tif: the material of each pixel, legend in materials.json)",
-                     out_box)
+    mats = QCheckBox(
+        "Materials layer (materials.tif: the material of each pixel, legend in materials.json)",
+        out_box,
+    )
     mats.setEnabled(has_materials)
     if not has_materials:
         mats.setToolTip("Detect materials first (Tools > Materials)")
@@ -248,8 +265,14 @@ def ask_ortho_settings(
     est_box = QGroupBox("Estimate", dialog)
     est_form = QFormLayout(est_box)
     est = {key: QLabel("…") for key in ("size", "pixel", "quality", "time", "file", "photos")}
-    for key, label in (("size", "Image:"), ("pixel", "Pixel:"), ("quality", "Quality:"), ("time", "Time:"),
-                       ("file", "File size:"), ("photos", "Photos:")):
+    for key, label in (
+        ("size", "Image:"),
+        ("pixel", "Pixel:"),
+        ("quality", "Quality:"),
+        ("time", "Time:"),
+        ("file", "File size:"),
+        ("photos", "Photos:"),
+    ):
         est[key].setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         est_form.addRow(label, est[key])
     est_note = QLabel("")
@@ -259,7 +282,9 @@ def ask_ortho_settings(
     est_box.setVisible(estimate is not None)
     form.addRow(est_box)
 
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
     buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Build")
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
@@ -274,7 +299,9 @@ def ask_ortho_settings(
             color_correction=colour.isChecked(),
             use_masks=masks.isChecked(),
             view=key,
-            view_axes=np.asarray(current_axes).tolist() if key == "Current" and current_axes is not None else None,
+            view_axes=np.asarray(current_axes).tolist()
+            if key == "Current" and current_axes is not None
+            else None,
             name=name.text().strip() or f"Orthomosaic {mapping.view_title(key)}",
             format=fmt.currentData(),
             jpeg_quality=quality.value(),
@@ -294,13 +321,17 @@ def ask_ortho_settings(
         surface.clear()
         top = top_view()
         if top and dem is not None:
-            surface.addItem(f"DEM ({dem.width:,} × {dem.height:,} at {dem.resolution:g} {frame.units})", "DEM")
+            surface.addItem(
+                f"DEM ({dem.width:,} × {dem.height:,} at {dem.resolution:g} {frame.units})", "DEM"
+            )
         if has_mesh:
             surface.addItem("Mesh (the model's surface facing the view)", "Mesh")
         if has_dense:
             surface.addItem("Dense cloud (its surface facing the view)", "Dense cloud")
         if top:
-            surface.addItem("Plane (flat ground from the tie points — no dense cloud needed)", "Plane")
+            surface.addItem(
+                "Plane (flat ground from the tie points — no dense cloud needed)", "Plane"
+            )
         if surface.count() == 0:
             surface.addItem("— build the model or the dense cloud for a side view —", None)
         index = surface.findData(previous)
@@ -311,15 +342,22 @@ def ask_ortho_settings(
         top = top_view()
         plane_note.setVisible(surface.currentData() == "Plane")
         key = view.currentData()
-        crs.setText(frame.crs_name + (f" (EPSG:{frame.epsg})" if frame.epsg else "") if top else
-                    f"{mapping.view_title(key)}: X right, Y up on the image, in {frame.units}, axes of "
-                    f"{frame.crs_name}")
+        crs.setText(
+            frame.crs_name + (f" (EPSG:{frame.epsg})" if frame.epsg else "")
+            if top
+            else f"{mapping.view_title(key)}: X right, Y up on the image, in {frame.units}, axes of "
+            f"{frame.crs_name}"
+        )
         quality.setEnabled(fmt.currentData() == "JPEG")
-        world = {"TIFF": "GeoTIFF tags", "PNG": "world file (.pgw)", "JPEG": "world file (.jgw)"}[fmt.currentData()]
+        world = {"TIFF": "GeoTIFF tags", "PNG": "world file (.pgw)", "JPEG": "world file (.jgw)"}[
+            fmt.currentData()
+        ]
         georef.setText(
             f"Georeference: {world}{' + .prj' if top and frame.epsg else ''} + georef.json (pixel → 3D)"
-            if top else f"Georeference: {world.split(' (')[0]} in the view's coordinates + georef.json "
-            "(pixel → 3D position)")
+            if top
+            else f"Georeference: {world.split(' (')[0]} in the view's coordinates + georef.json "
+            "(pixel → 3D position)"
+        )
         name.setPlaceholderText(f"Orthomosaic {mapping.view_title(key)}")
         ok = surface.currentData() is not None
         buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(ok)
@@ -329,7 +367,9 @@ def ask_ortho_settings(
         if estimate is None or surface.currentData() is None:
             for label in est.values():
                 label.setText("—")
-            est_note.setText("" if estimate is None else "Build the model or the dense cloud first.")
+            est_note.setText(
+                "" if estimate is None else "Build the model or the dense cloud first."
+            )
             return
         try:
             e = estimate(settings())
@@ -342,10 +382,14 @@ def ask_ortho_settings(
             est_note.setText(e.note)
             return
         units = e.units
-        est["size"].setText(f"{e.width:,} × {e.height:,} px ({e.megapixels:,.0f} Mpx), "
-                            f"{human_length(e.width * e.resolution, units)} × "
-                            f"{human_length(e.height * e.resolution, units)}, ~{100 * e.coverage:.0f}% covered")
-        photo = f"; the photos give {human_length(e.photo_pixel, units)}" if e.photo_pixel > 0 else ""
+        est["size"].setText(
+            f"{e.width:,} × {e.height:,} px ({e.megapixels:,.0f} Mpx), "
+            f"{human_length(e.width * e.resolution, units)} × "
+            f"{human_length(e.height * e.resolution, units)}, ~{100 * e.coverage:.0f}% covered"
+        )
+        photo = (
+            f"; the photos give {human_length(e.photo_pixel, units)}" if e.photo_pixel > 0 else ""
+        )
         est["pixel"].setText(f"{human_length(e.resolution, units)}/pixel{photo}")
         est["quality"].setText(e.quality)
         est["time"].setText(f"≈ {human_seconds(e.seconds)}")
@@ -358,8 +402,15 @@ def ask_ortho_settings(
     timer.setInterval(120)
     timer.timeout.connect(update_estimate)
     view.currentIndexChanged.connect(lambda _i: (fill_surfaces(), refresh()))
-    for signal in (surface.currentIndexChanged, fmt.currentIndexChanged, quality.valueChanged,
-                   spin.valueChanged, mats.toggled, region.toggled, auto.toggled):
+    for signal in (
+        surface.currentIndexChanged,
+        fmt.currentIndexChanged,
+        quality.valueChanged,
+        spin.valueChanged,
+        mats.toggled,
+        region.toggled,
+        auto.toggled,
+    ):
         signal.connect(lambda *_a: refresh())
     fill_surfaces()
     refresh()
@@ -400,15 +451,23 @@ class _MapView(QGraphicsView):
 
     def mousePressEvent(self, event) -> None:
         self._press = event.position().toPoint()
-        if event.button() == Qt.MouseButton.RightButton and self.drawing is not None and self.drawing.mode:
+        if (
+            event.button() == Qt.MouseButton.RightButton
+            and self.drawing is not None
+            and self.drawing.mode
+        ):
             self.drawing.undo()
             return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         super().mouseReleaseEvent(event)
-        if (event.button() == Qt.MouseButton.LeftButton and self.drawing is not None and self._press is not None
-                and (event.position().toPoint() - self._press).manhattanLength() < 4):
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.drawing is not None
+            and self._press is not None
+            and (event.position().toPoint() - self._press).manhattanLength() < 4
+        ):
             self.drawing.click(self.mapToScene(event.position().toPoint()))
         self._press = None
 
@@ -435,8 +494,14 @@ class MapViewer(QDialog):
     #: (key, widget, title): show a window in the main window's tabs.
     open_tab = None
 
-    def __init__(self, parent: QWidget, dem_dir: Path | None, ortho_dir: Path | None,
-                 pick_folder=None, export_name: str = "map") -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        dem_dir: Path | None,
+        ortho_dir: Path | None,
+        pick_folder=None,
+        export_name: str = "map",
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Map — DEM and Orthomosaic")
         self.pick_folder = pick_folder
@@ -450,26 +515,48 @@ class MapViewer(QDialog):
         self.layers: dict[str, QGraphicsPixmapItem] = {}
         if dem_dir is not None and (Path(dem_dir) / "dem.json").is_file():
             self.dem, self.dem_info = mapping.load_dem(dem_dir)
-            self._add_layer(scene, "DEM", Path(dem_dir) / "dem_preview.png", self.dem_info.x0, self.dem_info.y0,
-                            self.dem_info.width * self.dem_info.resolution)
+            self._add_layer(
+                scene,
+                "DEM",
+                Path(dem_dir) / "dem_preview.png",
+                self.dem_info.x0,
+                self.dem_info.y0,
+                self.dem_info.width * self.dem_info.resolution,
+            )
         self.side = False
         if ortho_dir is not None and (Path(ortho_dir) / "ortho.json").is_file():
             self.ortho_info = mapping.load_ortho_info(ortho_dir)
             self.setWindowTitle(f"Map — {self.ortho_info.name or 'Orthomosaic'}")
-            self.side = mapping.MapFrame.from_json(self.ortho_info.frame).epsg is None and \
-                self.ortho_info.view != "Top"
+            self.side = (
+                mapping.MapFrame.from_json(self.ortho_info.frame).epsg is None
+                and self.ortho_info.view != "Top"
+            )
             if self.side:
                 # A side view: the map's DEM is another plane; read depths
                 # from the view's own surface instead.
                 self.layers.pop("DEM", None)
                 scene.clear()
                 surface = Path(ortho_dir) / "surface"
-                self.dem, self.dem_info = mapping.load_dem(surface) if (surface / "dem.json").is_file() else (None, None)
+                self.dem, self.dem_info = (
+                    mapping.load_dem(surface) if (surface / "dem.json").is_file() else (None, None)
+                )
             span = self.ortho_info.width * self.ortho_info.resolution
-            self._add_layer(scene, "Orthomosaic", Path(ortho_dir) / "ortho_preview.png", self.ortho_info.x0,
-                            self.ortho_info.y0, span)
-            self._add_layer(scene, "Materials", Path(ortho_dir) / "materials_preview.png", self.ortho_info.x0,
-                            self.ortho_info.y0, span)
+            self._add_layer(
+                scene,
+                "Orthomosaic",
+                Path(ortho_dir) / "ortho_preview.png",
+                self.ortho_info.x0,
+                self.ortho_info.y0,
+                span,
+            )
+            self._add_layer(
+                scene,
+                "Materials",
+                Path(ortho_dir) / "materials_preview.png",
+                self.ortho_info.x0,
+                self.ortho_info.y0,
+                span,
+            )
         info = self.ortho_info if self.side else (self.dem_info or self.ortho_info)
         self.frame = mapping.MapFrame.from_json(info.frame) if info is not None else None
 
@@ -481,7 +568,11 @@ class MapViewer(QDialog):
         self.show_ortho = QCheckBox("Orthomosaic")
         self.show_dem = QCheckBox("DEM")
         self.show_materials = QCheckBox("Materials")
-        for box, name in ((self.show_ortho, "Orthomosaic"), (self.show_dem, "DEM"), (self.show_materials, "Materials")):
+        for box, name in (
+            (self.show_ortho, "Orthomosaic"),
+            (self.show_dem, "DEM"),
+            (self.show_materials, "Materials"),
+        ):
             box.setEnabled(name in self.layers)
             box.setChecked(name in self.layers and name != "Materials")
             box.setVisible(name in self.layers or name != "Materials")
@@ -511,12 +602,27 @@ class MapViewer(QDialog):
         tools.addWidget(QLabel("Measure:"))
         has_dem = self.dem is not None and not self.side
         for text, tip, slot, needs_dem in (
-            ("Distance / Profile", "Draw a line: its length and the ground's profile under it",
-             lambda: self.drawing.start("line"), False),
-            ("Area / Volume", ("Draw a polygon: its area, and with the DEM its surface and the volume above and "
-             "below a base"), lambda: self.drawing.start("polygon"), False),
-            ("Contour Lines…", "Contour lines from the DEM, shown here and exported as DXF or GeoJSON",
-             self._contours, True),
+            (
+                "Distance / Profile",
+                "Draw a line: its length and the ground's profile under it",
+                lambda: self.drawing.start("line"),
+                False,
+            ),
+            (
+                "Area / Volume",
+                (
+                    "Draw a polygon: its area, and with the DEM its surface and the volume above and "
+                    "below a base"
+                ),
+                lambda: self.drawing.start("polygon"),
+                False,
+            ),
+            (
+                "Contour Lines…",
+                "Contour lines from the DEM, shown here and exported as DXF or GeoJSON",
+                self._contours,
+                True,
+            ),
             ("Clear", "Remove the drawn lines, polygons and contours", self.drawing.clear, False),
         ):
             button = QPushButton(text)
@@ -532,8 +638,12 @@ class MapViewer(QDialog):
         layout.addLayout(controls)
         layout.addLayout(tools)
         layout.addWidget(self.view, 1)
-        crs = self.frame.crs_name + (f" (EPSG:{self.frame.epsg})" if self.frame and self.frame.epsg else "") \
-            if self.frame else ""
+        crs = (
+            self.frame.crs_name
+            + (f" (EPSG:{self.frame.epsg})" if self.frame and self.frame.epsg else "")
+            if self.frame
+            else ""
+        )
         footer = QLabel(crs)
         footer.setStyleSheet("color: gray;")
         bottom = QHBoxLayout()
@@ -542,7 +652,9 @@ class MapViewer(QDialog):
         layout.addLayout(bottom)
         self._update_layers()
 
-    def _add_layer(self, scene: QGraphicsScene, name: str, path: Path, x0: float, y0: float, span: float) -> None:
+    def _add_layer(
+        self, scene: QGraphicsScene, name: str, path: Path, x0: float, y0: float, span: float
+    ) -> None:
         pixmap = _pixmap(path)
         if pixmap is None:
             return
@@ -599,17 +711,28 @@ class MapViewer(QDialog):
         has_dem = self.dem is not None and self.dem_info is not None and not self.side
         if mode == "line":
             if not has_dem:
-                self.readout.setText(f"Length {measure_tools.length_text(measure.polyline_length(points), units)}")
+                self.readout.setText(
+                    f"Length {measure_tools.length_text(measure.polyline_length(points), units)}"
+                )
                 return
-            window = measure_tools.ProfileDialog(self, measure.profile(self.dem, self.dem_info, points), units,
-                                                 self._save_text)
+            window = measure_tools.ProfileDialog(
+                self, measure.profile(self.dem, self.dem_info, points), units, self._save_text
+            )
         else:
             if not has_dem:
-                self.readout.setText(f"Area {measure_tools.area_text(measure.polygon_area(points), units)}")
+                self.readout.setText(
+                    f"Area {measure_tools.area_text(measure.polygon_area(points), units)}"
+                )
                 return
-            window = measure_tools.VolumeDialog(self, self.dem, self.dem_info, points, units, self._save_text)
+            window = measure_tools.VolumeDialog(
+                self, self.dem, self.dem_info, points, units, self._save_text
+            )
         self._tool_windows.append(window)
-        self._show_tool(window, f"tool:{id(window)}", window.windowTitle() or ("Profile" if mode == "line" else "Volume"))
+        self._show_tool(
+            window,
+            f"tool:{id(window)}",
+            window.windowTitle() or ("Profile" if mode == "line" else "Volume"),
+        )
 
     def _show_tool(self, window, key: str, title: str) -> None:
         """A measuring window: in a tab of the main window when it has
@@ -623,14 +746,22 @@ class MapViewer(QDialog):
         from hylomorph.ui import measure_tools
 
         units = self.frame.units if self.frame is not None else "units"
-        window = measure_tools.ContoursDialog(self, self.dem, self.dem_info, units,
-                                              self.frame.epsg if self.frame else None, self.drawing.show_contours,
-                                              self._export)
+        window = measure_tools.ContoursDialog(
+            self,
+            self.dem,
+            self.dem_info,
+            units,
+            self.frame.epsg if self.frame else None,
+            self.drawing.show_contours,
+            self._export,
+        )
         self._tool_windows.append(window)
         self._show_tool(window, f"contours:{id(self)}", "Contours")
 
     def _readout(self, point: QPointF) -> None:
-        if self.frame is None or (self.drawing is not None and self.drawing.mode and self.drawing.points):
+        if self.frame is None or (
+            self.drawing is not None and self.drawing.mode and self.drawing.points
+        ):
             return
         x, y = point.x(), -point.y()
         unit = self.frame.units
@@ -649,8 +780,18 @@ class OrthomosaicsDialog(QDialog):
     """The chunk's orthomosaics: open, export, rename, delete, build new.
     The callbacks belong to the main window, which owns the list."""
 
-    def __init__(self, parent: QWidget, entries, on_open, on_export, on_rename, on_delete, on_new, on_reveal,
-                 on_drawing=None) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        entries,
+        on_open,
+        on_export,
+        on_rename,
+        on_delete,
+        on_new,
+        on_reveal,
+        on_drawing=None,
+    ) -> None:
         from PySide6.QtWidgets import QAbstractItemView, QTreeWidget
 
         super().__init__(parent)
@@ -658,15 +799,22 @@ class OrthomosaicsDialog(QDialog):
         self.resize(980, 420)
         self.entries: list[dict] = []
         self.tree = QTreeWidget(self)
-        self.tree.setHeaderLabels(["Name", "View", "Surface", "Pixel", "Image", "Format", "Size", "Created"])
+        self.tree.setHeaderLabels(
+            ["Name", "View", "Surface", "Pixel", "Image", "Format", "Size", "Created"]
+        )
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.itemDoubleClicked.connect(lambda *_a: self._call(on_open))
         self.tree.itemSelectionChanged.connect(self._update_buttons)
         buttons = QHBoxLayout()
         self.actions: list[QPushButton] = []
-        calls = [("Open", on_open), ("Export…", on_export), ("Rename…", None), ("Show Folder", on_reveal),
-                 ("Delete", on_delete)]
+        calls = [
+            ("Open", on_open),
+            ("Export…", on_export),
+            ("Rename…", None),
+            ("Show Folder", on_reveal),
+            ("Delete", on_delete),
+        ]
         if on_drawing is not None:
             calls.insert(2, ("Technical Drawing…", on_drawing))
         for text, call in calls:
@@ -684,8 +832,10 @@ class OrthomosaicsDialog(QDialog):
         close = QPushButton("Close", self)
         close.clicked.connect(self.close)
         buttons.addWidget(close)
-        note = QLabel("Deleting drops an orthomosaic from the chunk (Undo brings it back); its files go with "
-                      "File > Free Disk Space.")
+        note = QLabel(
+            "Deleting drops an orthomosaic from the chunk (Undo brings it back); its files go with "
+            "File > Free Disk Space."
+        )
         note.setStyleSheet("color: gray;")
         note.setWordWrap(True)
         layout = QVBoxLayout(self)
@@ -702,12 +852,20 @@ class OrthomosaicsDialog(QDialog):
         self.tree.clear()
         for entry in self.entries:
             units = entry.get("units", "")
-            item = QTreeWidgetItem([
-                entry.get("name", ""), mapping.view_title(entry.get("view", "Top")), entry.get("surface", ""),
-                f"{human_length(entry['resolution'], units)}" if entry.get("resolution") else "",
-                f"{entry.get('width', 0):,} × {entry.get('height', 0):,}", entry.get("format", ""),
-                human_bytes(entry.get("bytes", 0)), entry.get("created", ""),
-            ])
+            item = QTreeWidgetItem(
+                [
+                    entry.get("name", ""),
+                    mapping.view_title(entry.get("view", "Top")),
+                    entry.get("surface", ""),
+                    f"{human_length(entry['resolution'], units)}"
+                    if entry.get("resolution")
+                    else "",
+                    f"{entry.get('width', 0):,} × {entry.get('height', 0):,}",
+                    entry.get("format", ""),
+                    human_bytes(entry.get("bytes", 0)),
+                    entry.get("created", ""),
+                ]
+            )
             item.setData(0, Qt.ItemDataRole.UserRole, entry.get("id"))
             if not Path(entry.get("path", "")).is_dir():
                 item.setToolTip(0, "Its files are gone")
@@ -759,7 +917,9 @@ def ask_drawing_settings(parent: QWidget, title: str):
     dialog = QDialog(parent)
     dialog.setWindowTitle("Technical Drawing")
     form = QFormLayout(dialog)
-    form.addRow(QLabel(f"From <b>{title}</b>: its lines and shadows, as an elevation is drawn by hand."))
+    form.addRow(
+        QLabel(f"From <b>{title}</b>: its lines and shadows, as an elevation is drawn by hand.")
+    )
     lines = QCheckBox("Outline and steps (where one surface stands in front of another)")
     lines.setChecked(d.lines)
     creases = QCheckBox("Creases (where the surface turns: arrises, mouldings)")
@@ -767,13 +927,18 @@ def ask_drawing_settings(parent: QWidget, title: str):
     surface = QCheckBox("Lines of the surface from the photo: joints, slats, signs, handles (AI)")
     surface.setChecked(d.surface_lines and ai.is_available())
     surface.setEnabled(ai.is_available())
-    surface.setToolTip("A network trained to draw the lines a person would (Informative Drawings); "
-                       "creases of the model are kept where it sees a line too" if ai.is_available()
-                       else ai.missing_reason())
+    surface.setToolTip(
+        "A network trained to draw the lines a person would (Informative Drawings); "
+        "creases of the model are kept where it sees a line too"
+        if ai.is_available()
+        else ai.missing_reason()
+    )
     detail = QComboBox()
     detail.addItems(list(DETAIL_LEVELS))
     detail.setCurrentText(d.detail)
-    detail.setToolTip("Simple: the main joints and edges. Detailed: also lettering and the grain of things")
+    detail.setToolTip(
+        "Simple: the main joints and edges. Detailed: also lettering and the grain of things"
+    )
     detail.setEnabled(surface.isChecked())
     surface.toggled.connect(detail.setEnabled)
     shadows = QCheckBox("Shadows of the 45° light (as wide as the depth that casts them)")
@@ -796,24 +961,38 @@ def ask_drawing_settings(parent: QWidget, title: str):
     form.addRow("Outline width:", widths[0])
     form.addRow("Step width:", widths[1])
     form.addRow("Crease width:", widths[2])
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
-    return DrawingSettings(lines=lines.isChecked(), creases=creases.isChecked(), shadows=shadows.isChecked(),
-                           light=light.currentText(), outline_px=widths[0].value(), step_px=widths[1].value(),
-                           crease_px=widths[2].value(), surface_lines=surface.isChecked(),
-                           detail=detail.currentText())
+    return DrawingSettings(
+        lines=lines.isChecked(),
+        creases=creases.isChecked(),
+        shadows=shadows.isChecked(),
+        light=light.currentText(),
+        outline_px=widths[0].value(),
+        step_px=widths[1].value(),
+        crease_px=widths[2].value(),
+        surface_lines=surface.isChecked(),
+        detail=detail.currentText(),
+    )
 
 
 class DrawingViewer(QDialog):
     """A technical drawing: on paper, over the photo, or the lines alone;
     wheel to zoom, drag to pan."""
 
-    VIEWS = (("Drawing", "drawing.png"), ("Over the photo", "drawing_photo.png"), ("Lines", "lines.png"),
-             ("Lines of the model", "lines_geometry.png"), ("Lines of the surface", "lines_surface.png"))
+    VIEWS = (
+        ("Drawing", "drawing.png"),
+        ("Over the photo", "drawing_photo.png"),
+        ("Lines", "lines.png"),
+        ("Lines of the model", "lines_geometry.png"),
+        ("Lines of the surface", "lines_surface.png"),
+    )
 
     def __init__(self, parent: QWidget, folder: Path, title: str, on_reveal=None) -> None:
         super().__init__(parent)
@@ -843,7 +1022,9 @@ class DrawingViewer(QDialog):
         close = QPushButton("Close")
         close.clicked.connect(self.close)
         top.addWidget(close)
-        note = QLabel("PNG files at the orthomosaic's scale, each with a world file (.pgw) for CAD and GIS.")
+        note = QLabel(
+            "PNG files at the orthomosaic's scale, each with a world file (.pgw) for CAD and GIS."
+        )
         note.setStyleSheet("color: gray;")
         layout = QVBoxLayout(self)
         layout.addLayout(top)

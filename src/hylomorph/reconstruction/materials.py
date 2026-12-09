@@ -72,27 +72,68 @@ class MaterialKind:
 
 
 KINDS: tuple[MaterialKind, ...] = (
-    MaterialKind("metal", "Metal", (0.55, 0.6, 0.68),
-                 ("bare metal", "rusty metal", "painted metal sheet", "corrugated metal sheet", "steel beam"),
-                 1.0, 0.45),
-    MaterialKind("wood", "Wood", (0.6, 0.38, 0.18),
-                 ("wood", "weathered wood planks", "wooden beam", "wooden door"), 0.0, 0.7),
+    MaterialKind(
+        "metal",
+        "Metal",
+        (0.55, 0.6, 0.68),
+        (
+            "bare metal",
+            "rusty metal",
+            "painted metal sheet",
+            "corrugated metal sheet",
+            "steel beam",
+        ),
+        1.0,
+        0.45,
+    ),
+    MaterialKind(
+        "wood",
+        "Wood",
+        (0.6, 0.38, 0.18),
+        ("wood", "weathered wood planks", "wooden beam", "wooden door"),
+        0.0,
+        0.7,
+    ),
     MaterialKind("sand", "Sand", (0.93, 0.82, 0.55), ("sand", "sandy ground"), 0.0, 0.95),
     MaterialKind("soil", "Soil", (0.45, 0.33, 0.22), ("bare dirt", "dry soil", "mud"), 0.0, 0.95),
     MaterialKind("gravel", "Gravel", (0.62, 0.6, 0.56), ("gravel", "small pebbles"), 0.0, 0.9),
-    MaterialKind("stone", "Stone", (0.5, 0.5, 0.47), ("stone wall", "rock", "rough stone"), 0.0, 0.85),
+    MaterialKind(
+        "stone", "Stone", (0.5, 0.5, 0.47), ("stone wall", "rock", "rough stone"), 0.0, 0.85
+    ),
     MaterialKind("brick", "Brick", (0.72, 0.3, 0.22), ("brick wall", "red bricks"), 0.0, 0.85),
-    MaterialKind("plaster", "Plaster", (0.9, 0.88, 0.82),
-                 ("plaster wall", "stucco", "whitewashed wall", "painted wall"), 0.0, 0.9),
+    MaterialKind(
+        "plaster",
+        "Plaster",
+        (0.9, 0.88, 0.82),
+        ("plaster wall", "stucco", "whitewashed wall", "painted wall"),
+        0.0,
+        0.9,
+    ),
     MaterialKind("concrete", "Concrete", (0.7, 0.7, 0.7), ("concrete", "cement floor"), 0.0, 0.9),
     MaterialKind("asphalt", "Asphalt", (0.22, 0.22, 0.24), ("asphalt road", "tarmac"), 0.0, 0.85),
-    MaterialKind("roof_tile", "Roof tiles", (0.75, 0.4, 0.25), ("clay roof tiles", "roof tiles", "terracotta roof tiles", "old tiled roof"), 0.0, 0.7),
-    MaterialKind("tile", "Ceramic tile", (0.85, 0.85, 0.9), ("ceramic tiles", "tiled floor"), 0.0, 0.3),
+    MaterialKind(
+        "roof_tile",
+        "Roof tiles",
+        (0.75, 0.4, 0.25),
+        ("clay roof tiles", "roof tiles", "terracotta roof tiles", "old tiled roof"),
+        0.0,
+        0.7,
+    ),
+    MaterialKind(
+        "tile", "Ceramic tile", (0.85, 0.85, 0.9), ("ceramic tiles", "tiled floor"), 0.0, 0.3
+    ),
     MaterialKind("glass", "Glass", (0.55, 0.8, 0.9), ("glass window", "glass pane"), 0.0, 0.05),
     MaterialKind("plastic", "Plastic", (0.95, 0.6, 0.8), ("plastic", "plastic sheet"), 0.0, 0.4),
     MaterialKind("fabric", "Fabric", (0.7, 0.5, 0.75), ("fabric", "canvas tarp"), 0.0, 0.95),
     MaterialKind("grass", "Grass", (0.45, 0.75, 0.3), ("grass", "lawn"), 0.0, 0.9),
-    MaterialKind("vegetation", "Vegetation", (0.15, 0.5, 0.15), ("tree leaves", "bushes", "shrubs"), 0.0, 0.85),
+    MaterialKind(
+        "vegetation",
+        "Vegetation",
+        (0.15, 0.5, 0.15),
+        ("tree leaves", "bushes", "shrubs"),
+        0.0,
+        0.85,
+    ),
     MaterialKind("water", "Water", (0.2, 0.45, 0.85), ("water", "puddle"), 0.0, 0.05),
     MaterialKind("other", "Other", (0.8, 0.8, 0.3), (), 0.0, 0.8),
 )
@@ -141,17 +182,29 @@ class SiteFeatures:
 
     def save(self, path: Path) -> None:
         np.savez(
-            path, centres=self.centres, features=self.features, weight=self.weight,
-            best_view=self.best_view, best_px=self.best_px, best_scale=self.best_scale,
-            voxel=np.float64(self.voxel), view_names=np.array(json.dumps(self.view_names)),
+            path,
+            centres=self.centres,
+            features=self.features,
+            weight=self.weight,
+            best_view=self.best_view,
+            best_px=self.best_px,
+            best_scale=self.best_scale,
+            voxel=np.float64(self.voxel),
+            view_names=np.array(json.dumps(self.view_names)),
         )
 
     @classmethod
     def load(cls, path: Path) -> SiteFeatures:
         with np.load(path) as data:
             return cls(
-                data["centres"], data["features"], data["weight"], data["best_view"], data["best_px"],
-                data["best_scale"], float(data["voxel"]), json.loads(str(data["view_names"])),
+                data["centres"],
+                data["features"],
+                data["weight"],
+                data["best_view"],
+                data["best_px"],
+                data["best_scale"],
+                float(data["voxel"]),
+                json.loads(str(data["view_names"])),
             )
 
 
@@ -165,13 +218,19 @@ class MaterialMap:
     confidence: np.ndarray  # (n,) float16
     user_label: np.ndarray  # (n,) int16
     proposal: list[dict] = field(default_factory=list)  # what SigLIP said per cluster
-    cluster: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int16))  # texture of each site
+    cluster: np.ndarray = field(
+        default_factory=lambda: np.zeros(0, dtype=np.int16)
+    )  # texture of each site
 
     def save(self, path: Path) -> None:
         np.savez(
-            path, label=self.label, confidence=self.confidence, user_label=self.user_label,
+            path,
+            label=self.label,
+            confidence=self.confidence,
+            user_label=self.user_label,
             materials=np.array(json.dumps([m.to_json() for m in self.materials])),
-            proposal=np.array(json.dumps(self.proposal)), cluster=self.cluster,
+            proposal=np.array(json.dumps(self.proposal)),
+            cluster=self.cluster,
         )
 
     @classmethod
@@ -179,7 +238,10 @@ class MaterialMap:
         with np.load(path) as data:
             return cls(
                 [Material.from_json(m) for m in json.loads(str(data["materials"]))],
-                data["label"], data["confidence"], data["user_label"], json.loads(str(data["proposal"])),
+                data["label"],
+                data["confidence"],
+                data["user_label"],
+                json.loads(str(data["proposal"])),
                 data["cluster"] if "cluster" in data else np.zeros(0, dtype=np.int16),
             )
 
@@ -247,7 +309,10 @@ def _work_size(width: int, height: int) -> tuple[int, int]:
     from hylomorph.ai.backbones import PATCH
 
     scale = min(1.0, WORK_LONG_SIDE / max(width, height))
-    return (max(PATCH, round(width * scale / PATCH) * PATCH), max(PATCH, round(height * scale / PATCH) * PATCH))
+    return (
+        max(PATCH, round(width * scale / PATCH) * PATCH),
+        max(PATCH, round(height * scale / PATCH) * PATCH),
+    )
 
 
 def _load_rgb(path: Path, size: tuple[int, int]) -> np.ndarray:
@@ -265,7 +330,9 @@ def _pca_basis(images: list, image_dir: Path, say: Callable[[str], None]):
 
     from hylomorph.ai import backbones
 
-    picks = np.unique(np.linspace(0, len(images) - 1, min(PCA_IMAGES, len(images))).round().astype(int))
+    picks = np.unique(
+        np.linspace(0, len(images) - 1, min(PCA_IMAGES, len(images))).round().astype(int)
+    )
     samples = []
     rng = np.random.default_rng(0)
     for i, index in enumerate(picks):
@@ -309,7 +376,8 @@ def fuse_features(
 
     rec = pycolmap.Reconstruction(str(model_dir))
     images = sorted(
-        (im for im in rec.images.values() if im.has_pose and (image_dir / im.name).is_file()), key=lambda im: im.name
+        (im for im in rec.images.values() if im.has_pose and (image_dir / im.name).is_file()),
+        key=lambda im: im.name,
     )
     if not images:
         raise ValueError("None of the aligned photos was found in " + str(image_dir))
@@ -337,16 +405,20 @@ def fuse_features(
         if len(front) == 0:
             continue
         px = np.asarray(camera.img_from_cam(cam[front]), dtype=np.float64)
-        inside = (px[:, 0] >= 0) & (px[:, 0] < camera.width) & (px[:, 1] >= 0) & (px[:, 1] < camera.height)
+        inside = (
+            (px[:, 0] >= 0)
+            & (px[:, 0] < camera.width)
+            & (px[:, 1] >= 0)
+            & (px[:, 1] < camera.height)
+        )
         idx, px, depth = front[inside], px[inside], cam[front[inside], 2]
         if len(idx) == 0:
             continue
         w, h = _work_size(camera.width, camera.height)
         gw, gh = w // backbones.PATCH, h // backbones.PATCH
-        cell = (
-            np.minimum((px[:, 1] / camera.height * gh).astype(np.int64), gh - 1) * gw
-            + np.minimum((px[:, 0] / camera.width * gw).astype(np.int64), gw - 1)
-        )
+        cell = np.minimum(
+            (px[:, 1] / camera.height * gh).astype(np.int64), gh - 1
+        ) * gw + np.minimum((px[:, 0] / camera.width * gw).astype(np.int64), gw - 1)
         zbuf = np.full(gw * gh, np.inf)
         np.minimum.at(zbuf, cell, depth)
         visible = depth <= zbuf[cell] * (1 + DEPTH_TOLERANCE) + 1.5 * voxel
@@ -354,11 +426,18 @@ def fuse_features(
         resolution = focal / depth  # photo pixels per unit
         if normals is not None:
             ray = np.asarray(image.projection_center()) - centres[idx]
-            facing = np.abs((ray * normals[idx]).sum(axis=1)) / np.maximum(np.linalg.norm(ray, axis=1), 1e-12)
+            facing = np.abs((ray * normals[idx]).sum(axis=1)) / np.maximum(
+                np.linalg.norm(ray, axis=1), 1e-12
+            )
             visible &= facing > MIN_FACING
         else:
             facing = np.ones(len(idx))
-        idx, px, resolution, facing = idx[visible], px[visible], resolution[visible], facing[visible]
+        idx, px, resolution, facing = (
+            idx[visible],
+            px[visible],
+            resolution[visible],
+            facing[visible],
+        )
         if len(idx) == 0:
             continue
         w_view = (facing * resolution).astype(np.float32)
@@ -367,7 +446,9 @@ def fuse_features(
         grid = torch.from_numpy(
             np.stack([px[:, 0] / camera.width * 2 - 1, px[:, 1] / camera.height * 2 - 1], axis=1)
         ).to(device, torch.float32)
-        sampled = F.grid_sample(tokens[None], grid[None, None], mode="bilinear", align_corners=False)[0, :, 0].T
+        sampled = F.grid_sample(
+            tokens[None], grid[None, None], mode="bilinear", align_corners=False
+        )[0, :, 0].T
         sampled = sampled / sampled.norm(dim=1, keepdim=True).clamp_min(1e-6)
         reduced = (sampled - mean) @ basis
         reduced = reduced / reduced.norm(dim=1, keepdim=True).clamp_min(1e-6)
@@ -386,8 +467,14 @@ def fuse_features(
     seen = int((weight > 0).sum())
     say(f"{seen:,} of {n:,} sites seen by at least one photo")
     sites = SiteFeatures(
-        centres.astype(np.float32), features.cpu().numpy().astype(np.float16), weight,
-        best_view, best_px, best_scale, float(voxel), names,
+        centres.astype(np.float32),
+        features.cpu().numpy().astype(np.float16),
+        weight,
+        best_view,
+        best_px,
+        best_scale,
+        float(voxel),
+        names,
     )
     return sites, point_site
 
@@ -419,7 +506,9 @@ def _kmeans(x, k: int, iterations: int = 25, seed: int = 0):
     return c
 
 
-def _crops(sites: SiteFeatures, chosen: np.ndarray, image_dir: Path, say, cancel_token) -> list[np.ndarray]:
+def _crops(
+    sites: SiteFeatures, chosen: np.ndarray, image_dir: Path, say, cancel_token
+) -> list[np.ndarray]:
     """One crop around each chosen site in its best photo (same order)."""
     from PIL import Image
 
@@ -460,7 +549,9 @@ def _kind_probabilities(crop_embeddings, aerial: bool) -> np.ndarray:
     named = [k for k in KINDS if k.prompts]
     template = AERIAL_TEMPLATE if aerial else GROUND_TEMPLATE
     texts = [template.format(p) for k in named for p in k.prompts]
-    owner = torch.tensor([i for i, k in enumerate(named) for _ in k.prompts], device=crop_embeddings.device)
+    owner = torch.tensor(
+        [i for i, k in enumerate(named) for _ in k.prompts], device=crop_embeddings.device
+    )
     sims = crop_embeddings @ backbones.text_embeddings(texts).T  # (crops, prompts)
     per_kind = torch.full((len(crop_embeddings), len(named)), -1.0, device=sims.device)
     per_kind = per_kind.scatter_reduce(1, owner.expand(len(sims), -1), sims, reduce="amax")
@@ -540,8 +631,13 @@ def propose_materials(
     label, conf = _decide(site_probs)
     proposal = [
         {
-            "cluster": int(c), "sites": int(sizes[c]), "material": int(material_of_cluster[c]),
-            "top": [[named[k].key, round(float(cluster_probs[c, k]), 3)] for k in np.argsort(-cluster_probs[c])[:3]],
+            "cluster": int(c),
+            "sites": int(sizes[c]),
+            "material": int(material_of_cluster[c]),
+            "top": [
+                [named[k].key, round(float(cluster_probs[c, k]), 3)]
+                for k in np.argsort(-cluster_probs[c])[:3]
+            ],
         }
         for c in range(len(centroids))
     ]
@@ -560,8 +656,13 @@ def _neighbours(sites: SiteFeatures) -> np.ndarray:
     return idx[:, 1:]
 
 
-def smooth(sites: SiteFeatures, probs: np.ndarray, iterations: int = 3, keep_mask: np.ndarray | None = None,
-           neighbours: np.ndarray | None = None) -> np.ndarray:
+def smooth(
+    sites: SiteFeatures,
+    probs: np.ndarray,
+    iterations: int = 3,
+    keep_mask: np.ndarray | None = None,
+    neighbours: np.ndarray | None = None,
+) -> np.ndarray:
     """Average each site's probabilities with its 3D neighbours': isolated
     odd labels give way, unseen sites take their neighbours'. Sites in
     `keep_mask` (the user's own labels) are left as they are."""
@@ -618,7 +719,9 @@ def classify(
         for c in np.unique(current.cluster[labelled]):
             members = current.cluster == c
             votes = np.bincount(user[labelled & members], minlength=n_mat)
-            proposed = np.bincount(current.label[members & ~labelled & (current.label >= 0)], minlength=n_mat)
+            proposed = np.bincount(
+                current.label[members & ~labelled & (current.label >= 0)], minlength=n_mat
+            )
             if votes.argmax() == proposed.argmax():
                 continue
             if votes.max() >= CLUSTER_AGREEMENT * votes.sum():
@@ -634,7 +737,10 @@ def classify(
     train = np.concatenate([np.flatnonzero(labelled), prior_idx])
     target = np.concatenate([user[labelled], prior_target[prior_idx]])
     weights = np.concatenate(
-        [np.ones(int(labelled.sum())), prior_weight * current.confidence[prior_idx].astype(np.float64)]
+        [
+            np.ones(int(labelled.sum())),
+            prior_weight * current.confidence[prior_idx].astype(np.float64),
+        ]
     )
     if len(np.unique(target)) < 2:
         raise ValueError("Give examples of at least two materials (or detect materials first).")
@@ -650,7 +756,10 @@ def classify(
 
     dev = device()
     x_all = torch.from_numpy(sites.features.astype(np.float32)).to(dev)
-    mu, sd = x_all[torch.from_numpy(seen).to(dev)].mean(0), x_all[torch.from_numpy(seen).to(dev)].std(0) + 1e-4
+    mu, sd = (
+        x_all[torch.from_numpy(seen).to(dev)].mean(0),
+        x_all[torch.from_numpy(seen).to(dev)].std(0) + 1e-4,
+    )
     x_all = (x_all - mu) / sd
     x = x_all[torch.from_numpy(train).to(dev)]
     y = torch.from_numpy(target).to(dev)
@@ -659,8 +768,10 @@ def classify(
     present[y.unique()] = True
     linear = torch.nn.Linear(x.shape[1], n_mat).to(dev)
     optim = torch.optim.Adam(linear.parameters(), lr=0.02, weight_decay=1e-4)
-    say(f"Learning {int(present.sum())} materials from {int(labelled.sum()):,} examples "
-        f"(+{len(prior_idx):,} from the current labels)…")
+    say(
+        f"Learning {int(present.sum())} materials from {int(labelled.sum()):,} examples "
+        f"(+{len(prior_idx):,} from the current labels)…"
+    )
     for epoch in range(epochs):
         if epoch % 50 == 0:
             check(cancel_token)
@@ -677,7 +788,12 @@ def classify(
     probs = smooth(sites, probs, keep_mask=labelled)
     label, conf = _decide(probs)
     return MaterialMap(
-        list(current.materials), label, conf, current.user_label.copy(), current.proposal, current.cluster
+        list(current.materials),
+        label,
+        conf,
+        current.user_label.copy(),
+        current.proposal,
+        current.cluster,
     )
 
 
@@ -689,36 +805,54 @@ def site_of_points(sites: SiteFeatures, xyz: np.ndarray) -> np.ndarray:
     points added after the materials were detected)."""
     from scipy.spatial import cKDTree
 
-    dist, idx = cKDTree(sites.centres).query(np.asarray(xyz, dtype=np.float32), k=1,
-                                             distance_upper_bound=2 * sites.voxel)
+    dist, idx = cKDTree(sites.centres).query(
+        np.asarray(xyz, dtype=np.float32), k=1, distance_upper_bound=2 * sites.voxel
+    )
     return np.where(np.isfinite(dist), idx, UNKNOWN).astype(np.int64)
 
 
-def point_colors(material_map: MaterialMap, point_site: np.ndarray, shade_confidence: bool = True) -> np.ndarray:
+def point_colors(
+    material_map: MaterialMap, point_site: np.ndarray, shade_confidence: bool = True
+) -> np.ndarray:
     """(n, 4) float32 RGBA per point; less confident labels are darker."""
     palette = material_map.palette()
-    label = np.where(point_site >= 0, material_map.label[np.maximum(point_site, 0)], UNKNOWN).astype(np.int64)
+    label = np.where(
+        point_site >= 0, material_map.label[np.maximum(point_site, 0)], UNKNOWN
+    ).astype(np.int64)
     rgb = palette[np.where(label >= 0, label, len(palette) - 1)]
     if shade_confidence:
-        conf = np.where(point_site >= 0, material_map.confidence[np.maximum(point_site, 0)], 0).astype(np.float32)
+        conf = np.where(
+            point_site >= 0, material_map.confidence[np.maximum(point_site, 0)], 0
+        ).astype(np.float32)
         rgb = rgb * (0.45 + 0.55 * conf)[:, None]
     return np.c_[rgb, np.ones(len(rgb), dtype=np.float32)].astype(np.float32)
 
 
-def vertex_materials(sites: SiteFeatures, material_map: MaterialMap, xyz: np.ndarray,
-                     with_labels: bool = False):
+def vertex_materials(
+    sites: SiteFeatures, material_map: MaterialMap, xyz: np.ndarray, with_labels: bool = False
+):
     """(n, 2) float32 roughness and metallic of each point, from the kind
     of its site's material; the less confident the label, the closer to
     a plain rough surface (as are points with no site). `with_labels`:
     also the label (UNKNOWN: none) and its confidence per point."""
     default = np.float32([KIND_BY_KEY["other"].roughness, KIND_BY_KEY["other"].metallic])
-    table = np.array([[KIND_BY_KEY.get(m.kind, KIND_BY_KEY["other"]).roughness,
-                       KIND_BY_KEY.get(m.kind, KIND_BY_KEY["other"]).metallic] for m in material_map.materials]
-                     + [default], dtype=np.float32).reshape(-1, 2)
+    table = np.array(
+        [
+            [
+                KIND_BY_KEY.get(m.kind, KIND_BY_KEY["other"]).roughness,
+                KIND_BY_KEY.get(m.kind, KIND_BY_KEY["other"]).metallic,
+            ]
+            for m in material_map.materials
+        ]
+        + [default],
+        dtype=np.float32,
+    ).reshape(-1, 2)
     site = site_of_points(sites, xyz)
     known = site >= 0
     label = np.where(known, material_map.label[np.maximum(site, 0)], UNKNOWN).astype(np.int64)
-    conf = np.where(known & (label >= 0), material_map.confidence[np.maximum(site, 0)], 0).astype(np.float32)
+    conf = np.where(known & (label >= 0), material_map.confidence[np.maximum(site, 0)], 0).astype(
+        np.float32
+    )
     value = table[np.where(label >= 0, label, len(table) - 1)]
     values = (default + conf[:, None] * (value - default)).astype(np.float32)
     return (values, label, conf) if with_labels else values
@@ -730,7 +864,9 @@ def looks_aerial(model_dir: Path, centres: np.ndarray, up: np.ndarray) -> bool:
 
     up = np.asarray(up, dtype=np.float64) / max(np.linalg.norm(up), 1e-12)
     rec = pycolmap.Reconstruction(str(model_dir))
-    cams = np.array([np.asarray(im.projection_center()) for im in rec.images.values() if im.has_pose])
+    cams = np.array(
+        [np.asarray(im.projection_center()) for im in rec.images.values() if im.has_pose]
+    )
     if len(cams) == 0:
         return False
     top = np.percentile(centres @ up, 95)
@@ -766,6 +902,8 @@ def detect_materials(
     material_map.save(labels_path)
     for row in material_map.proposal:
         name = material_map.materials[row["material"]].name if row["material"] >= 0 else "?"
-        say(f"  texture {row['cluster']:2d}: {row['sites']:7,} sites -> {name}  "
-            + ", ".join(f"{k} {p:.0%}" for k, p in row["top"]))
+        say(
+            f"  texture {row['cluster']:2d}: {row['sites']:7,} sites -> {name}  "
+            + ", ".join(f"{k} {p:.0%}" for k, p in row["top"])
+        )
     return MaterialResult(sites, material_map, features_path, labels_path, point_site)

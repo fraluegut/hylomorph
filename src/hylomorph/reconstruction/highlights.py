@@ -83,8 +83,12 @@ def _grid_size(width: int, height: int, size: int = ANALYSIS_SIZE) -> tuple[int,
     return max(round(width * scale), 8), max(round(height * scale), 8)
 
 
-def surface_mesh(xyz: np.ndarray, say: Callable[[str], None], normals: np.ndarray | None = None,
-                 depth: int = SURFACE_DEPTH):
+def surface_mesh(
+    xyz: np.ndarray,
+    say: Callable[[str], None],
+    normals: np.ndarray | None = None,
+    depth: int = SURFACE_DEPTH,
+):
     """A closed-ish coarse surface of the cloud: (vertices, triangles).
     Uses the cloud's normals (dense stereo gives them, facing the
     cameras); without them they are estimated. Poisson's least supported
@@ -132,14 +136,18 @@ def _cast(scene, view: _View) -> None:
     cam = view.camera
     gw, gh = view.size
     ys, xs = np.mgrid[0:gh, 0:gw]
-    pix = np.stack([(xs.ravel() + 0.5) * cam.width / gw, (ys.ravel() + 0.5) * cam.height / gh], axis=1)
+    pix = np.stack(
+        [(xs.ravel() + 0.5) * cam.width / gw, (ys.ravel() + 0.5) * cam.height / gh], axis=1
+    )
     local = np.asarray(cam.cam_from_img(pix), dtype=np.float64)
     local = np.concatenate([local[:, :2], np.ones((len(local), 1))], axis=1)
     rot = view.pose[:, :3]
     world = local @ rot
     norm = np.linalg.norm(world, axis=1, keepdims=True)
     world /= norm
-    rays = np.concatenate([np.broadcast_to(view.centre, world.shape), world], axis=1).astype(np.float32)
+    rays = np.concatenate([np.broadcast_to(view.centre, world.shape), world], axis=1).astype(
+        np.float32
+    )
     hit = scene.cast_rays(o3d.core.Tensor(rays))
     t = hit["t_hit"].numpy().astype(np.float64)
     ok = np.isfinite(t)
@@ -156,7 +164,10 @@ def _load(path: Path, size: tuple[int, int]) -> np.ndarray:
     from PIL import Image
 
     with Image.open(path) as im:
-        return exposure.to_linear(np.asarray(im.convert("RGB").resize(size, Image.Resampling.BOX), dtype=np.float32) / 255.0)
+        return exposure.to_linear(
+            np.asarray(im.convert("RGB").resize(size, Image.Resampling.BOX), dtype=np.float32)
+            / 255.0
+        )
 
 
 def _neighbours(rec, views: dict[int, _View]) -> dict[int, list[int]]:
@@ -210,20 +221,27 @@ def _sample(view: _View, points: np.ndarray, normals: np.ndarray) -> np.ndarray:
     near = view.depth[np.rint(gy).astype(int), np.rint(gx).astype(int)]
     seen = cam[:, 2] <= near * (1 + DEPTH_TOLERANCE)
     ray = view.centre - points[idx]
-    facing = np.abs((ray * normals[idx]).sum(axis=1)) / np.maximum(np.linalg.norm(ray, axis=1), 1e-12)
+    facing = np.abs((ray * normals[idx]).sum(axis=1)) / np.maximum(
+        np.linalg.norm(ray, axis=1), 1e-12
+    )
     seen &= facing > MIN_FACING
     idx, gx, gy = idx[seen], gx[seen], gy[seen]
     x0, y0 = np.floor(gx).astype(int), np.floor(gy).astype(int)
     x1, y1 = np.minimum(x0 + 1, gw - 1), np.minimum(y0 + 1, gh - 1)
     fx, fy = (gx - x0)[:, None], (gy - y0)[:, None]
     rgb = view.rgb
-    out[idx] = (rgb[y0, x0] * (1 - fx) * (1 - fy) + rgb[y0, x1] * fx * (1 - fy)
-                + rgb[y1, x0] * (1 - fx) * fy + rgb[y1, x1] * fx * fy)
+    out[idx] = (
+        rgb[y0, x0] * (1 - fx) * (1 - fy)
+        + rgb[y0, x1] * fx * (1 - fy)
+        + rgb[y1, x0] * (1 - fx) * fy
+        + rgb[y1, x1] * fx * fy
+    )
     return out
 
 
-def highlight_layer(own: np.ndarray, others: np.ndarray,
-                    shape: tuple[int, int] | None = None) -> tuple[np.ndarray, np.ndarray]:
+def highlight_layer(
+    own: np.ndarray, others: np.ndarray, shape: tuple[int, int] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """From a photo's cells (n, 3) and the same points seen by its
     neighbours (k, n, 3; nan where unseen): the reflection to take away
     (n, 3, linear) and where there is one (n, bool).
@@ -244,7 +262,9 @@ def highlight_layer(own: np.ndarray, others: np.ndarray,
     gain = np.ones(3, dtype=np.float32)
     if valid.sum() >= 50:
         with np.errstate(all="ignore"):
-            gain = np.nanmedian(own[valid] / np.maximum(surface[valid], 1e-4), axis=0).astype(np.float32)
+            gain = np.nanmedian(own[valid] / np.maximum(surface[valid], 1e-4), axis=0).astype(
+                np.float32
+            )
         gain = np.clip(np.nan_to_num(gain, nan=1.0), 0.25, 4.0)
     surface = np.where(valid[:, None], surface * gain, np.nan)
     lit = _luminance(own)
@@ -264,12 +284,17 @@ def highlight_layer(own: np.ndarray, others: np.ndarray,
     # weighed by a blurred mask, so no edge of the mask shows in the photo.
     # Hysteresis: the faint tail of a sheen, touching a clear one, goes too.
     h, w = shape
-    faint = valid & (excess > MIN_EXCESS * FAINT_SHARE) & (ratio > 1 + (MIN_RATIO - 1) * FAINT_SHARE)
+    faint = (
+        valid & (excess > MIN_EXCESS * FAINT_SHARE) & (ratio > 1 + (MIN_RATIO - 1) * FAINT_SHARE)
+    )
     labels, _ = label(faint.reshape(h, w) | mask.reshape(h, w))
     keep = np.unique(labels.ravel()[mask])
     region = np.isin(labels, keep[keep > 0])
-    weight = np.clip(gaussian_filter(maximum_filter(region.astype(np.float32), size=5),
-                                     SOFT_SIGMA) * 1.5, 0.0, 1.0)
+    weight = np.clip(
+        gaussian_filter(maximum_filter(region.astype(np.float32), size=5), SOFT_SIGMA) * 1.5,
+        0.0,
+        1.0,
+    )
     have = gaussian_filter(valid.reshape(h, w).astype(np.float32), 1.0)
     smooth = np.stack([gaussian_filter(diff[:, c].reshape(h, w), 1.0) for c in range(3)], axis=-1)
     smooth /= np.maximum(have, 1e-3)[..., None]
@@ -295,7 +320,6 @@ def remove_highlights(
     import pycolmap
     from PIL import Image
 
-
     say = progress or (lambda _m: None)
     start = time.monotonic()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -312,9 +336,14 @@ def remove_highlights(
         if not image.has_pose or not (image_dir / image.name).is_file():
             continue
         cam = image.camera
-        views[image_id] = _View(image.name, image, cam, image.cam_from_world().matrix(),
-                                np.asarray(image.projection_center(), dtype=np.float64),
-                                _grid_size(cam.width, cam.height))
+        views[image_id] = _View(
+            image.name,
+            image,
+            cam,
+            image.cam_from_world().matrix(),
+            np.asarray(image.projection_center(), dtype=np.float64),
+            _grid_size(cam.width, cam.height),
+        )
     if not views:
         raise ValueError("None of the aligned photos was found in " + str(image_dir))
     gains = exposure.photo_gains([v.image for v in views.values()], image_dir, say)
@@ -324,7 +353,9 @@ def remove_highlights(
         if k % 10 == 1:
             say(f"Where each photo sees the surface: {k}/{len(views)} photos")
         _cast(scene, view)
-        view.rgb = _load(image_dir / view.name, view.size) / gains[view.image.image_id].astype(np.float32)
+        view.rgb = _load(image_dir / view.name, view.size) / gains[view.image.image_id].astype(
+            np.float32
+        )
     neighbours = _neighbours(rec, views)
 
     result = HighlightResult(output_dir, 0)
@@ -332,9 +363,14 @@ def remove_highlights(
     for k, image_id in enumerate(todo, start=1):
         check(cancel_token)
         view = views[image_id]
-        say(f"Taking the reflections out: {k}/{len(todo)} photos ({time.monotonic() - start:.0f}s elapsed)")
-        others = np.stack([_sample(views[n], view.points, view.normals) for n in neighbours[image_id]]) \
-            if neighbours[image_id] else np.full((0, len(view.points), 3), np.nan, np.float32)
+        say(
+            f"Taking the reflections out: {k}/{len(todo)} photos ({time.monotonic() - start:.0f}s elapsed)"
+        )
+        others = (
+            np.stack([_sample(views[n], view.points, view.normals) for n in neighbours[image_id]])
+            if neighbours[image_id]
+            else np.full((0, len(view.points), 3), np.nan, np.float32)
+        )
         own = view.rgb.reshape(-1, 3)
         layer, mask = highlight_layer(own, others, (view.size[1], view.size[0]))
         gw, gh = view.size
@@ -346,8 +382,13 @@ def remove_highlights(
             exif = im.info.get("exif")
             full = exposure.to_linear(np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0)
         h, w = full.shape[:2]
-        up = np.stack([np.asarray(Image.fromarray(soft[..., c]).resize((w, h), Image.Resampling.BILINEAR))
-                       for c in range(3)], axis=-1)
+        up = np.stack(
+            [
+                np.asarray(Image.fromarray(soft[..., c]).resize((w, h), Image.Resampling.BILINEAR))
+                for c in range(3)
+            ],
+            axis=-1,
+        )
         cleaned = (exposure.to_srgb(full - up) * 255.0 + 0.5).astype(np.uint8)
         target = output_dir / view.name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -356,14 +397,27 @@ def remove_highlights(
             save["exif"] = exif
         Image.fromarray(cleaned).save(target, **save)
         strength = np.clip(_luminance(soft) / 0.25, 0, 1)
-        Image.fromarray((strength * 255).astype(np.uint8)).save(output_dir / "masks" / (Path(view.name).stem + ".png"))
+        Image.fromarray((strength * 255).astype(np.uint8)).save(
+            output_dir / "masks" / (Path(view.name).stem + ".png")
+        )
         result.photos += 1
 
     result.seconds = time.monotonic() - start
-    (output_dir / MANIFEST).write_text(json.dumps({
-        "model_dir": str(model_dir), "image_dir": str(image_dir), "photos": result.photos,
-        "coverage": result.coverage, "seconds": result.seconds,
-    }, indent=2), encoding="utf-8")
-    say(f"Reflections taken out of {result.photos} photos "
-        f"(mean {100 * np.mean(list(result.coverage.values()) or [0]):.1f}% of each) in {result.seconds:.0f}s.")
+    (output_dir / MANIFEST).write_text(
+        json.dumps(
+            {
+                "model_dir": str(model_dir),
+                "image_dir": str(image_dir),
+                "photos": result.photos,
+                "coverage": result.coverage,
+                "seconds": result.seconds,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    say(
+        f"Reflections taken out of {result.photos} photos "
+        f"(mean {100 * np.mean(list(result.coverage.values()) or [0]):.1f}% of each) in {result.seconds:.0f}s."
+    )
     return result

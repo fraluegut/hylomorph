@@ -84,9 +84,23 @@ KINDS = {
 }
 #: Kinds always counted as in use (listed in the project, or caches it needs).
 ALWAYS_IN_USE = {"Photos (originals)", "Photo copies", "Photos staged for COLMAP", "Project files"}
-ORDER = ("Photos (originals)", "Photo copies", "Photos staged for COLMAP", "Alignments", "Dense clouds", "Models",
-         "Textures", "Gaussian splats", "DEM and orthomosaic", "Masks", "Materials and elements",
-         "Enhancement comparisons", "Exports", "Other products", "Project files")
+ORDER = (
+    "Photos (originals)",
+    "Photo copies",
+    "Photos staged for COLMAP",
+    "Alignments",
+    "Dense clouds",
+    "Models",
+    "Textures",
+    "Gaussian splats",
+    "DEM and orthomosaic",
+    "Masks",
+    "Materials and elements",
+    "Enhancement comparisons",
+    "Exports",
+    "Other products",
+    "Project files",
+)
 
 
 def kind_of(relative: Path) -> str:
@@ -95,9 +109,12 @@ def kind_of(relative: Path) -> str:
         return "Project files"
     if parts[0] == "sparse":
         return "Dense clouds" if any(p.startswith("dense") for p in parts[1:-1]) else "Alignments"
-    return KINDS.get(parts[0], "Project files" if len(parts) == 1 or parts[0] in ("logs", "cache", "database",
-                                                                                     "cameras", "simulations")
-                     else "Other products")
+    return KINDS.get(
+        parts[0],
+        "Project files"
+        if len(parts) == 1 or parts[0] in ("logs", "cache", "database", "cameras", "simulations")
+        else "Other products",
+    )
 
 
 def _version_of(path: Path, root: Path) -> Path | None:
@@ -129,8 +146,11 @@ def referenced_paths(project) -> list[Path]:
             for v in vars(value).values():
                 visit(v)
 
-    for chunk in getattr(project, "chunks", {}).values() if isinstance(getattr(project, "chunks", None), dict) \
-            else getattr(project, "chunks", []):
+    for chunk in (
+        getattr(project, "chunks", {}).values()
+        if isinstance(getattr(project, "chunks", None), dict)
+        else getattr(project, "chunks", [])
+    ):
         visit(chunk)
     return found
 
@@ -149,8 +169,12 @@ class DiskUsage:
         self.total += size
 
 
-def measure_disk(data_dir: Path | None, photos: list[Path], referenced: list[Path],
-                 cancelled: Callable[[], bool] = lambda: False) -> DiskUsage:
+def measure_disk(
+    data_dir: Path | None,
+    photos: list[Path],
+    referenced: list[Path],
+    cancelled: Callable[[], bool] = lambda: False,
+) -> DiskUsage:
     """What a project takes on disk, by kind, in use or earlier versions."""
     started = time.monotonic()
     usage = DiskUsage(root=str(data_dir or ""))
@@ -237,10 +261,21 @@ def read_gpu() -> GpuSample | None:
     if exe is None:
         return None
     try:
-        out = subprocess.run(
-            [exe, "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
-             "--format=csv,noheader,nounits"], capture_output=True, timeout=4, check=False,
-        ).stdout.decode("utf-8", "replace").strip().splitlines()
+        out = (
+            subprocess.run(
+                [
+                    exe,
+                    "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                timeout=4,
+                check=False,
+            )
+            .stdout.decode("utf-8", "replace")
+            .strip()
+            .splitlines()
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     if not out:
@@ -255,8 +290,14 @@ def read_gpu() -> GpuSample | None:
 
     if len(fields) < 4:
         return None
-    return GpuSample(fields[0], num(fields[1]) or 0.0, num(fields[2]) or 0.0, num(fields[3]) or 0.0,
-                     num(fields[4]) if len(fields) > 4 else None, num(fields[5]) if len(fields) > 5 else None)
+    return GpuSample(
+        fields[0],
+        num(fields[1]) or 0.0,
+        num(fields[2]) or 0.0,
+        num(fields[3]) or 0.0,
+        num(fields[4]) if len(fields) > 4 else None,
+        num(fields[5]) if len(fields) > 5 else None,
+    )
 
 
 class Sparkline(QWidget):
@@ -282,7 +323,10 @@ class Sparkline(QWidget):
             return
         step = rect.width() / (HISTORY - 1)
         x0 = rect.right() - step * (len(self.values) - 1)
-        points = [QPointF(x0 + i * step, rect.bottom() - v / 100 * rect.height()) for i, v in enumerate(self.values)]
+        points = [
+            QPointF(x0 + i * step, rect.bottom() - v / 100 * rect.height())
+            for i, v in enumerate(self.values)
+        ]
         path = QPainterPath(QPointF(points[0].x(), rect.bottom()))
         for p in points:
             path.lineTo(p)
@@ -330,9 +374,14 @@ class ResourcesPanel(QWidget):
         grid = QGridLayout(now)
         grid.setColumnStretch(1, 1)
         self.rows: dict[str, tuple[QLabel, Sparkline]] = {}
-        for r, (key, title, colour) in enumerate((
-                ("cpu", "Processor", COLORS["accent"]), ("ram", "Memory", "#7FA7E0"),
-                ("gpu", "GPU", "#76B947"), ("vram", "GPU memory", "#C9A227"))):
+        for r, (key, title, colour) in enumerate(
+            (
+                ("cpu", "Processor", COLORS["accent"]),
+                ("ram", "Memory", "#7FA7E0"),
+                ("gpu", "GPU", "#76B947"),
+                ("vram", "GPU memory", "#C9A227"),
+            )
+        ):
             name = QLabel(f"<b>{title}</b>")
             text = QLabel("…")
             text.setWordWrap(True)
@@ -453,22 +502,33 @@ class ResourcesPanel(QWidget):
         line.push(system)
         vm = ps.virtual_memory()
         text, line = self.rows["ram"]
-        text.setText(f"{format_bytes(vm.total - vm.available)} of {format_bytes(vm.total)} · "
-                     f"Hylomorph {format_bytes(rss)}")
+        text.setText(
+            f"{format_bytes(vm.total - vm.available)} of {format_bytes(vm.total)} · "
+            f"Hylomorph {format_bytes(rss)}"
+        )
         line.push(vm.percent)
         gpu = self._gpu
         if gpu is None:
             for key in ("gpu", "vram"):
-                self.rows[key][0].setText("no NVIDIA GPU found (nvidia-smi)" if _nvidia_smi() is None else "…")
+                self.rows[key][0].setText(
+                    "no NVIDIA GPU found (nvidia-smi)" if _nvidia_smi() is None else "…"
+                )
         else:
-            extra = "".join(f" · {v}" for v in (
-                f"{gpu.temperature:.0f} °C" if gpu.temperature is not None else "",
-                f"{gpu.power_w:.0f} W" if gpu.power_w is not None else "") if v)
+            extra = "".join(
+                f" · {v}"
+                for v in (
+                    f"{gpu.temperature:.0f} °C" if gpu.temperature is not None else "",
+                    f"{gpu.power_w:.0f} W" if gpu.power_w is not None else "",
+                )
+                if v
+            )
             text, line = self.rows["gpu"]
             text.setText(f"{gpu.load:.0f}% · {gpu.name}{extra}")
             line.push(gpu.load)
             text, line = self.rows["vram"]
-            text.setText(f"{format_bytes(gpu.used_mb * 2**20)} of {format_bytes(gpu.total_mb * 2**20)}")
+            text.setText(
+                f"{format_bytes(gpu.used_mb * 2**20)} of {format_bytes(gpu.total_mb * 2**20)}"
+            )
             line.push(100 * gpu.used_mb / gpu.total_mb if gpu.total_mb else 0)
         self._show_memory()
 
@@ -481,7 +541,8 @@ class ResourcesPanel(QWidget):
         total = sum(size for _n, size in items)
         self.memory_label.setText(
             "<br>".join(f"{name}: <b>{format_bytes(size)}</b>" for name, size in items)
-            + (f"<br><small>{format_bytes(total)} in all</small>" if len(items) > 1 else ""))
+            + (f"<br><small>{format_bytes(total)} in all</small>" if len(items) > 1 else "")
+        )
 
     # -- disk
 
@@ -495,7 +556,9 @@ class ResourcesPanel(QWidget):
         self.disk_summary.setText("Measuring…")
 
         def work() -> None:
-            usage = measure_disk(data_dir, photos, referenced, cancelled=lambda: job != self._disk_job)
+            usage = measure_disk(
+                data_dir, photos, referenced, cancelled=lambda: job != self._disk_job
+            )
             if job == self._disk_job:
                 self.disk_measured.emit(usage)
 
@@ -538,8 +601,10 @@ class ResourcesPanel(QWidget):
         free = f" · {format_bytes(usage.free)} free on the drive" if usage.free is not None else ""
         note = ""
         if earlier_total > 0.2 * max(usage.total, 1):
-            note = (f"<br><small>{format_bytes(earlier_total)} are earlier versions (kept so Edit &gt; Undo can "
-                    "go back to them).</small>")
+            note = (
+                f"<br><small>{format_bytes(earlier_total)} are earlier versions (kept so Edit &gt; Undo can "
+                "go back to them).</small>"
+            )
         self.disk_summary.setText(f"<b>{format_bytes(usage.total)}</b> in all{free}{note}")
 
     def _open_folder(self) -> None:

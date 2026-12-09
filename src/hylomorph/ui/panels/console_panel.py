@@ -48,7 +48,9 @@ class ConsolePanel(QWidget):
 
         self.native_box = QCheckBox("Show COLMAP / Open3D output")
         self.native_box.setChecked(True)
-        self.native_box.setToolTip("Every line the reconstruction libraries print, as in the terminal")
+        self.native_box.setToolTip(
+            "Every line the reconstruction libraries print, as in the terminal"
+        )
         clear_button = QPushButton("Clear")
         clear_button.clicked.connect(self.text.clear)
         save_button = QPushButton("Save log…")
@@ -68,7 +70,9 @@ class ConsolePanel(QWidget):
         layout.addWidget(self.text)
 
         self.handler = QtLogHandler(self)
-        self.handler.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s  %(message)s", "%H:%M:%S"))
+        self.handler.setFormatter(
+            logging.Formatter("%(asctime)s  %(levelname)-7s  %(message)s", "%H:%M:%S")
+        )
         self._file: TextIO | None = None
         self._queued.connect(self._append)
 
@@ -94,7 +98,9 @@ class ConsolePanel(QWidget):
             self._file = path.open("a", encoding="utf-8")
         except OSError as exc:
             self._file = None
-            self.append_line(f"{time.strftime('%H:%M:%S')}  WARNING  Could not write log file {path}: {exc}")
+            self.append_line(
+                f"{time.strftime('%H:%M:%S')}  WARNING  Could not write log file {path}: {exc}"
+            )
 
     def stop_file(self) -> None:
         if self._file is not None:
@@ -125,7 +131,9 @@ class ConsolePanel(QWidget):
             bar.setValue(bar.maximum())
 
     def _save_log(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Log", "hylomorph.log", "Log files (*.log *.txt)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Log", "hylomorph.log", "Log files (*.log *.txt)"
+        )
         if path:
             Path(path).write_text(self.text.toPlainText() + "\n", encoding="utf-8")
 

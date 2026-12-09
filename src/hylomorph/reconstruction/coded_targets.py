@@ -61,13 +61,21 @@ def detect(
         if grey is None:
             continue
         scale = min(1.0, MAX_DETECT_SIZE / max(grey.shape))
-        img = cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else grey
+        img = (
+            cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            if scale < 1
+            else grey
+        )
         corners, ids, _rejected = detector.detectMarkers(img)
         if ids is not None:
             for tag, c in zip(ids.reshape(-1).tolist(), corners, strict=True):
-                found.setdefault(int(tag), {})[image_id] = c.reshape(4, 2).astype(np.float64) / scale
+                found.setdefault(int(tag), {})[image_id] = (
+                    c.reshape(4, 2).astype(np.float64) / scale
+                )
         if k % 10 == 0 or k == len(photos):
-            say(f"Looking for {dictionary} targets: {k}/{len(photos)} photos, {len(found)} target(s)…")
+            say(
+                f"Looking for {dictionary} targets: {k}/{len(photos)} photos, {len(found)} target(s)…"
+            )
     return found
 
 
@@ -94,7 +102,9 @@ def to_markers(detections: Detections, markers: list[dict]) -> tuple[list[dict],
             added += 1
         else:
             updated += 1
-        marker.projections = {image_id: c.mean(axis=0).tolist() for image_id, c in per_image.items()}
+        marker.projections = {
+            image_id: c.mean(axis=0).tolist() for image_id, c in per_image.items()
+        }
     return [m.to_json() for m in existing.values()], added, updated
 
 
@@ -119,8 +129,12 @@ def scale_from_corners(corners: dict[int, np.ndarray], size_m: float) -> TargetS
     est = np.array(estimates)
     med = np.median(est)
     good = est[np.abs(est - med) < 0.2 * med]  # an edge off by 20 %: a bad corner
-    return TargetScale(float(good.mean()), float(good.std() / good.mean()) if len(good) > 1 else 0.0,
-                       len(good), len(corners))
+    return TargetScale(
+        float(good.mean()),
+        float(good.std() / good.mean()) if len(good) > 1 else 0.0,
+        len(good),
+        len(corners),
+    )
 
 
 def triangulate_corners(chunk, model_dir: Path, detections: Detections) -> dict[int, np.ndarray]:
@@ -134,8 +148,13 @@ def triangulate_corners(chunk, model_dir: Path, detections: Detections) -> dict[
             continue
         pts = []
         for corner in range(4):
-            point, _err = cams.locate(Marker(id="c", label="c",
-                                             projections={i: c[corner].tolist() for i, c in per_image.items()}))
+            point, _err = cams.locate(
+                Marker(
+                    id="c",
+                    label="c",
+                    projections={i: c[corner].tolist() for i, c in per_image.items()},
+                )
+            )
             pts.append(point if point is not None else np.full(3, np.nan))
         out[tag] = np.array(pts)
     return out
@@ -149,8 +168,15 @@ def render_tag(tag: int, dictionary: str = "AprilTag 36h11", size_px: int = 200)
     return np.pad(img, size_px // 8, constant_values=255)
 
 
-def detect_and_scale(chunk, photos: dict[str, Path], dictionary: str, size_m: float, model_dir: Path | None,
-                     progress=None, cancel_token: CancelToken | None = None):
+def detect_and_scale(
+    chunk,
+    photos: dict[str, Path],
+    dictionary: str,
+    size_m: float,
+    model_dir: Path | None,
+    progress=None,
+    cancel_token: CancelToken | None = None,
+):
     """Detection, and the scale from the targets' size when the chunk is
     aligned and a size is given: (detections, TargetScale or None)."""
     found = detect(photos, dictionary, progress, cancel_token)

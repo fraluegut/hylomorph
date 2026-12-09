@@ -61,7 +61,7 @@ def read_visibility(path: Path) -> list[np.ndarray]:
     pos = 0
     for _ in range(count):
         n = values[pos]
-        out.append(np.asarray(values[pos + 1:pos + 1 + n], dtype=np.int64))
+        out.append(np.asarray(values[pos + 1 : pos + 1 + n], dtype=np.int64))
         pos += 1 + n
     return out
 
@@ -72,7 +72,9 @@ def dense_cameras(dense_dir: Path) -> np.ndarray:
     import pycolmap
 
     rec = pycolmap.Reconstruction(Path(dense_dir) / "sparse")
-    return np.array([rec.images[i].projection_center() for i in sorted(rec.images)], dtype=np.float64)
+    return np.array(
+        [rec.images[i].projection_center() for i in sorted(rec.images)], dtype=np.float64
+    )
 
 
 def _thin(xyz: np.ndarray, limit: int) -> np.ndarray:
@@ -122,7 +124,9 @@ def visibility_surface(
     allp = np.vstack([pts, cameras]) if len(cameras) else pts
     lo, hi = allp.min(axis=0), allp.max(axis=0)
     centre, half = (lo + hi) / 2, (hi - lo).max() * 1.5 + sigma
-    corners = centre + half * np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+    corners = centre + half * np.array(
+        [[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float
+    )
     verts = np.vstack([pts, corners])
     started = time.monotonic()
     say(f"Tetrahedralizing {n:,} points (Delaunay)…")
@@ -142,7 +146,9 @@ def visibility_surface(
         ci.extend(v.tolist())
     pi, ci = np.asarray(pi, np.int64), np.asarray(ci, np.int64)
     if not len(pi):
-        raise ValueError("The dense cloud has no visibility (fused.ply.vis): rebuild the dense cloud")
+        raise ValueError(
+            "The dense cloud has no visibility (fused.ply.vis): rebuild the dense cloud"
+        )
     d = pts[pi] - cameras[ci]
     length = np.linalg.norm(d, axis=1)
     d /= np.maximum(length, 1e-12)[:, None]
@@ -208,12 +214,19 @@ def visibility_surface(
     empty[reachable] = True
     empty = empty[:m]
     check(cancel_token)
-    say(f"Cut: {int((~empty).sum()):,} of {m:,} tetrahedra full ({time.monotonic() - started:.0f}s).")
+    say(
+        f"Cut: {int((~empty).sum()):,} of {m:,} tetrahedra full ({time.monotonic() - started:.0f}s)."
+    )
     if debug is not None:
         front = tri.find_simplex(pts[pi] - d * sigma)
         back = tri.find_simplex(pts[pi] + d * (0.5 * BEHIND * sigma))
-        debug.update(front_empty=float(empty[front[front >= 0]].mean()), back_full=float((~empty[back[back >= 0]]).mean()),
-                     sigma=sigma, rays=len(pi), crossings=len(ray_a))
+        debug.update(
+            front_empty=float(empty[front[front >= 0]].mean()),
+            back_full=float((~empty[back[back >= 0]]).mean()),
+            sigma=sigma,
+            rays=len(pi),
+            crossings=len(ray_a),
+        )
 
     # -- surface: faces between full and empty tetrahedra (or the hull)
     full_idx = np.flatnonzero(~empty)
@@ -234,7 +247,9 @@ def visibility_surface(
     faces = faces[(faces < n).all(axis=1)]  # not on the far box
     if not len(faces):
         raise ValueError("The graph cut found no surface")
-    mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(verts[:n]), o3d.utility.Vector3iVector(faces))
+    mesh = o3d.geometry.TriangleMesh(
+        o3d.utility.Vector3dVector(verts[:n]), o3d.utility.Vector3iVector(faces)
+    )
     if rgb is not None and len(rgb):
         mesh.vertex_colors = o3d.utility.Vector3dVector(np.asarray(rgb, np.float64)[keep] / 255.0)
     mesh.remove_unreferenced_vertices()
@@ -251,7 +266,9 @@ def visibility_surface(
     return mesh
 
 
-def visibility_for(cloud_xyz: np.ndarray, fused_xyz: np.ndarray, fused_vis: list[np.ndarray]) -> list[np.ndarray]:
+def visibility_for(
+    cloud_xyz: np.ndarray, fused_xyz: np.ndarray, fused_vis: list[np.ndarray]
+) -> list[np.ndarray]:
     """Visibility of each point of a (cleaned, cropped) cloud, from the
     fused cloud it came from: the nearest fused point's."""
     from scipy.spatial import cKDTree

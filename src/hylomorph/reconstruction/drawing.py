@@ -134,8 +134,9 @@ def _pixel_centres(meta: dict, h: int, w: int) -> tuple[np.ndarray, np.ndarray]:
     return meta["x0"] + (np.arange(w) + 0.5) * res, meta["y0"] - (np.arange(h) + 0.5) * res
 
 
-def raycast_depth(mesh_path: Path, meta: dict, shape: tuple[int, int],
-                  cancel_token: CancelToken | None = None) -> tuple[np.ndarray, np.ndarray]:
+def raycast_depth(
+    mesh_path: Path, meta: dict, shape: tuple[int, int], cancel_token: CancelToken | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """Depth (h, w; NaN where no surface) and unit normals (h, w, 3,
     facing the viewer) of the model, one ray per pixel along the view."""
     import open3d as o3d
@@ -153,7 +154,9 @@ def raycast_depth(mesh_path: Path, meta: dict, shape: tuple[int, int],
     v[:, 2] -= np.median(v[:, 2])  # depth is relative: keep float32 precise
     top = float(v[:, 2].max()) + 1.0
     scene = o3d.t.geometry.RaycastingScene()
-    scene.add_triangles(o3d.core.Tensor(v.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32)))
+    scene.add_triangles(
+        o3d.core.Tensor(v.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32))
+    )
     # Smooth vertex normals (area weighted), interpolated across each
     # triangle: the surface's shape, not its facets.
     face_n = np.cross(v[faces[:, 1]] - v[faces[:, 0]], v[faces[:, 2]] - v[faces[:, 0]])
@@ -171,8 +174,17 @@ def raycast_depth(mesh_path: Path, meta: dict, shape: tuple[int, int],
         r1 = min(h, r0 + rows_per)
         yy = np.repeat((ys[r0:r1] - local[1]).astype(np.float32), w)
         xx = np.tile(gx, r1 - r0)
-        rays = np.stack([xx, yy, np.full_like(xx, top), np.zeros_like(xx), np.zeros_like(xx),
-                         np.full_like(xx, -1.0)], axis=1)
+        rays = np.stack(
+            [
+                xx,
+                yy,
+                np.full_like(xx, top),
+                np.zeros_like(xx),
+                np.zeros_like(xx),
+                np.full_like(xx, -1.0),
+            ],
+            axis=1,
+        )
         hit = scene.cast_rays(o3d.core.Tensor(rays))
         t = hit["t_hit"].numpy()
         ids = hit["primitive_ids"].numpy().astype(np.int64)
@@ -180,8 +192,11 @@ def raycast_depth(mesh_path: Path, meta: dict, shape: tuple[int, int],
         ok = np.isfinite(t)
         d = np.where(ok, top - t, np.nan).reshape(r1 - r0, w)
         tri = faces[np.where(ok, ids, 0)]
-        n = (vertex_n[tri[:, 0]] * (1 - uv[:, :1] - uv[:, 1:]) + vertex_n[tri[:, 1]] * uv[:, :1]
-             + vertex_n[tri[:, 2]] * uv[:, 1:])
+        n = (
+            vertex_n[tri[:, 0]] * (1 - uv[:, :1] - uv[:, 1:])
+            + vertex_n[tri[:, 1]] * uv[:, :1]
+            + vertex_n[tri[:, 2]] * uv[:, 1:]
+        )
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
         n = np.where((n[:, 2] < 0)[:, None], -n, n)  # facing the viewer
         n[~ok] = (0, 0, 1)
@@ -214,8 +229,12 @@ def splat_depth(points: np.ndarray, meta: dict, shape: tuple[int, int]) -> np.nd
     return np.where(np.isfinite(depth), depth, np.nan).astype(np.float32)
 
 
-def ortho_depth(ortho_dir: Path, mesh_path: Path | None = None, points: np.ndarray | None = None,
-                cancel_token: CancelToken | None = None):
+def ortho_depth(
+    ortho_dir: Path,
+    mesh_path: Path | None = None,
+    points: np.ndarray | None = None,
+    cancel_token: CancelToken | None = None,
+):
     """(depth (h, w) float32 with NaN where none, normals (h, w, 3) or
     None, image (h, w, 3 or 4) uint8, ortho.json, source) of an
     orthomosaic: from the model, else the points, else its surface."""
@@ -263,14 +282,24 @@ def fill_small_holes(depth: np.ndarray, normal: np.ndarray | None, max_px: int =
     # A frayed edge (gaps reaching in from outside) is closed first.
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * CLOSE_PX + 1, 2 * CLOSE_PX + 1))
     closed = cv2.morphologyEx(valid.astype(np.uint8), cv2.MORPH_CLOSE, kernel) > 0
-    count, labels, stats, _ = cv2.connectedComponentsWithStats((~closed).astype(np.uint8), connectivity=4)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        (~closed).astype(np.uint8), connectivity=4
+    )
     h, w = depth.shape
-    x, y, bw, bh, area = (stats[:, k] for k in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH,
-                                                cv2.CC_STAT_HEIGHT, cv2.CC_STAT_AREA))
+    x, y, bw, bh, area = (
+        stats[:, k]
+        for k in (
+            cv2.CC_STAT_LEFT,
+            cv2.CC_STAT_TOP,
+            cv2.CC_STAT_WIDTH,
+            cv2.CC_STAT_HEIGHT,
+            cv2.CC_STAT_AREA,
+        )
+    )
     touches = (x == 0) | (y == 0) | (x + bw == w) | (y + bh == h)
     compact = np.zeros(count, bool)
     for k in np.flatnonzero((area > max_px) & ~touches):
-        hole = (labels[y[k]:y[k] + bh[k], x[k]:x[k] + bw[k]] == k).astype(np.uint8)
+        hole = (labels[y[k] : y[k] + bh[k], x[k] : x[k] + bw[k]] == k).astype(np.uint8)
         contours, _ = cv2.findContours(hole, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
         perimeter = sum(cv2.arcLength(c, True) for c in contours)
         compact[k] = 4 * np.pi * area[k] / max(perimeter, 1.0) ** 2 > HOLE_COMPACTNESS
@@ -303,7 +332,9 @@ def _smooth(depth: np.ndarray, sigma: float) -> tuple[np.ndarray, np.ndarray]:
 def normals(depth: np.ndarray, resolution: float) -> np.ndarray:
     """(h, w, 3) unit normals of the depth surface (x right, y up, z
     towards the viewer); holes get (0, 0, 1)."""
-    z = np.where(np.isfinite(depth), depth, np.nanmedian(depth) if np.isfinite(depth).any() else 0.0)
+    z = np.where(
+        np.isfinite(depth), depth, np.nanmedian(depth) if np.isfinite(depth).any() else 0.0
+    )
     dzdx = np.gradient(z, axis=1) / resolution
     dzdy = -np.gradient(z, axis=0) / resolution  # rows go down, y goes up
     n = np.dstack([-dzdx, -dzdy, np.ones_like(z)])
@@ -312,7 +343,9 @@ def normals(depth: np.ndarray, resolution: float) -> np.ndarray:
     return n.astype(np.float32)
 
 
-def _canny(field: np.ndarray, low: float, high: float, scale: float, peaks: bool = False) -> np.ndarray:
+def _canny(
+    field: np.ndarray, low: float, high: float, scale: float, peaks: bool = False
+) -> np.ndarray:
     """Canny on a float field with its own Sobel gradients (per pixel,
     in the field's units), thresholds in the same units. `peaks`: only
     the gradient above its surroundings' counts (no lines along a
@@ -334,7 +367,9 @@ def _canny(field: np.ndarray, low: float, high: float, scale: float, peaks: bool
 def _drop_short(mask: np.ndarray, min_px: int) -> np.ndarray:
     import cv2
 
-    _count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    _count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        mask.astype(np.uint8), connectivity=8
+    )
     span = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
     keep = (stats[:, cv2.CC_STAT_AREA] >= min_px) & (span >= MIN_LINE_SPAN_PX)
     keep[0] = False
@@ -346,13 +381,17 @@ def smooth_normals(normal: np.ndarray, valid: np.ndarray, sigma: float) -> np.nd
     of a photogrammetric mesh would each make a crease)."""
     from scipy import ndimage
 
-    out = np.dstack([ndimage.gaussian_filter(np.where(valid, normal[..., k], 0), sigma) for k in range(3)])
+    out = np.dstack(
+        [ndimage.gaussian_filter(np.where(valid, normal[..., k], 0), sigma) for k in range(3)]
+    )
     out /= np.maximum(np.linalg.norm(out, axis=2, keepdims=True), 1e-6)
     out[~valid] = (0, 0, 1)
     return out.astype(np.float32)
 
 
-def depth_lines(depth: np.ndarray, resolution: float, normal: np.ndarray | None = None) -> dict[str, np.ndarray]:
+def depth_lines(
+    depth: np.ndarray, resolution: float, normal: np.ndarray | None = None
+) -> dict[str, np.ndarray]:
     """Thin (one pixel) masks: outline, steps and creases. `normal`: the
     surface's own (else from the depth)."""
     import cv2
@@ -410,19 +449,30 @@ def clean_shadow(cast: np.ndarray, min_px: int = MIN_SHADOW_PX) -> np.ndarray:
 
     out = cast.copy()
     for value in (True, False):
-        _count, labels, stats, _ = cv2.connectedComponentsWithStats((out == value).astype(np.uint8), connectivity=4)
+        _count, labels, stats, _ = cv2.connectedComponentsWithStats(
+            (out == value).astype(np.uint8), connectivity=4
+        )
         small = stats[:, cv2.CC_STAT_AREA] < min_px
         small[0] = False
         out[small[labels] & (out == value)] = not value
     return out
 
 
-def shade(depth: np.ndarray, resolution: float, light: str = "upper left", cast: np.ndarray | None = None,
-          normal: np.ndarray | None = None) -> np.ndarray:
+def shade(
+    depth: np.ndarray,
+    resolution: float,
+    light: str = "upper left",
+    cast: np.ndarray | None = None,
+    normal: np.ndarray | None = None,
+) -> np.ndarray:
     """Wash (h, w) in 0–1 (1 = paper): faces turned from the light darken
     with the angle, cast shadows darker."""
     smooth, valid = _smooth(depth, SHADE_SMOOTH_PX)
-    n = normals(smooth, resolution) if normal is None else smooth_normals(normal, valid, SHADE_SMOOTH_PX)
+    n = (
+        normals(smooth, resolution)
+        if normal is None
+        else smooth_normals(normal, valid, SHADE_SMOOTH_PX)
+    )
     to_light = np.array([-1.0 if light == "upper left" else 1.0, 1.0, 1.0]) / np.sqrt(3.0)
     facing = n @ to_light
     front = 1 / np.sqrt(3.0)  # a surface facing the viewer
@@ -460,14 +510,18 @@ def confirm(mask: np.ndarray, support: np.ndarray, short_only: bool) -> np.ndarr
     import cv2
 
     near = cv2.dilate(support.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        mask.astype(np.uint8), connectivity=8
+    )
     if count <= 1:
         return mask
     on = np.bincount(labels[mask], weights=near[mask], minlength=count)
     share = on / np.maximum(stats[:, cv2.CC_STAT_AREA], 1)
     keep = share >= CONFIRM_SHARE
     if short_only:
-        keep |= np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= CONFIRM_SPAN_PX
+        keep |= (
+            np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= CONFIRM_SPAN_PX
+        )
     keep[0] = False
     return keep[labels]
 
@@ -500,9 +554,14 @@ def make_drawing(
     started = time.monotonic()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    say("Reading the orthomosaic; depth from the " + ("model" if mesh_path else "points" if points is not None
-                                                       else "orthomosaic's surface") + "…")
-    depth, normal, image, meta, source = ortho_depth(Path(ortho_dir), mesh_path, points, cancel_token)
+    say(
+        "Reading the orthomosaic; depth from the "
+        + ("model" if mesh_path else "points" if points is not None else "orthomosaic's surface")
+        + "…"
+    )
+    depth, normal, image, meta, source = ortho_depth(
+        Path(ortho_dir), mesh_path, points, cancel_token
+    )
     if not np.isfinite(depth).any():
         raise ValueError("The orthomosaic has no surface to draw")
     resolution = float(meta["resolution"])
@@ -533,7 +592,11 @@ def make_drawing(
             lines["creases"] = confirm(lines["creases"], surface > 0.3, short_only=False)
             lines["steps"] = confirm(lines["steps"], surface > 0.3, short_only=True)
             lines["outline"] = confirm(lines["outline"], surface > 0.3, short_only=True)
-        widths = {"outline": settings.outline_px, "steps": settings.step_px, "creases": settings.crease_px}
+        widths = {
+            "outline": settings.outline_px,
+            "steps": settings.step_px,
+            "creases": settings.crease_px,
+        }
         for name, mask in lines.items():
             counts[name] = int(mask.sum())
             geometry |= _thicken(mask, widths[name])
@@ -544,8 +607,9 @@ def make_drawing(
     tone = np.ones((h, w), np.float32)
     if settings.shadows:
         say("Shadows: the 45° light…")
-        cast = clean_shadow(cast_shadow(depth, resolution, settings.light),
-                            min(MIN_SHADOW_PX, int(h * w * 5e-5)))
+        cast = clean_shadow(
+            cast_shadow(depth, resolution, settings.light), min(MIN_SHADOW_PX, int(h * w * 5e-5))
+        )
         counts["shadow"] = int(cast.sum())
         tone = shade(depth, resolution, settings.light, cast, normal)
     check(cancel_token)
@@ -585,9 +649,18 @@ def make_drawing(
             for stem in (*files, "drawing", "drawing_photo"):
                 (out_dir / f"{stem}.pgw").write_text(world.read_text())
     counts["depth_from"] = source
-    result = DrawingResult(out_dir, w, h, resolution, units, files, counts, time.monotonic() - started)
-    (out_dir / "drawing.json").write_text(json.dumps(
-        {**{k: v for k, v in asdict(result).items() if k != "out_dir"}, "settings": asdict(settings),
-         "orthomosaic": str(ortho_dir)}, indent=1))
+    result = DrawingResult(
+        out_dir, w, h, resolution, units, files, counts, time.monotonic() - started
+    )
+    (out_dir / "drawing.json").write_text(
+        json.dumps(
+            {
+                **{k: v for k, v in asdict(result).items() if k != "out_dir"},
+                "settings": asdict(settings),
+                "orthomosaic": str(ortho_dir),
+            },
+            indent=1,
+        )
+    )
     say(f"Drawing done: {w:,} × {h:,} px in {result.seconds:.0f}s")
     return result

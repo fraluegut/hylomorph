@@ -29,12 +29,16 @@ class ExportsMixin(WindowPart):
 
     @staticmethod
     def _map_dir(chunk, kind: str) -> Path | None:
-        path = (chunk.dem_path if kind == "dem" else chunk.ortho_path) if chunk is not None else None
+        path = (
+            (chunk.dem_path if kind == "dem" else chunk.ortho_path) if chunk is not None else None
+        )
         name = "dem.json" if kind == "dem" else "ortho.json"
         return Path(path) if path and (Path(path) / name).is_file() else None
 
     def _map_frame(self, chunk) -> mapping.MapFrame:
-        return mapping.map_frame(chunk, self._camera_poses.get(chunk.id), self.viewport.display_transform())
+        return mapping.map_frame(
+            chunk, self._camera_poses.get(chunk.id), self.viewport.display_transform()
+        )
 
     def _build_dem(self) -> None:
         chunk = self.project.active_chunk if self.project else None
@@ -52,8 +56,18 @@ class ExportsMixin(WindowPart):
             preset.source = "Dense cloud"
         if preset is not None and preset.source == "Dense cloud" and dense is None:
             preset.source = "Mesh"
-        answer = (preset, False) if preset is not None else maps.ask_dem_settings(
-            self, frame, dense is not None, has_mesh, corners is not None, len(dense) if dense is not None else 0)
+        answer = (
+            (preset, False)
+            if preset is not None
+            else maps.ask_dem_settings(
+                self,
+                frame,
+                dense is not None,
+                has_mesh,
+                corners is not None,
+                len(dense) if dense is not None else 0,
+            )
+        )
         if answer is None:
             return
         settings, in_region = answer
@@ -68,7 +82,10 @@ class ExportsMixin(WindowPart):
             (xyz, Path(chunk.mesh_path) if has_mesh else None, frame, out_dir, settings),
             self._on_dem_built,
             step=("Build DEM", settings, {"units": frame.units, "coordinates": frame.crs_name}),
-            estimate=("dem", mapping.dem_estimate_seconds(len(dense) if dense is not None else 1_000_000)),
+            estimate=(
+                "dem",
+                mapping.dem_estimate_seconds(len(dense) if dense is not None else 1_000_000),
+            ),
         )
 
     def _on_dem_built(self, result: mapping.DemResult) -> None:
@@ -82,13 +99,19 @@ class ExportsMixin(WindowPart):
         units = mapping.MapFrame.from_json(info.frame).units
         self.statusBar().showMessage(
             f"DEM: {info.width:,} × {info.height:,} at {info.resolution:g} {units}/pixel, heights "
-            f"{info.zmin:.2f}–{info.zmax:.2f} {units}", 15000)
+            f"{info.zmin:.2f}–{info.zmax:.2f} {units}",
+            15000,
+        )
         if self._batch is None:
             self._show_map()
 
     def _build_orthomosaic(self) -> None:
         chunk = self.project.active_chunk if self.project else None
-        if chunk is None or not chunk.sparse_model_dir or chunk.sparse_cloud_status != ReconstructionStatus.BUILT:
+        if (
+            chunk is None
+            or not chunk.sparse_model_dir
+            or chunk.sparse_cloud_status != ReconstructionStatus.BUILT
+        ):
             self._notice("Build Orthomosaic", "Align the photos first.")
             return
         dem_dir = self._map_dir(chunk, "dem")
@@ -104,8 +127,16 @@ class ExportsMixin(WindowPart):
         if settings is not None:
             # A batch asks for a surface that may not exist: the next best.
             top = settings.view == "Top" and settings.view_axes is None
-            available = [s for s, ok in (("DEM", info is not None and top), ("Mesh", has_mesh),
-                                         ("Dense cloud", dense is not None), ("Plane", top)) if ok]
+            available = [
+                s
+                for s, ok in (
+                    ("DEM", info is not None and top),
+                    ("Mesh", has_mesh),
+                    ("Dense cloud", dense is not None),
+                    ("Plane", top),
+                )
+                if ok
+            ]
             if not available:
                 self._notice("Build Orthomosaic", "A side view needs the model or the dense cloud.")
                 return
@@ -116,16 +147,26 @@ class ExportsMixin(WindowPart):
         else:
             current = self._current_view_axes(frame)
             settings = maps.ask_ortho_settings(
-                self, frame, info, has_mesh, has_masks, has_dense=dense is not None, has_region=corners is not None,
-                has_materials=has_materials, current_axes=current,
-                estimate=self._ortho_estimator(chunk, frame, info, dense, sparse, corners))
+                self,
+                frame,
+                info,
+                has_mesh,
+                has_masks,
+                has_dense=dense is not None,
+                has_region=corners is not None,
+                has_materials=has_materials,
+                current_axes=current,
+                estimate=self._ortho_estimator(chunk, frame, info, dense, sparse, corners),
+            )
         if settings is None:
             return
         name = settings.name or f"Orthomosaic {mapping.view_title(settings.view)}"
         settings.name = name
         out_dir = self._ortho_folder(chunk, name)
         try:
-            estimate = self._ortho_estimator(chunk, frame, info, dense, sparse, corners)(settings).seconds
+            estimate = self._ortho_estimator(chunk, frame, info, dense, sparse, corners)(
+                settings
+            ).seconds
         except (ValueError, np.linalg.LinAlgError):
             estimate = mapping.ortho_estimate_seconds(100.0, chunk.camera_count_aligned)
         self._run_stage(
@@ -133,12 +174,22 @@ class ExportsMixin(WindowPart):
             mapping.orthomosaic,
             (chunk, Path(chunk.sparse_model_dir), out_dir, settings),
             self._on_ortho_built,
-            step=("Build Orthomosaic", settings, {"units": frame.units, "coordinates": frame.crs_name}),
-            kwargs={"dem_dir": dem_dir, "frame": frame, "mesh_path": Path(chunk.mesh_path) if has_mesh else None,
-                    "tie_points": sparse.xyz if sparse is not None else None,
-                    "dense_points": dense.xyz if dense is not None else None,
-                    "region": corners,
-                    "materials": (self._mat_sites, self._mat_map) if settings.materials and has_materials else None},
+            step=(
+                "Build Orthomosaic",
+                settings,
+                {"units": frame.units, "coordinates": frame.crs_name},
+            ),
+            kwargs={
+                "dem_dir": dem_dir,
+                "frame": frame,
+                "mesh_path": Path(chunk.mesh_path) if has_mesh else None,
+                "tie_points": sparse.xyz if sparse is not None else None,
+                "dense_points": dense.xyz if dense is not None else None,
+                "region": corners,
+                "materials": (self._mat_sites, self._mat_map)
+                if settings.materials and has_materials
+                else None,
+            },
             estimate=("ortho", estimate),
         )
 
@@ -148,8 +199,14 @@ class ExportsMixin(WindowPart):
             return
         from hylomorph.reconstruction import standard_export
 
-        sources = [name for name, store in (("Dense cloud", self._dense_clouds), ("Tie points", self._sparse_clouds))
-                   if chunk.id in store]
+        sources = [
+            name
+            for name, store in (
+                ("Dense cloud", self._dense_clouds),
+                ("Tie points", self._sparse_clouds),
+            )
+            if chunk.id in store
+        ]
         if not sources:
             return
         frame = self._map_frame(chunk)
@@ -164,7 +221,9 @@ class ExportsMixin(WindowPart):
         form.addRow("Format", fmt)
         crs = frame.crs_name + (f" (EPSG:{frame.epsg})" if frame.epsg else "")
         form.addRow("Coordinates", QLabel(crs if frame.units == "m" else f"{crs}, no real size"))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
@@ -173,12 +232,17 @@ class ExportsMixin(WindowPart):
         folder = pick_folder(self, "Export points to folder")
         if folder is None:
             return
-        cloud = (self._dense_clouds if source.currentText() == "Dense cloud" else self._sparse_clouds)[chunk.id]
+        cloud = (
+            self._dense_clouds if source.currentText() == "Dense cloud" else self._sparse_clouds
+        )[chunk.id]
         kind = "dense" if source.currentText() == "Dense cloud" else "tie_points"
         path = folder / f"{chunk.name}_{kind}{standard_export.SUFFIX[fmt.currentText()]}"
-        self._run_stage("Export Points", standard_export.export_points,
-                        (cloud.xyz, cloud.rgb, cloud.normals, frame, path, fmt.currentText()),
-                        lambda written: self.statusBar().showMessage(f"Exported {written}", 20000))
+        self._run_stage(
+            "Export Points",
+            standard_export.export_points,
+            (cloud.xyz, cloud.rgb, cloud.normals, frame, path, fmt.currentText()),
+            lambda written: self.statusBar().showMessage(f"Exported {written}", 20000),
+        )
 
     def _export_tiles(self) -> None:
         chunk = self.project.active_chunk if self.project else None
@@ -191,17 +255,31 @@ class ExportsMixin(WindowPart):
             return
         out = folder / f"{chunk.name}_3dtiles"
         if out.exists() and any(out.iterdir()):
-            answer = QMessageBox.question(self, "Export Tiled Model", f"{out} is not empty. Write into it anyway?")
+            answer = QMessageBox.question(
+                self, "Export Tiled Model", f"{out} is not empty. Write into it anyway?"
+            )
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        self._run_stage("Export Tiled Model", standard_export.export_tiles,
-                        (Path(chunk.texture_dir), self._map_frame(chunk), None, out), self._on_tiles_exported)
+        self._run_stage(
+            "Export Tiled Model",
+            standard_export.export_tiles,
+            (Path(chunk.texture_dir), self._map_frame(chunk), None, out),
+            self._on_tiles_exported,
+        )
 
     def _on_tiles_exported(self, result) -> None:
         where = "georeferenced" if result.georeferenced else "local coordinates (no map system)"
-        logger.info("3D Tiles: %d tiles, %d levels, %d faces, %s, in %s", result.tiles, result.depth + 1,
-                    result.faces, where, result.folder)
-        self.statusBar().showMessage(f"3D Tiles written to {result.folder} ({result.tiles} tiles, {where})", 20000)
+        logger.info(
+            "3D Tiles: %d tiles, %d levels, %d faces, %s, in %s",
+            result.tiles,
+            result.depth + 1,
+            result.faces,
+            where,
+            result.folder,
+        )
+        self.statusBar().showMessage(
+            f"3D Tiles written to {result.folder} ({result.tiles} tiles, {where})", 20000
+        )
 
     def _export_report(self) -> None:
         chunk = self.project.active_chunk if self.project else None

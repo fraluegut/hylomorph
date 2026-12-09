@@ -37,8 +37,12 @@ def _pixmap(image: np.ndarray) -> QPixmap:
     rgb = np.ascontiguousarray((np.clip(image, 0, 1) * 255 + 0.5).astype(np.uint8))
     h, w = rgb.shape[:2]
     qimage = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
-    return QPixmap.fromImage(qimage).scaled(PREVIEW_SIDE, PREVIEW_SIDE, Qt.AspectRatioMode.KeepAspectRatio,
-                                            Qt.TransformationMode.SmoothTransformation)
+    return QPixmap.fromImage(qimage).scaled(
+        PREVIEW_SIDE,
+        PREVIEW_SIDE,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
 
 
 class EnhanceDialog(QDialog):
@@ -50,7 +54,8 @@ class EnhanceDialog(QDialog):
         intro = QLabel(
             "Makes a new set of the photos (the originals are never changed). A network that invents detail "
             "invents it differently in each photo, so the geometric branch keeps to steps that do not, and "
-            "the visual branch is used only for the texture.")
+            "the visual branch is used only for the texture."
+        )
         intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QFormLayout()
@@ -72,16 +77,26 @@ class EnhanceDialog(QDialog):
         self.low_light = QCheckBox("Lift dark photos (local contrast on lightness)", self)
         form.addRow("Low light:", self.low_light)
         self.combos: dict[str, QComboBox] = {}
-        for task, label in (("denoise", "Denoise:"), ("deblur", "Deblur:"), ("super_resolution", "Super-resolution:")):
+        for task, label in (
+            ("denoise", "Denoise:"),
+            ("deblur", "Deblur:"),
+            ("super_resolution", "Super-resolution:"),
+        ):
             combo = QComboBox(self)
             combo.addItem("None", "")
             for name in enhance.models_for(task):
                 model = enhance.MODELS[name]
                 combo.addItem(name, name)
-                combo.setItemData(combo.count() - 1, f"{model.source} ({model.licence})", Qt.ItemDataRole.ToolTipRole)
+                combo.setItemData(
+                    combo.count() - 1,
+                    f"{model.source} ({model.licence})",
+                    Qt.ItemDataRole.ToolTipRole,
+                )
             self.combos[task] = combo
             form.addRow(label, combo)
-        self.allow_risky = QCheckBox("Allow deblurring / super-resolution in the geometric branch", self)
+        self.allow_risky = QCheckBox(
+            "Allow deblurring / super-resolution in the geometric branch", self
+        )
         self.allow_risky.setToolTip("Only to test: they can add false matches and false geometry")
         form.addRow("", self.allow_risky)
         self.work_size = QSpinBox(self)
@@ -90,10 +105,14 @@ class EnhanceDialog(QDialog):
         self.work_size.setValue(3200)
         self.work_size.setSuffix(" px")
         self.work_size.setSpecialValueText("As they are")
-        self.work_size.setToolTip("Photos are brought to this longest side before the networks "
-                                  "(super-resolution multiplies it)")
+        self.work_size.setToolTip(
+            "Photos are brought to this longest side before the networks "
+            "(super-resolution multiplies it)"
+        )
         form.addRow("Work size:", self.work_size)
-        self.check = QCheckBox("Check the result against the alignment (SIFT matches vs. the cameras)", self)
+        self.check = QCheckBox(
+            "Check the result against the alignment (SIFT matches vs. the cameras)", self
+        )
         aligned = bool(chunk.sparse_model_dir and chunk.alignment_image_dir)
         self.check.setChecked(aligned)
         self.check.setEnabled(aligned)
@@ -103,11 +122,16 @@ class EnhanceDialog(QDialog):
 
         width, height = typical_size(chunk)
         self.live = LiveEstimate(
-            "enhance", lambda: enhance.estimate_seconds(self.settings(), chunk.photo_count, width, height,
-                                                        self.check.isChecked()),
-            form, note=lambda: f"for {chunk.photo_count} photos")
+            "enhance",
+            lambda: enhance.estimate_seconds(
+                self.settings(), chunk.photo_count, width, height, self.check.isChecked()
+            ),
+            form,
+            note=lambda: f"for {chunk.photo_count} photos",
+        )
         self.live.per_item(*self.combos.values()).watch(
-            self.illumination, self.low_light, self.work_size, self.check)
+            self.illumination, self.low_light, self.work_size, self.check
+        )
         self.branch_group.buttonToggled.connect(self.live.update)
         self.live.update()
 
@@ -135,7 +159,9 @@ class EnhanceDialog(QDialog):
         self.problems.setWordWrap(True)
         self.problems.setStyleSheet("color: #e0a040")
         layout.addWidget(self.problems)
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
@@ -183,9 +209,12 @@ class EnhanceDialog(QDialog):
             pixels, _exif, _icc = enhance._read(image.path, settings.work_size)
             h, w = pixels.shape[:2]
             y, x = max(0, (h - PREVIEW_CROP) // 2), max(0, (w - PREVIEW_CROP) // 2)
-            crop = pixels[y:y + PREVIEW_CROP, x:x + PREVIEW_CROP]
-            models = {task: enhance.load_model(getattr(settings, task))
-                      for task in ("denoise", "deblur", "super_resolution") if getattr(settings, task)}
+            crop = pixels[y : y + PREVIEW_CROP, x : x + PREVIEW_CROP]
+            models = {
+                task: enhance.load_model(getattr(settings, task))
+                for task in ("denoise", "deblur", "super_resolution")
+                if getattr(settings, task)
+            }
             out = enhance.enhance_image(crop, settings, models)
         except Exception as error:  # noqa: BLE001 — shown: a preview must not close the dialog
             self.after.setText(f"Preview failed:\n{error}")
@@ -194,7 +223,9 @@ class EnhanceDialog(QDialog):
             QGuiApplication.restoreOverrideCursor()
         self.before.setPixmap(_pixmap(crop))
         self.after.setPixmap(_pixmap(out))
-        self.after.setToolTip(f"{out.shape[1]}×{out.shape[0]} px from {crop.shape[1]}×{crop.shape[0]}")
+        self.after.setToolTip(
+            f"{out.shape[1]}×{out.shape[0]} px from {crop.shape[1]}×{crop.shape[0]}"
+        )
 
 
 class BenchmarkDialog(QDialog):
@@ -210,7 +241,8 @@ class BenchmarkDialog(QDialog):
         intro = QLabel(
             f"Reconstructs the {chunk.photo_count} photos once per variant, with the same settings, and measures "
             "each against the control (or an independent reference). Takes one alignment (and dense cloud) "
-            "per variant. More points is not more accuracy: only the distances to a reference say that.")
+            "per variant. More points is not more accuracy: only the distances to a reference say that."
+        )
         intro.setWordWrap(True)
         form.addRow(intro)
         self.boxes: dict[str, QCheckBox] = {}
@@ -229,7 +261,9 @@ class BenchmarkDialog(QDialog):
         self.work_size.setValue(2400)
         self.work_size.setSuffix(" px")
         self.work_size.setSpecialValueText("Original size")
-        self.work_size.setToolTip("Every variant (the control too) starts from photos of this longest side")
+        self.work_size.setToolTip(
+            "Every variant (the control too) starts from photos of this longest side"
+        )
         form.addRow("Work size:", self.work_size)
         self.accuracy = QComboBox(self)
         for name in ("Highest", "High", "Medium", "Low"):
@@ -239,8 +273,10 @@ class BenchmarkDialog(QDialog):
         self.repeats = QSpinBox(self)
         self.repeats.setRange(1, 10)
         self.repeats.setValue(3)
-        self.repeats.setToolTip("COLMAP can align very different numbers of photos from one run to the next on "
-                                "the same photos: the median run is shown, with the range")
+        self.repeats.setToolTip(
+            "COLMAP can align very different numbers of photos from one run to the next on "
+            "the same photos: the median run is shown, with the range"
+        )
         form.addRow("Alignments per variant:", self.repeats)
         self.dense = QComboBox(self)
         self.dense.addItem("None (tie points only)", "")
@@ -259,11 +295,19 @@ class BenchmarkDialog(QDialog):
         from hylomorph.ui.estimate_ui import LiveEstimate
 
         per_unit = seconds_per_unit()[0]
-        self.live = LiveEstimate("benchmark", lambda: bench.estimate_parts(chunk, self.settings(), per_unit), form,
-                                 note=lambda: f"for {len(self.settings().variants)} variants")
-        self.live.per_item(self.accuracy, self.dense).watch(self.work_size, self.repeats, *self.boxes.values())
+        self.live = LiveEstimate(
+            "benchmark",
+            lambda: bench.estimate_parts(chunk, self.settings(), per_unit),
+            form,
+            note=lambda: f"for {len(self.settings().variants)} variants",
+        )
+        self.live.per_item(self.accuracy, self.dense).watch(
+            self.work_size, self.repeats, *self.boxes.values()
+        )
         self.live.update()
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -271,7 +315,12 @@ class BenchmarkDialog(QDialog):
     def _pick_reference(self) -> None:
         from hylomorph.ui.file_dialogs import pick_file
 
-        path = pick_file(self, "Independent reference (same coordinates as the control)", "Point cloud", ("*.ply",))
+        path = pick_file(
+            self,
+            "Independent reference (same coordinates as the control)",
+            "Point cloud",
+            ("*.ply",),
+        )
         if path:
             self.reference.setText(str(path))
             self.reference.setProperty("path", str(path))
@@ -290,15 +339,26 @@ class BenchmarkDialog(QDialog):
 
 
 BENCHMARK_COLUMNS = (
-    ("key", "", "{}"), ("label", "Variant", "{}"), ("aligned_share", "Aligned", "{:.0%}"),
+    ("key", "", "{}"),
+    ("label", "Variant", "{}"),
+    ("aligned_share", "Aligned", "{:.0%}"),
     ("aligned_runs", "Cameras per run", "{}"),
-    ("reprojection_error", "Reproj. px", "{:.3f}"), ("features", "Features", "{:,}"),
-    ("verified_matches", "Matches", "{:,}"), ("tie_points", "Tie points", "{:,}"),
-    ("track_length", "Track", "{:.2f}"), ("dense_points", "Dense pts", "{:,}"),
-    ("chamfer", "Chamfer", "{:.4g}"), ("rmse", "RMSE", "{:.4g}"), ("completeness", "Complete", "{:.0%}"),
-    ("accuracy", "Accurate", "{:.0%}"), ("camera_fit", "Cam. fit", "{:.2%}"),
-    ("enhance_seconds", "Enhance s", "{:.0f}"), ("enhance_vram_mb", "VRAM MB", "{:,.0f}"),
-    ("align_seconds", "Align s", "{:.0f}"), ("dense_seconds", "Dense s", "{:.0f}"), ("error", "Error", "{}"),
+    ("reprojection_error", "Reproj. px", "{:.3f}"),
+    ("features", "Features", "{:,}"),
+    ("verified_matches", "Matches", "{:,}"),
+    ("tie_points", "Tie points", "{:,}"),
+    ("track_length", "Track", "{:.2f}"),
+    ("dense_points", "Dense pts", "{:,}"),
+    ("chamfer", "Chamfer", "{:.4g}"),
+    ("rmse", "RMSE", "{:.4g}"),
+    ("completeness", "Complete", "{:.0%}"),
+    ("accuracy", "Accurate", "{:.0%}"),
+    ("camera_fit", "Cam. fit", "{:.2%}"),
+    ("enhance_seconds", "Enhance s", "{:.0f}"),
+    ("enhance_vram_mb", "VRAM MB", "{:,.0f}"),
+    ("align_seconds", "Align s", "{:.0f}"),
+    ("dense_seconds", "Dense s", "{:.0f}"),
+    ("error", "Error", "{}"),
 )
 
 
@@ -321,12 +381,16 @@ class BenchmarkResultDialog(QDialog):
                 text = "—" if isinstance(value, float) and math.isnan(value) else fmt.format(value)
                 item = QTableWidgetItem(text)
                 if col > 1 and key != "error":
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    item.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
                 table.setItem(row, col, item)
         table.resizeColumnsToContents()
         layout.addWidget(table)
-        note = QLabel(f"Distances against {result.reference}, in its units; Complete / Accurate within 0.5% of its "
-                      f"size. Cam. fit: camera centres vs. the control after a similarity.\n{result.csv_path}")
+        note = QLabel(
+            f"Distances against {result.reference}, in its units; Complete / Accurate within 0.5% of its "
+            f"size. Cam. fit: camera centres vs. the control after a similarity.\n{result.csv_path}"
+        )
         note.setWordWrap(True)
         note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(note)

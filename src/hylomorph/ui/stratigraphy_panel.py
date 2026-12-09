@@ -48,8 +48,13 @@ class StratigraphyPanel(QGroupBox):
     """`changed()` after an edit that changes the drawing; `picked(n)` when
     a unit is picked (None: none)."""
 
-    def __init__(self, group: Callable[[], None], changed: Callable[[], None],
-                 picked: Callable[[int | None], None], open_tab: Callable | None = None) -> None:
+    def __init__(
+        self,
+        group: Callable[[], None],
+        changed: Callable[[], None],
+        picked: Callable[[int | None], None],
+        open_tab: Callable | None = None,
+    ) -> None:
         """`open_tab(key, widget, title)`: show the Harris matrix in a
         tab of the main window (else in a window of its own)."""
         super().__init__("Stratigraphy (standing walls)")
@@ -64,7 +69,8 @@ class StratigraphyPanel(QGroupBox):
             "Stratigraphic units (UE) proposed from the shapes: masonry fabrics (stones alike in colour and size, "
             "laid together), wall faces with no stones, each door or window with the cut made for it, each "
             "fixture, the ground; and their relations (cuts, fills, leans on, abuts), the phases and the "
-            "Harris matrix. A proposal to correct: relations marked ? are guesses.")
+            "Harris matrix. A proposal to correct: relations marked ? are guesses."
+        )
         self.group_button.clicked.connect(self.group)
         layout.addWidget(self.group_button)
         self.hint = QLabel()
@@ -136,7 +142,9 @@ class StratigraphyPanel(QGroupBox):
 
         row = QHBoxLayout()
         phases = QPushButton("Phases from the matrix")
-        phases.setToolTip("Each unit's phase from its place in the Harris matrix (overwrites the phases set)")
+        phases.setToolTip(
+            "Each unit's phase from its place in the Harris matrix (overwrites the phases set)"
+        )
         phases.clicked.connect(self._phases)
         renumber = QPushButton("Renumber")
         renumber.setToolTip("Number the units again: by phase, then from the top left")
@@ -155,10 +163,15 @@ class StratigraphyPanel(QGroupBox):
     def set_strat(self, strat: su.Stratigraphy | None, have_shapes: bool) -> None:
         self.strat = strat
         self.group_button.setEnabled(have_shapes)
-        self.group_button.setText("Group into units again" if strat is not None else "Group the shapes into units")
+        self.group_button.setText(
+            "Group into units again" if strat is not None else "Group the shapes into units"
+        )
         if strat is None:
-            self.hint.setText("<small>Find the shapes first (Parts, above): the units are made of them.</small>"
-                              if not have_shapes else "")
+            self.hint.setText(
+                "<small>Find the shapes first (Parts, above): the units are made of them.</small>"
+                if not have_shapes
+                else ""
+            )
         self.body.setVisible(strat is not None)
         self._fill()
         if self.matrix_window is not None:
@@ -182,12 +195,21 @@ class StratigraphyPanel(QGroupBox):
         self.units.clear()
         if self.strat is not None:
             m = self.strat.matrix()
-            self.hint.setText(f"<small>{len(self.strat.units)} units in "
-                              f"{len({u.phase for u in self.strat.units})} phases, {len(self.strat.relations)} "
-                              "relations" + (f"; <b>{len(m.cycles)} contradiction(s)</b> (see the matrix)"
-                                             if m.cycles else "") + ".</small>")
+            self.hint.setText(
+                f"<small>{len(self.strat.units)} units in "
+                f"{len({u.phase for u in self.strat.units})} phases, {len(self.strat.relations)} "
+                "relations"
+                + (
+                    f"; <b>{len(m.cycles)} contradiction(s)</b> (see the matrix)"
+                    if m.cycles
+                    else ""
+                )
+                + ".</small>"
+            )
             for u in self.strat.units:
-                item = QListWidgetItem(_swatch(u.phase, u.positive), f"{u.number} · {u.description}")
+                item = QListWidgetItem(
+                    _swatch(u.phase, u.positive), f"{u.number} · {u.description}"
+                )
                 item.setToolTip(f"SU {u.number}, phase {u.phase}, {u.kind}")
                 item.setData(Qt.ItemDataRole.UserRole, u.number)
                 self.units.addItem(item)
@@ -250,7 +272,9 @@ class StratigraphyPanel(QGroupBox):
         n = self.current()
         if self._busy or n is None:
             return
-        self.strat.unit(n).description = self.description.text().strip() or self.strat.unit(n).description
+        self.strat.unit(n).description = (
+            self.description.text().strip() or self.strat.unit(n).description
+        )
         self.units.currentItem().setText(f"{n} · {self.strat.unit(n).description}")
         self.changed()  # kept with the studio
 
@@ -391,7 +415,9 @@ class HarrisMatrix(QDialog):
             if u.number not in xs:
                 continue
             box = _Box(QRectF(xs[u.number], ys[u.number], bw, bh), u.number, self._clicked)
-            box.setBrush(QBrush(QColor(*su.phase_colour(u.phase)) if u.positive else QColor(255, 255, 255)))
+            box.setBrush(
+                QBrush(QColor(*su.phase_colour(u.phase)) if u.positive else QColor(255, 255, 255))
+            )
             box.setToolTip(f"SU {u.number}: {u.description} (phase {u.phase})")
             self.scene.addItem(box)
             text = self.scene.addSimpleText(str(u.number), font)
@@ -403,8 +429,13 @@ class HarrisMatrix(QDialog):
         self.note.setText(
             "<small>Latest at the top; a line joins a unit to those just before it (what the others imply is "
             "left out); a double line joins units of one moment. Click a unit to pick it in the drawing."
-            + "".join(f"<br><b>Contradiction</b>: {' → '.join(str(n) for n in c)} (one of these relations is "
-                      "wrong; it is left out)" for c in m.cycles) + "</small>")
+            + "".join(
+                f"<br><b>Contradiction</b>: {' → '.join(str(n) for n in c)} (one of these relations is "
+                "wrong; it is left out)"
+                for c in m.cycles
+            )
+            + "</small>"
+        )
         self.highlight(selected)
         self.scene.setSceneRect(self.scene.itemsBoundingRect().adjusted(-20, -20, 20, 20))
 
@@ -425,6 +456,8 @@ class HarrisMatrix(QDialog):
         self.pick(number)
 
     def _save(self) -> None:
-        path, _f = QFileDialog.getSaveFileName(self, "Save the Harris matrix", "harris_matrix.svg", "SVG (*.svg)")
+        path, _f = QFileDialog.getSaveFileName(
+            self, "Save the Harris matrix", "harris_matrix.svg", "SVG (*.svg)"
+        )
         if path:
             su.matrix_svg(self.strat, path)

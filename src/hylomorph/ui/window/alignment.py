@@ -61,9 +61,16 @@ class AlignmentMixin(WindowPart):
             sfm.align_photos,
             (chunk, workspace, staging),
             self._on_align_succeeded,
-            step=("Align Photos", settings, {"photos": photo_set.label if photo_set is not None else "originals"}),
+            step=(
+                "Align Photos",
+                settings,
+                {"photos": photo_set.label if photo_set is not None else "originals"},
+            ),
             kwargs={"settings": settings, "photo_set": photo_set},
-            estimate=("align", sum(self._align_estimate_parts(chunk, settings, chunk.active_photo_set).values())),
+            estimate=(
+                "align",
+                sum(self._align_estimate_parts(chunk, settings, chunk.active_photo_set).values()),
+            ),
             live=self.viewport.show_live_alignment if self._show_while_building() else None,
         )
 
@@ -72,9 +79,13 @@ class AlignmentMixin(WindowPart):
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
-        new = [img for img in chunk.images.values() if img.alignment_status == AlignmentStatus.PENDING]
+        new = [
+            img for img in chunk.images.values() if img.alignment_status == AlignmentStatus.PENDING
+        ]
         if not chunk.alignment_dir or not new:
-            self._notice("Add Photos to Alignment", "Align photos first, then add photos to the chunk.")
+            self._notice(
+                "Add Photos to Alignment", "Align photos first, then add photos to the chunk."
+            )
             return
         if chunk.active_photo_set != chunk.alignment_photo_set:
             chunk.active_photo_set = chunk.alignment_photo_set or ORIGINAL_PHOTO_SET
@@ -91,15 +102,23 @@ class AlignmentMixin(WindowPart):
             (chunk, workspace, staging),
             lambda result: self._on_align_succeeded(result, extended=True),
             step=("Add Photos to Alignment", settings, {"photos": len(new)}),
-            kwargs={"settings": settings, "photo_set": photo_set, "extend": Path(chunk.alignment_dir)},
+            kwargs={
+                "settings": settings,
+                "photo_set": photo_set,
+                "extend": Path(chunk.alignment_dir),
+            },
             live=self.viewport.show_live_alignment if self._show_while_building() else None,
         )
 
-    def _align_estimate_parts(self, chunk, settings: sfm.AlignmentSettings, photo_set_id: str) -> dict[str, float]:
+    def _align_estimate_parts(
+        self, chunk, settings: sfm.AlignmentSettings, photo_set_id: str
+    ) -> dict[str, float]:
         photo_set = chunk.photo_sets.get(photo_set_id)
         staging = self.project.processing_dir / "images" / chunk.id / "original"
         names = staged_names(chunk)
-        copy_needed = photo_set is None and not all((staging / names[i]).exists() for i in chunk.images)
+        copy_needed = photo_set is None and not all(
+            (staging / names[i]).exists() for i in chunk.images
+        )
         return estimates.align_parts(
             chunk,
             sfm.ACCURACY_PRESETS.get(settings.accuracy, -1),
@@ -173,7 +192,9 @@ class AlignmentMixin(WindowPart):
             f"Original files ({format_bytes(photo_sets.original_bytes(chunk))})", ORIGINAL_PHOTO_SET
         )
         for photo_set in chunk.photo_sets.values():
-            photos_box.addItem(f"Copy: {photo_set.label} ({format_bytes(photo_set.total_bytes)})", photo_set.id)
+            photos_box.addItem(
+                f"Copy: {photo_set.label} ({format_bytes(photo_set.total_bytes)})", photo_set.id
+            )
         photos_box.setCurrentIndex(max(photos_box.findData(chunk.active_photo_set), 0))
         photos_box.setToolTip(
             "Which files to align: the originals, or a lighter copy made with "
@@ -190,13 +211,22 @@ class AlignmentMixin(WindowPart):
                 camera_model=lens_box.currentText(),
             )
 
-        live = LiveEstimate("align", lambda: self._align_estimate_parts(chunk, current_settings(),
-                                                                         photos_box.currentData()), form)
+        live = LiveEstimate(
+            "align",
+            lambda: self._align_estimate_parts(chunk, current_settings(), photos_box.currentData()),
+            form,
+        )
         live.label.setMinimumWidth(420)
-        live.per_item(accuracy_box, pairing_box, mapper_box, photos_box).watch(features_box).update()
+        live.per_item(accuracy_box, pairing_box, mapper_box, photos_box).watch(
+            features_box
+        ).update()
         watch = self._show_while_building_box(
-            dialog, "cameras and points appear in the 3D view as each photo is added (incremental method)")
-        mapper_box.currentIndexChanged.connect(lambda: watch.setEnabled(mapper_box.currentData() != "Global"))
+            dialog,
+            "cameras and points appear in the 3D view as each photo is added (incremental method)",
+        )
+        mapper_box.currentIndexChanged.connect(
+            lambda: watch.setEnabled(mapper_box.currentData() != "Global")
+        )
         watch.setEnabled(mapper_box.currentData() != "Global")
         form.addRow("", watch)
 
@@ -221,13 +251,20 @@ class AlignmentMixin(WindowPart):
         chunk.alignment_image_dir = str(result.image_dir) if result.image_dir else None
         chunk.alignment_photo_set = chunk.active_photo_set
         if result.model_dir is not None:
-            self._result_cache[("sparse", str(result.model_dir))] = (result.point_cloud, result.camera_poses)
+            self._result_cache[("sparse", str(result.model_dir))] = (
+                result.point_cloud,
+                result.camera_poses,
+            )
         if extended:
             # Same frame: the region, orientation, scale, markers and what was
             # built from the old cameras all stay valid (rebuild them to use
             # the new photos too).
-            logger.info("Alignment extended: %d/%d cameras, %d sparse points",
-                        result.cameras_aligned, result.cameras_total, result.sparse_point_count)
+            logger.info(
+                "Alignment extended: %d/%d cameras, %d sparse points",
+                result.cameras_aligned,
+                result.cameras_total,
+                result.sparse_point_count,
+            )
             self._commit("Add Photos to Alignment")
             self._refresh_all()
             self._set_display_mode("tie_points")
@@ -265,7 +302,10 @@ class AlignmentMixin(WindowPart):
             logger.info(
                 "Scale from the photos' GPS: 1 unit = %.4g m (%d photos, %.2f m RMS, ~%.2f%%). "
                 "Tools > Scale & Orient from GPS also levels the model.",
-                fit.scale, fit.used, fit.rms, fit.relative_error * 100,
+                fit.scale,
+                fit.used,
+                fit.rms,
+                fit.relative_error * 100,
             )
         self._commit("Align Photos")
         self._refresh_all()
@@ -298,7 +338,9 @@ class AlignmentMixin(WindowPart):
         dense_dir = Path(chunk.alignment_dir or self.project.processing_dir) / self._version_name(
             f"dense_{quality.lower()}"
         )
-        settings = mvs.DenseSettings(quality=quality, fill_holes=fill_holes, remove_highlights=remove_highlights)
+        settings = mvs.DenseSettings(
+            quality=quality, fill_holes=fill_holes, remove_highlights=remove_highlights
+        )
         self._run_stage(
             f"Building dense cloud ({quality}) for {chunk.name}",
             mvs.dense_reconstruct,
@@ -328,9 +370,14 @@ class AlignmentMixin(WindowPart):
             photo_set = chunk.photo_sets.get(str(value))
             if photo_set is None:
                 return
-            if chunk.alignment_photo_set == photo_set.id and chunk.sparse_cloud_status == ReconstructionStatus.BUILT:
+            if (
+                chunk.alignment_photo_set == photo_set.id
+                and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+            ):
                 QMessageBox.information(
-                    self, "Photo Copies", "The current alignment uses this copy; align with other photos first."
+                    self,
+                    "Photo Copies",
+                    "The current alignment uses this copy; align with other photos first.",
                 )
                 return
             del chunk.photo_sets[photo_set.id]
@@ -364,8 +411,12 @@ class AlignmentMixin(WindowPart):
             self._on_photos_enhanced,
             step=("Enhance Photos", settings, {"photos": "originals"}),
             kwargs={"settings": settings, "check_consistency": check},
-            estimate=("enhance", enhance.estimate_seconds(settings, chunk.photo_count, *estimates.typical_size(chunk),
-                                                          check)),
+            estimate=(
+                "enhance",
+                enhance.estimate_seconds(
+                    settings, chunk.photo_count, *estimates.typical_size(chunk), check
+                ),
+            ),
         )
 
     def _on_photos_enhanced(self, result) -> None:
@@ -376,21 +427,32 @@ class AlignmentMixin(WindowPart):
         chunk.photo_sets[photo_set.id] = photo_set
         if photo_set.branch == "visual":
             chunk.texture_photo_set = photo_set.id
-            use = "Build Texture will use them; the alignment and the dense cloud keep their photos."
+            use = (
+                "Build Texture will use them; the alignment and the dense cloud keep their photos."
+            )
         else:
             chunk.active_photo_set = photo_set.id
             use = "The next Align Photos will use them (Tools > Photo Copies switches back)."
         self._commit(f"Enhance Photos ({photo_set.label})")
         self._refresh_all()
-        checked = f"\n\nConsistency: {enhance.describe(result.consistency)}" if result.consistency else ""
-        self.console_panel.append_stage(f"Enhanced photos: {photo_set.label}. {use}{checked.strip()}")
+        checked = (
+            f"\n\nConsistency: {enhance.describe(result.consistency)}" if result.consistency else ""
+        )
+        self.console_panel.append_stage(
+            f"Enhanced photos: {photo_set.label}. {use}{checked.strip()}"
+        )
         if self._batch is not None:
             return
         QMessageBox.information(
-            self, "Enhance Photos",
+            self,
+            "Enhance Photos",
             f"{result.photos} photos enhanced in {format_duration(result.seconds)} "
             f"({format_bytes(photo_set.total_bytes)}"
-            + (f", up to {result.peak_vram_mb:,.0f} MB of GPU memory" if result.peak_vram_mb else "")
+            + (
+                f", up to {result.peak_vram_mb:,.0f} MB of GPU memory"
+                if result.peak_vram_mb
+                else ""
+            )
             + f").\n{use}{checked}\n\nReport: {result.report_path}",
         )
 
@@ -414,7 +476,14 @@ class AlignmentMixin(WindowPart):
             (chunk, self.project.processing_dir / "benchmarks" / chunk.id),
             self._on_enhancements_compared,
             kwargs={"settings": settings},
-            estimate=("benchmark", sum(enhance_benchmark.estimate_parts(chunk, settings, seconds_per_unit()[0]).values())),
+            estimate=(
+                "benchmark",
+                sum(
+                    enhance_benchmark.estimate_parts(
+                        chunk, settings, seconds_per_unit()[0]
+                    ).values()
+                ),
+            ),
         )
 
     def _on_enhancements_compared(self, result) -> None:
@@ -461,7 +530,9 @@ class AlignmentMixin(WindowPart):
         from hylomorph.core import storage
 
         root = self.project.processing_dir
-        unused = storage.unreferenced(root, self.project.history.all_states() + [self.project.snapshot()])
+        unused = storage.unreferenced(
+            root, self.project.history.all_states() + [self.project.snapshot()]
+        )
         old = storage.unreferenced(root, [self.project.snapshot()])
         unused_bytes = sum(storage.size_of(p) for p in unused)
         old_bytes = sum(storage.size_of(p) for p in old)
@@ -475,7 +546,9 @@ class AlignmentMixin(WindowPart):
             "Original photos are never deleted."
         )
         unused_button = box.addButton("Delete unused only", QMessageBox.ButtonRole.AcceptRole)
-        all_button = box.addButton("Keep only current state", QMessageBox.ButtonRole.DestructiveRole)
+        all_button = box.addButton(
+            "Keep only current state", QMessageBox.ButtonRole.DestructiveRole
+        )
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
         if box.clickedButton() is unused_button:

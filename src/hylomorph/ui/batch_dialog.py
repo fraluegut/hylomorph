@@ -56,7 +56,9 @@ class JobEditor(QDialog):
         self.apply_to.setCurrentIndex(0 if job.all_chunks else 1)
         if job.kind in batch.PER_CHUNK:
             form.addRow("Apply to:", self.apply_to)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -118,7 +120,9 @@ class JobEditor(QDialog):
 class BatchDialog(QDialog):
     """The job list. `jobs` is the result when accepted (Run)."""
 
-    def __init__(self, jobs: list[batch.BatchJob], chunk_count: int, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, jobs: list[batch.BatchJob], chunk_count: int, parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Batch Process")
         self.resize(640, 420)
@@ -178,8 +182,11 @@ class BatchDialog(QDialog):
         self.list.blockSignals(True)
         self.list.clear()
         for job in self.jobs:
-            where = "" if job.kind not in batch.PER_CHUNK or self.chunk_count <= 1 else (
-                " — all chunks" if job.all_chunks else " — active chunk")
+            where = (
+                ""
+                if job.kind not in batch.PER_CHUNK or self.chunk_count <= 1
+                else (" — all chunks" if job.all_chunks else " — active chunk")
+            )
             text = f"{job.kind}{where}"
             summary = job.summary()
             item = QListWidgetItem(f"{text}\n    {summary}" if summary else text)
@@ -205,7 +212,10 @@ class BatchDialog(QDialog):
 
     def _edit(self) -> None:
         row = self.list.currentRow()
-        if 0 <= row < len(self.jobs) and JobEditor(self.jobs[row], self).exec() == QDialog.DialogCode.Accepted:
+        if (
+            0 <= row < len(self.jobs)
+            and JobEditor(self.jobs[row], self).exec() == QDialog.DialogCode.Accepted
+        ):
             self._fill(row)
 
     def _remove(self) -> None:

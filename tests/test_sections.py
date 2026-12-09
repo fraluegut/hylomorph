@@ -15,8 +15,25 @@ from hylomorph.reconstruction import sections as sc
 
 def _box(x0, y0, z0, x1, y1, z1, offset=0):
     v = np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)], float)
-    f = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
-                  [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]]) + offset
+    f = (
+        np.array(
+            [
+                [0, 1, 3],
+                [0, 3, 2],
+                [4, 6, 7],
+                [4, 7, 5],
+                [0, 4, 5],
+                [0, 5, 1],
+                [2, 3, 7],
+                [2, 7, 6],
+                [0, 2, 6],
+                [0, 6, 4],
+                [1, 5, 7],
+                [1, 7, 3],
+            ]
+        )
+        + offset
+    )
     return v, f
 
 
@@ -28,8 +45,11 @@ def _room():
 
 
 def test_axes_are_right_handed_and_look_along_n():
-    for s in (sc.SectionDef(kind="horizontal", height=1), sc.SectionDef(kind="vertical", angle=30),
-              sc.SectionDef(kind="vertical", angle=30, flip=True)):
+    for s in (
+        sc.SectionDef(kind="horizontal", height=1),
+        sc.SectionDef(kind="vertical", angle=30),
+        sc.SectionDef(kind="vertical", angle=30, flip=True),
+    ):
         _o, u, v, n = sc.axes(s)
         assert np.allclose(np.cross(u, v), -n)  # paper right x paper up points at the viewer
     h = sc.SectionDef(kind="horizontal", height=2.0)
@@ -64,7 +84,9 @@ def test_beyond_draws_the_nearest_point_fading_with_distance():
     s = sc.SectionDef(height=1.0)
     view = sc.beyond(pts, s, (0, 0, 2, 2), pixels=4)
     assert view.image.shape == (4, 4, 3)
-    assert view.index[3, 1] == 0  # pixel (u 0.5, v 0.5): the nearest of the two, not the one above the cut
+    assert (
+        view.index[3, 1] == 0
+    )  # pixel (u 0.5, v 0.5): the nearest of the two, not the one above the cut
     assert 3 not in view.index
     near, far = view.image[3, 1, 0], view.image[1, 3, 0]
     assert near < far < 255  # farther is paler, never white
@@ -93,7 +115,9 @@ def test_exports(tmp_path):
     assert {"beyond", "poche", "cut-wall", "cut-door", "scale"} <= ids
     assert root.get("width").endswith("mm")
     dxf = sc.export_dxf(tmp_path / "s.dxf", s, cut, styled, symbols).read_text().split("\n")
-    assert dxf.count("LINE") == 16 and "CUT_WALL" in dxf and "SYMBOL_DOOR" in dxf and dxf[-2] == "EOF"
+    assert (
+        dxf.count("LINE") == 16 and "CUT_WALL" in dxf and "SYMBOL_DOOR" in dxf and dxf[-2] == "EOF"
+    )
 
 
 def test_section_def_round_trip():
@@ -120,15 +144,27 @@ def test_find_openings_in_a_wall():
     assert set(found) == {"door", "window"}
     door, window = found["door"], found["window"]
     assert door.width == pytest.approx(1.0, abs=0.12) and door.z1 == pytest.approx(2.1, abs=0.12)
-    assert window.z0 == pytest.approx(0.9, abs=0.12) and window.width == pytest.approx(1.2, abs=0.12)
+    assert window.z0 == pytest.approx(0.9, abs=0.12) and window.width == pytest.approx(
+        1.2, abs=0.12
+    )
     assert door.thickness == pytest.approx(0.3, abs=0.05)  # both faces seen: one opening, measured
 
 
 def test_plausible_openings():
     flat = lambda q: np.zeros(len(q))
-    mk = lambda kind, z0, z1, src="geometry": el.Opening(kind, (0, 0), (1, 0), z0, z1, (0, 1), source=src)
-    kept = el.plausible([mk("door", 0.0, 2.0), mk("door", 0.9, 2.0), mk("door", 0.0, 0.6, "photos"),
-                         mk("window", 1.0, 2.0), mk("window", 0.0, 0.5)], flat)
+    mk = lambda kind, z0, z1, src="geometry": el.Opening(
+        kind, (0, 0), (1, 0), z0, z1, (0, 1), source=src
+    )
+    kept = el.plausible(
+        [
+            mk("door", 0.0, 2.0),
+            mk("door", 0.9, 2.0),
+            mk("door", 0.0, 0.6, "photos"),
+            mk("window", 1.0, 2.0),
+            mk("window", 0.0, 0.5),
+        ],
+        flat,
+    )
     assert [o.kind for o in kept] == ["door", "window", "window"]
 
 
@@ -160,7 +196,10 @@ def test_styler_marks_doors_in_plans_and_sections():
     arc = next(p for k, p in symbols if k == "door" and len(p) > 2)
     radius = np.linalg.norm(arc - np.array([1.0, 0.0]), axis=1)
     assert np.allclose(radius, 1.0, atol=1e-6)  # swing of a 1 m leaf hinged at a jamb
-    assert styler.style(sc.cut_mesh(v, f, sc.SectionDef(height=2.5)), sc.SectionDef(height=2.5))[1] == []
+    assert (
+        styler.style(sc.cut_mesh(v, f, sc.SectionDef(height=2.5)), sc.SectionDef(height=2.5))[1]
+        == []
+    )
     across = sc.SectionDef(kind="vertical", x=1.5, y=0.0, angle=90)
     _styled, symbols, _ = styler.style(sc.cut_mesh(v, f, across), across)
     head = [p for k, p in symbols if k == "door"]
@@ -168,7 +207,9 @@ def test_styler_marks_doors_in_plans_and_sections():
     along = sc.SectionDef(kind="vertical", x=0, y=-2.0, angle=0)
     _styled, symbols, _ = styler.style(sc.cut_mesh(v, f, along), along)
     outline = [p for k, p in symbols if k == "door"]
-    assert len(outline) == 1 and np.ptp(outline[0][:, 0]) == pytest.approx(1.0)  # seen beyond, in elevation
+    assert len(outline) == 1 and np.ptp(outline[0][:, 0]) == pytest.approx(
+        1.0
+    )  # seen beyond, in elevation
 
 
 def test_element_map_round_trip(tmp_path):
@@ -187,8 +228,19 @@ def _scene():
     v, f = _room()
     rng = np.random.default_rng(0)
     pts = np.c_[rng.uniform(-1, 5, 20000), rng.uniform(-1, 4, 20000), rng.uniform(0, 2.5, 20000)]
-    return SectionScene(v, f, pts, (rng.uniform(0, 255, (20000, 3))).astype(np.uint8), 0.02, "m", 0.0,
-                        np.array([-0.2, -0.2, 0.0]), np.array([4.2, 3.2, 2.5]), "Room", 0.0)
+    return SectionScene(
+        v,
+        f,
+        pts,
+        (rng.uniform(0, 255, (20000, 3))).astype(np.uint8),
+        0.02,
+        "m",
+        0.0,
+        np.array([-0.2, -0.2, 0.0]),
+        np.array([4.2, 3.2, 2.5]),
+        "Room",
+        0.0,
+    )
 
 
 def test_panel_moves_the_cut_and_draws_sections_on_the_plan(qtbot):
@@ -219,7 +271,9 @@ def test_panel_moves_the_cut_and_draws_sections_on_the_plan(qtbot):
     panel._along_walls()
     assert panel.section.angle % 180 == pytest.approx(0)
     panel._choose(0)
-    assert any(item.isVisible() for item in panel._mark_items)  # the vertical section marked on the plan
+    assert any(
+        item.isVisible() for item in panel._mark_items
+    )  # the vertical section marked on the plan
     panel.set_scene(_scene(), [s.to_json() for s in panel.sections])
     assert [x.name for x in panel.sections] == ["Plan 1", "Section A"]
 
@@ -278,12 +332,15 @@ def test_panel_hides_vegetation_and_stacks(qtbot):
 
     scene = _scene()
     tri = scene.vertices[scene.faces]
-    scene.face_class = np.where(tri.mean(axis=1)[:, 0] > 4.1, sc.CLASS_INDEX["vegetation"],
-                                sc.CLASS_INDEX["wall"]).astype(np.int8)
+    scene.face_class = np.where(
+        tri.mean(axis=1)[:, 0] > 4.1, sc.CLASS_INDEX["vegetation"], sc.CLASS_INDEX["wall"]
+    ).astype(np.int8)
     panel = SectionsPanel()
     qtbot.addWidget(panel)
     panel.set_scene(scene)
-    assert not any(panel.cut.segments.mean(axis=1)[:, 0] > 4.1)  # the right wall's outside face hidden
+    assert not any(
+        panel.cut.segments.mean(axis=1)[:, 0] > 4.1
+    )  # the right wall's outside face hidden
     panel.no_vegetation.setChecked(False)
     panel._update(full=True)
     assert any(panel.cut.segments.mean(axis=1)[:, 0] > 4.1)

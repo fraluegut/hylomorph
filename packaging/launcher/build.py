@@ -36,7 +36,9 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="hylomorph-launcher-"))
     wheel = args.wheel
     if wheel is None:
-        subprocess.run(["uv", "build", "--wheel", "--out-dir", str(work / "wheel"), str(REPO)], check=True)
+        subprocess.run(
+            ["uv", "build", "--wheel", "--out-dir", str(work / "wheel"), str(REPO)], check=True
+        )
         wheel = next((work / "wheel").glob("hylomorph-*.whl"))
     wheel = wheel.resolve()  # PyInstaller reads paths from its spec's folder
     uv = (args.uv or Path(shutil.which("uv") or "")).resolve()
@@ -49,13 +51,29 @@ def main() -> int:
     name = "hylomorph-launcher-windows" if WINDOWS else "hylomorph-launcher-linux"
     import PyInstaller.__main__
 
-    PyInstaller.__main__.run([
-        str(HERE / "hylomorph_launcher.py"), "--onefile", "--noconfirm", "--clean",
-        "--name", name, "--distpath", str(out), "--workpath", str(work / "build"), "--specpath", str(work),
-        "--add-data", f"{wheel}{sep}.", "--add-binary", f"{uv}{sep}.",
-        "--add-data", f"{branding / 'icon-64.png'}{sep}.",
-        *(["--windowed", "--icon", str(branding / "hylomorph.ico")] if WINDOWS else []),
-    ])
+    PyInstaller.__main__.run(
+        [
+            str(HERE / "hylomorph_launcher.py"),
+            "--onefile",
+            "--noconfirm",
+            "--clean",
+            "--name",
+            name,
+            "--distpath",
+            str(out),
+            "--workpath",
+            str(work / "build"),
+            "--specpath",
+            str(work),
+            "--add-data",
+            f"{wheel}{sep}.",
+            "--add-binary",
+            f"{uv}{sep}.",
+            "--add-data",
+            f"{branding / 'icon-64.png'}{sep}.",
+            *(["--windowed", "--icon", str(branding / "hylomorph.ico")] if WINDOWS else []),
+        ]
+    )
     shutil.rmtree(work, ignore_errors=True)
     built = out / (name + (".exe" if WINDOWS else ""))
     print(f"Built {built} ({built.stat().st_size / 1e6:.0f} MB) with {wheel.name}")

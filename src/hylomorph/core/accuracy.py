@@ -69,8 +69,13 @@ class ReportData:
 def _rmse(errors: np.ndarray) -> list[float]:
     e = np.asarray(errors, dtype=np.float64)
     axis = np.sqrt((e**2).mean(axis=0))
-    return [float(axis[0]), float(axis[1]), float(axis[2]), float(np.sqrt((e[:, :2] ** 2).sum(axis=1).mean())),
-            float(np.sqrt((e**2).sum(axis=1).mean()))]
+    return [
+        float(axis[0]),
+        float(axis[1]),
+        float(axis[2]),
+        float(np.sqrt((e[:, :2] ** 2).sum(axis=1).mean())),
+        float(np.sqrt((e**2).sum(axis=1).mean())),
+    ]
 
 
 def distortion_field(camera, steps: int = 13) -> list[tuple[float, float, float, float]]:
@@ -84,7 +89,9 @@ def distortion_field(camera, steps: int = 13) -> list[tuple[float, float, float,
     cam = np.c_[(pix[:, 0] - cx) / f, (pix[:, 1] - cy) / f, np.ones(len(pix))]
     distorted = np.asarray(camera.img_from_cam(cam), dtype=np.float64)[:, :2]
     d = distorted - pix
-    return [(float(p[0]), float(p[1]), float(v[0]), float(v[1])) for p, v in zip(pix, d, strict=True)]
+    return [
+        (float(p[0]), float(p[1]), float(v[0]), float(v[1])) for p, v in zip(pix, d, strict=True)
+    ]
 
 
 def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData:
@@ -117,8 +124,10 @@ def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData
         image_id = names.get(im.name)
         width = photo_size(chunk, image_id)[0] if image_id in chunk.images else im.camera.width
         original_scale[im.camera_id] = width / im.camera.width
-        rows = np.array([row[p.point3D_id] for p in im.points2D if p.has_point3D() and p.point3D_id in row],
-                        dtype=np.int64)
+        rows = np.array(
+            [row[p.point3D_id] for p in im.points2D if p.has_point3D() and p.point3D_id in row],
+            dtype=np.int64,
+        )
         seen_by.append(rows)
         if len(rows) == 0:
             continue
@@ -136,8 +145,11 @@ def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData
         from PIL import Image as PILImage
         from PIL import ImageDraw
 
-        footprints = {k: _footprint(im, linear, cam_plane[k], plane[rows])
-                      for k, (im, rows) in enumerate(zip(images, seen_by, strict=True)) if len(rows) >= 3}
+        footprints = {
+            k: _footprint(im, linear, cam_plane[k], plane[rows])
+            for k, (im, rows) in enumerate(zip(images, seen_by, strict=True))
+            if len(rows) >= 3
+        }
         lo = np.percentile(plane[:, :2], 1, axis=0)
         hi = np.percentile(plane[:, :2], 99, axis=0)
         if len(cam_plane):
@@ -165,10 +177,20 @@ def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData
         k = original_scale.get(camera_id, 1.0)
         params = []
         for name, value in zip(camera.params_info.split(", "), camera.params, strict=False):
-            params.append((name, float(value) * (k if name in ("f", "fx", "fy", "cx", "cy") else 1.0)))
+            params.append(
+                (name, float(value) * (k if name in ("f", "fx", "fy", "cx", "cy") else 1.0))
+            )
         field_px = [(x * k, y * k, dx * k, dy * k) for x, y, dx, dy in distortion_field(camera)]
-        models.append(CameraModel(camera.model.name, (round(camera.width * k), round(camera.height * k)), used,
-                                  camera.mean_focal_length() * k, params, field_px))
+        models.append(
+            CameraModel(
+                camera.model.name,
+                (round(camera.width * k), round(camera.height * k)),
+                used,
+                camera.mean_focal_length() * k,
+                params,
+                field_px,
+            )
+        )
 
     # Camera locations against GPS, in the frame's map system.
     gps_errors, gps_names, gps_rmse = None, [], None
@@ -180,7 +202,9 @@ def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData
             exif = by_name[im.name].exif if im.name in by_name else None
             if exif is None or exif.gps_latitude is None or exif.gps_longitude is None:
                 continue
-            en = georef.geodetic_to_utm(np.array([exif.gps_latitude]), np.array([exif.gps_longitude]), *zone)[0]
+            en = georef.geodetic_to_utm(
+                np.array([exif.gps_latitude]), np.array([exif.gps_longitude]), *zone
+            )[0]
             gps = np.array([en[0], en[1], exif.gps_altitude or 0.0])
             rows_e.append(cam_plane[k] - gps)
             gps_names.append(im.name)
@@ -188,7 +212,11 @@ def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData
             gps_errors = np.asarray(rows_e)
             gps_rmse = _rmse(gps_errors)
 
-    gcp_fit = chunk.gcp_fit if chunk.gcp_fit and chunk.gcp_fit.get("model_dir") == str(model_dir) else None
+    gcp_fit = (
+        chunk.gcp_fit
+        if chunk.gcp_fit and chunk.gcp_fit.get("model_dir") == str(model_dir)
+        else None
+    )
 
     def map_info(path: str | None, json_name: str, preview: str) -> dict | None:
         if not path or not (Path(path) / json_name).is_file():
@@ -234,7 +262,9 @@ def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData
 def _footprint(image, linear: np.ndarray, centre: np.ndarray, seen: np.ndarray) -> np.ndarray:
     """The ground a photo covers, as a polygon in plane XY."""
     camera = image.camera
-    corners = np.array([[0, 0], [camera.width, 0], [camera.width, camera.height], [0, camera.height]], float)
+    corners = np.array(
+        [[0, 0], [camera.width, 0], [camera.width, camera.height], [0, camera.height]], float
+    )
     ray_cam = np.asarray(camera.cam_from_img(corners), dtype=np.float64)[:, :2]
     ray_cam = np.c_[ray_cam, np.ones(4)]
     rotation = image.cam_from_world().matrix()[:, :3]

@@ -16,12 +16,18 @@ from hylomorph.reconstruction.mapping import MapFrame
 
 
 def _frame(epsg: int | None = 32630) -> MapFrame:
-    return MapFrame(2.0 * np.eye(3), np.array([440000.0, 4474000.0, 650.0]), "m", epsg, "WGS 84 / UTM zone 30N")
+    return MapFrame(
+        2.0 * np.eye(3), np.array([440000.0, 4474000.0, 650.0]), "m", epsg, "WGS 84 / UTM zone 30N"
+    )
 
 
 def _cloud(n: int = 2000):
     rng = np.random.default_rng(0)
-    return rng.uniform(-50, 50, (n, 3)), rng.integers(0, 256, (n, 3)).astype(np.uint8), np.tile([0, 0, 1.0], (n, 1))
+    return (
+        rng.uniform(-50, 50, (n, 3)),
+        rng.integers(0, 256, (n, 3)).astype(np.uint8),
+        np.tile([0, 0, 1.0], (n, 1)),
+    )
 
 
 @pytest.mark.parametrize("fmt", ["LAS", "LAZ"])
@@ -46,13 +52,26 @@ def test_ply_double_and_xyz(tmp_path):
     frame = _frame()
     ply = SE.export_points(xyz, rgb, normals, frame, tmp_path / "c.ply", "PLY")
     raw = ply.read_bytes()
-    body = raw[raw.index(b"end_header\n") + len(b"end_header\n"):]
-    rec = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8"), ("nx", "<f4"), ("ny", "<f4"), ("nz", "<f4"),
-                    ("r", "u1"), ("g", "u1"), ("b", "u1")])
+    body = raw[raw.index(b"end_header\n") + len(b"end_header\n") :]
+    rec = np.dtype(
+        [
+            ("x", "<f8"),
+            ("y", "<f8"),
+            ("z", "<f8"),
+            ("nx", "<f4"),
+            ("ny", "<f4"),
+            ("nz", "<f4"),
+            ("r", "u1"),
+            ("g", "u1"),
+            ("b", "u1"),
+        ]
+    )
     data = np.frombuffer(body, dtype=rec)
     assert np.allclose(np.c_[data["x"], data["y"], data["z"]], frame.to_plane(xyz), atol=1e-6)
     assert np.allclose(data["nz"], 1.0)
-    txt = SE.export_points(xyz, rgb, None, frame, tmp_path / "c.xyz", "XYZ").read_text().splitlines()
+    txt = (
+        SE.export_points(xyz, rgb, None, frame, tmp_path / "c.xyz", "XYZ").read_text().splitlines()
+    )
     assert txt[0].startswith("//") and len(txt) == 101
 
 
@@ -68,8 +87,12 @@ def _textured_grid(folder, n: int = 60):
             faces += [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]
     faces = np.array(faces, dtype=np.int32)
     uv_v = np.c_[x.ravel() / 100, y.ravel() / 100]
-    np.savez(folder / "viewport.npz", vertices=vertices.astype(np.float32), faces=faces,
-             uvs=uv_v[faces].astype(np.float32))
+    np.savez(
+        folder / "viewport.npz",
+        vertices=vertices.astype(np.float32),
+        faces=faces,
+        uvs=uv_v[faces].astype(np.float32),
+    )
     tex = np.zeros((64, 64, 3), dtype=np.uint8)
     tex[..., 0] = np.linspace(0, 255, 64)[None, :]
     PILImage.fromarray(tex).save(folder / "texture.png")
@@ -82,7 +105,7 @@ def _read_glb(path):
     assert magic == 0x46546C67 and version == 2 and total == len(raw)
     length, kind = struct.unpack("<II", raw[12:20])
     assert kind == 0x4E4F534A
-    return json.loads(raw[20:20 + length])
+    return json.loads(raw[20 : 20 + length])
 
 
 def test_3d_tiles_tree_georeferenced(tmp_path):

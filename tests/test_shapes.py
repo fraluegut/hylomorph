@@ -28,7 +28,9 @@ def _prop(mask, score=0.9, source="colour"):
 def test_forms_rectangle_circle_and_wavy_polygon():
     form, poly = sh.fit_form(_rect(100, 200, 0, 0, 200, 100), (40, 50))
     assert form == "rectangle"
-    assert np.allclose(min(poly[:, 0]), 40, atol=1.5) and np.allclose(max(poly[:, 1]), 149, atol=1.5)
+    assert np.allclose(min(poly[:, 0]), 40, atol=1.5) and np.allclose(
+        max(poly[:, 1]), 149, atol=1.5
+    )
     form, poly = sh.fit_form(_disc(81, 81, 40, 40, 38))
     assert form == "circle"
     # a plate whose top edge waves (as a kick plate): not a rectangle
@@ -49,8 +51,16 @@ def test_tidy_drops_duplicates_crossings_and_the_background():
     knob = _disc(h, w, 220, 200, 8)
     crossing = _rect(h, w, 200, 100, 400, 300)  # half on the leaf, half off
     background = valid.copy()
-    kept = sh.tidy([_prop(leaf, 0.95), _prop(again, 0.9), _prop(knob, 0.9), _prop(crossing, 0.85),
-                    _prop(background, 0.99)], valid)
+    kept = sh.tidy(
+        [
+            _prop(leaf, 0.95),
+            _prop(again, 0.9),
+            _prop(knob, 0.9),
+            _prop(crossing, 0.85),
+            _prop(background, 0.99),
+        ],
+        valid,
+    )
     boxes = [b for _m, b, _s, _src in kept]
     assert len(kept) == 2
     assert (100, 50, 250, 350) in boxes
@@ -69,7 +79,12 @@ def test_nesting_and_owner_map():
     sh.nest(shapes)
     assert shapes[2].parent == 1 and shapes[1].parent == 0 and shapes[0].parent == -1
     owner = sh.owner_map(shapes, (h, w))
-    assert owner[170, 130] == 2 and owner[100, 100] == 1 and owner[100, 200] == 0 and owner[10, 10] == -1
+    assert (
+        owner[170, 130] == 2
+        and owner[100, 100] == 1
+        and owner[100, 200] == 0
+        and owner[10, 10] == -1
+    )
 
 
 def test_hiding_a_shape_hides_what_it_holds():
@@ -79,15 +94,26 @@ def test_hiding_a_shape_hides_what_it_holds():
     door = _rect(h, w, 20, 10, 140, 110)
     knob = _disc(h, w, 110, 60, 5)
     shapes = []
-    for k, (m, name, kind) in enumerate(((door, "Door leaf", "opening"), (knob, "Knob", "fixture"))):
+    for k, (m, name, kind) in enumerate(
+        ((door, "Door leaf", "opening"), (knob, "Knob", "fixture"))
+    ):
         cm, box = sh._crop(m)
         form, poly = sh.fit_form(cm, box[:2])
-        shapes.append(sh.Shape(k, cm, box, poly, form, int(m.sum()), 1.0, "colour", name=name, kind=kind))
+        shapes.append(
+            sh.Shape(k, cm, box, poly, form, int(m.sum()), 1.0, "colour", name=name, kind=kind)
+        )
     sh.nest(shapes)
     cam = ds.DrawingCamera(np.eye(3), np.zeros(3), "orthographic", w, h, 0.01)
-    r = ds.Render(cam, np.ones((h, w), bool), np.zeros((h, w), np.float32), np.zeros((h, w), np.float32),
-                  np.dstack([np.zeros((h, w, 2)), np.ones((h, w))]).astype(np.float32), np.zeros((h, w, 3)),
-                  np.full((h, w, 3), 120, np.uint8), np.full((h, w), 0.01, np.float32))
+    r = ds.Render(
+        cam,
+        np.ones((h, w), bool),
+        np.zeros((h, w), np.float32),
+        np.zeros((h, w), np.float32),
+        np.dstack([np.zeros((h, w, 2)), np.ones((h, w))]).astype(np.float32),
+        np.zeros((h, w, 3)),
+        np.full((h, w, 3), 120, np.uint8),
+        np.full((h, w), 0.01, np.float32),
+    )
     layers = ds.Layers(r, [], [], [], None, ds.StudioSettings(surface_lines=False, elements=False))
     layers.set_shapes(shapes)
     look = ds.Look(photo=1.0, elements={"Door leaf": 0.0})

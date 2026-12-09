@@ -150,7 +150,9 @@ class FirstRunDialog(QDialog):
         app = QApplication.instance()
         if app is not None:
             theme.apply(app, name)
-        self.logo.setPixmap(self._logo_pixmap(300, dark=name == "Dark", ratio=self.devicePixelRatioF()))
+        self.logo.setPixmap(
+            self._logo_pixmap(300, dark=name == "Dark", ratio=self.devicePixelRatioF())
+        )
         self.updates_note.setStyleSheet(f"color: {theme.COLORS['text_secondary']};")
 
     def save(self) -> None:

@@ -60,9 +60,13 @@ class WorkspacePanel(QWidget):
         active = project.manifest.active_chunk_id
         several = len(project.manifest.chunks) > 1
         for chunk in project.manifest.chunks.values():
-            chunk_item = QTreeWidgetItem([chunk.name + (" (active)" if several and chunk.id == active else "")])
+            chunk_item = QTreeWidgetItem(
+                [chunk.name + (" (active)" if several and chunk.id == active else "")]
+            )
             chunk_item.setData(0, _CHUNK_ROLE, chunk.id)
-            chunk_item.setToolTip(0, "Double-click to make it the active chunk; right-click for more")
+            chunk_item.setToolTip(
+                0, "Double-click to make it the active chunk; right-click for more"
+            )
             if chunk.id == active:
                 font = QFont(chunk_item.font(0))
                 font.setBold(True)
@@ -96,6 +100,7 @@ class WorkspacePanel(QWidget):
     @staticmethod
     def _document_rows(chunk: Chunk, chunk_item: QTreeWidgetItem) -> None:
         """What was made from the model, each to open in a tab."""
+
         def doc(parent, text, kind, ident, tip):
             item = QTreeWidgetItem([text])
             item.setData(0, _DOC_ROLE, (kind, ident))
@@ -104,21 +109,42 @@ class WorkspacePanel(QWidget):
             return item
 
         if chunk.dem_path:
-            doc(chunk_item, "DEM — built", "map", "", "Double-click to open the map (DEM and orthomosaic) in a tab")
+            doc(
+                chunk_item,
+                "DEM — built",
+                "map",
+                "",
+                "Double-click to open the map (DEM and orthomosaic) in a tab",
+            )
         orthos = [e for e in chunk.orthomosaics if e.get("path")]
         if orthos or chunk.ortho_path:
-            group = doc(chunk_item, f"Orthomosaics ({len(orthos) or 1})", "orthos", "",
-                        "Double-click to list them (export, rename, delete, draw)")
+            group = doc(
+                chunk_item,
+                f"Orthomosaics ({len(orthos) or 1})",
+                "orthos",
+                "",
+                "Double-click to list them (export, rename, delete, draw)",
+            )
             for e in orthos:
-                doc(group, f"{e.get('name', 'Orthomosaic')} ({e.get('view', 'Top')})", "ortho", e["id"],
-                    "Double-click to open it in a tab")
+                doc(
+                    group,
+                    f"{e.get('name', 'Orthomosaic')} ({e.get('view', 'Top')})",
+                    "ortho",
+                    e["id"],
+                    "Double-click to open it in a tab",
+                )
         if chunk.drawings:
             group = QTreeWidgetItem([f"Drawings ({len(chunk.drawings)})"])
             chunk_item.addChild(group)
             for e in chunk.drawings:
-                doc(group, e["name"], e["kind"], e["id"],
+                doc(
+                    group,
+                    e["name"],
+                    e["kind"],
+                    e["id"],
                     f"{DOC_KINDS.get(e['kind'], e['kind'])}, {e.get('created', '')[:16].replace('T', ' ')}: "
-                    "double-click to open it in a tab; right-click to rename or remove")
+                    "double-click to open it in a tab; right-click to rename or remove",
+                )
 
     @staticmethod
     def _stage_rows(chunk: Chunk) -> list[tuple[str, bool, str | None]]:
@@ -173,8 +199,13 @@ class WorkspacePanel(QWidget):
             kind, ident = document
             menu.addAction("Open", lambda: self.document_requested.emit(chunk_id, kind, ident))
             if kind in DOC_KINDS:
-                menu.addAction("Rename…", lambda: self.drawing_rename_requested.emit(chunk_id, ident))
-                menu.addAction("Remove from the chunk…", lambda: self.drawing_remove_requested.emit(chunk_id, ident))
+                menu.addAction(
+                    "Rename…", lambda: self.drawing_rename_requested.emit(chunk_id, ident)
+                )
+                menu.addAction(
+                    "Remove from the chunk…",
+                    lambda: self.drawing_remove_requested.emit(chunk_id, ident),
+                )
             menu.addSeparator()
         if chunk_id:
             menu.addAction("Set Active", lambda: self.chunk_activated.emit(chunk_id))

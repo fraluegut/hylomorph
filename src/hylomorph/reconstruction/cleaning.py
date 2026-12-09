@@ -42,7 +42,9 @@ CLEAN_PRESETS: dict[str, CleanPreset] = {
     for p in (
         CleanPreset("Gentle", 3.0, 6.0, 0.0005, "Only obvious noise and tiny specks."),
         CleanPreset("Normal", 2.2, 5.0, 0.002, "Noise and small blobs floating in the air."),
-        CleanPreset("Strong", 1.6, 4.0, 0.01, "Also larger detached pieces — check before deleting."),
+        CleanPreset(
+            "Strong", 1.6, 4.0, 0.01, "Also larger detached pieces — check before deleting."
+        ),
     )
 }
 DEFAULT_CLEAN = "Normal"
@@ -119,7 +121,9 @@ def find_floating_points(
     check(cancel_token)
 
     say("Finding stray points…")
-    _, kept = _o3d_cloud(xyz).remove_statistical_outlier(nb_neighbors=NEIGHBOURS, std_ratio=settings.std_ratio)
+    _, kept = _o3d_cloud(xyz).remove_statistical_outlier(
+        nb_neighbors=NEIGHBOURS, std_ratio=settings.std_ratio
+    )
     stray = np.ones(n, dtype=bool)
     stray[np.asarray(kept, dtype=np.int64)] = False
     check(cancel_token)

@@ -36,8 +36,16 @@ class BatchFlowMixin(WindowPart):
         if self.project is None:
             return
         if not self._batch_jobs:
-            self._batch_jobs = [batch.BatchJob(kind) for kind in (
-                "Align Photos", "Build Dense Cloud", "Build Model", "Build Texture", "Save Project")]
+            self._batch_jobs = [
+                batch.BatchJob(kind)
+                for kind in (
+                    "Align Photos",
+                    "Build Dense Cloud",
+                    "Build Model",
+                    "Build Texture",
+                    "Save Project",
+                )
+            ]
         dialog = BatchDialog(self._batch_jobs, len(self.project.manifest.chunks), self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -50,11 +58,22 @@ class BatchFlowMixin(WindowPart):
         if not steps:
             return
         chunks = self.project.manifest.chunks
-        task_list = [self.tasks.add(job.kind, chunks[cid].name if cid in chunks else "", batch=title)
-                     for cid, job in steps]
-        self._batch = {"title": title, "steps": steps, "index": -1, "results": [], "failed": set(), "running": False,
-                       "job": None, "started": time.monotonic(),
-                       "home": self.project.manifest.active_chunk_id, "tasks": task_list}
+        task_list = [
+            self.tasks.add(job.kind, chunks[cid].name if cid in chunks else "", batch=title)
+            for cid, job in steps
+        ]
+        self._batch = {
+            "title": title,
+            "steps": steps,
+            "index": -1,
+            "results": [],
+            "failed": set(),
+            "running": False,
+            "job": None,
+            "started": time.monotonic(),
+            "home": self.project.manifest.active_chunk_id,
+            "tasks": task_list,
+        }
         self.bottom_tabs.setCurrentWidget(self.console_panel)
         self.console_panel.append_stage(f"— {title}: {len(steps)} step(s) —")
         QTimer.singleShot(0, self._batch_next)
@@ -85,8 +104,10 @@ class BatchFlowMixin(WindowPart):
         self.tasks.start(run["tasks"][run["index"]])
         if self._graph_editor is not None:
             self._graph_editor.set_running(job.kind)
-        self.console_panel.append_stage(f"Batch step {run['index'] + 1}/{len(run['steps'])}: {job.kind}"
-                                        + (f" on {manifest.chunks[chunk_id].name}" if chunk_id else ""))
+        self.console_panel.append_stage(
+            f"Batch step {run['index'] + 1}/{len(run['steps'])}: {job.kind}"
+            + (f" on {manifest.chunks[chunk_id].name}" if chunk_id else "")
+        )
         handlers = {
             "Align Photos": self._align_photos,
             "Build Dense Cloud": self._build_dense_cloud,
@@ -111,7 +132,11 @@ class BatchFlowMixin(WindowPart):
             if job.kind == "Photo Copy":
                 chunk = self.project.active_chunk
                 size = int(job.values["max_size"])
-                same = [ps for ps in chunk.photo_sets.values() if ps.max_size == size and Path(ps.directory).is_dir()]
+                same = [
+                    ps
+                    for ps in chunk.photo_sets.values()
+                    if ps.max_size == size and Path(ps.directory).is_dir()
+                ]
                 if size > 0 and not same:
                     self._create_photo_copy(size)  # a stage: the batch goes on when it ends
                     if self._stage_thread is not None:
@@ -157,8 +182,11 @@ class BatchFlowMixin(WindowPart):
         name = f"{chunk.name}_{'dem' if kind == 'dem' else 'orthomosaic'}"
         try:
             folder = Path(job.values["folder"])
-            written = (mapping.export_raster(source / "dem.tif", folder, name) if kind == "dem"
-                       else mapping.export_orthomosaic(source, folder, name))
+            written = (
+                mapping.export_raster(source / "dem.tif", folder, name)
+                if kind == "dem"
+                else mapping.export_orthomosaic(source, folder, name)
+            )
         except (OSError, ValueError) as exc:
             self._batch["error"] = str(exc)
             return False
@@ -176,11 +204,18 @@ class BatchFlowMixin(WindowPart):
         transform = np.eye(4)
         transform[:3, :3], transform[:3, 3] = frame.linear, frame.offset
         folder = Path(job.values["folder"] or self.project.processing_dir / "exports") / (
-            f"{chunk.name.replace(' ', '_')}_cameras")
+            f"{chunk.name.replace(' ', '_')}_cameras"
+        )
         files = camera_export.export_cameras(
-            Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), folder,
-            camera_export.ExportCamerasSettings(undistort=bool(job.values.get("undistort")), transform=transform.tolist(),
-                                                metres_per_unit=1.0 if frame.units == "m" else None))
+            Path(chunk.sparse_model_dir),
+            Path(chunk.alignment_image_dir),
+            folder,
+            camera_export.ExportCamerasSettings(
+                undistort=bool(job.values.get("undistort")),
+                transform=transform.tolist(),
+                metres_per_unit=1.0 if frame.units == "m" else None,
+            ),
+        )
         self.console_panel.append_stage(f"Exported {', '.join(p.name for p in files)} to {folder}")
         return True
 
@@ -205,7 +240,12 @@ class BatchFlowMixin(WindowPart):
         chunk = self.project.manifest.chunks.get(chunk_id) if chunk_id else None
         tasks = self._batch.get("tasks") or []
         if 0 <= self._batch["index"] < len(tasks):
-            state = {"done": SUCCESS, "failed": ERROR, "cancelled": STOPPED, "skipped": SKIPPED}.get(status, ERROR)
+            state = {
+                "done": SUCCESS,
+                "failed": ERROR,
+                "cancelled": STOPPED,
+                "skipped": SKIPPED,
+            }.get(status, ERROR)
             self.tasks.finish(tasks[self._batch["index"]], state, note)
         self._batch["results"].append((chunk.name if chunk else "", job.kind, status, note))
 
@@ -226,16 +266,27 @@ class BatchFlowMixin(WindowPart):
         done = sum(1 for r in run["results"] if r[2] == "done")
         lines = []
         for chunk_name, kind, status, note in run["results"]:
-            where = f" ({chunk_name})" if chunk_name and len(self.project.manifest.chunks) > 1 else ""
-            lines.append(f"{'✓' if status == 'done' else '✗'} {kind}{where}: {status}" + (f" — {note}" if note else ""))
-        self.console_panel.append_stage(f"— {run['title']}: {done}/{len(run['results'])} done in "
-                                        f"{format_duration(elapsed)} —")
+            where = (
+                f" ({chunk_name})" if chunk_name and len(self.project.manifest.chunks) > 1 else ""
+            )
+            lines.append(
+                f"{'✓' if status == 'done' else '✗'} {kind}{where}: {status}"
+                + (f" — {note}" if note else "")
+            )
+        self.console_panel.append_stage(
+            f"— {run['title']}: {done}/{len(run['results'])} done in {format_duration(elapsed)} —"
+        )
         for line in lines:
             self.console_panel.append_stage(line)
-        box = QMessageBox(QMessageBox.Icon.Information if done == len(run["results"]) else QMessageBox.Icon.Warning,
-                          run["title"],
-                          f"{done} of {len(run['results'])} step(s) done in {format_duration(elapsed)}.",
-                          QMessageBox.StandardButton.Ok, self)
+        box = QMessageBox(
+            QMessageBox.Icon.Information
+            if done == len(run["results"])
+            else QMessageBox.Icon.Warning,
+            run["title"],
+            f"{done} of {len(run['results'])} step(s) done in {format_duration(elapsed)}.",
+            QMessageBox.StandardButton.Ok,
+            self,
+        )
         box.setDetailedText("\n".join(lines))
         box.setInformativeText("\n".join(lines[:12]) + ("\n…" if len(lines) > 12 else ""))
         box.setModal(False)
@@ -268,10 +319,16 @@ class BatchFlowMixin(WindowPart):
     def _script_names(self) -> dict:
         import hylomorph
 
-        return {"window": self, "project": self.project,
-                "chunk": self.project.active_chunk if self.project else None,
-                "graph": self.graph_editor.graph, "editor": self.graph_editor,
-                "compute": self.graph_editor.compute_kinds, "np": np, "hylomorph": hylomorph}
+        return {
+            "window": self,
+            "project": self.project,
+            "chunk": self.project.active_chunk if self.project else None,
+            "graph": self.graph_editor.graph,
+            "editor": self.graph_editor,
+            "compute": self.graph_editor.compute_kinds,
+            "np": np,
+            "hylomorph": hylomorph,
+        }
 
     def _show_graph(self) -> None:
         """Workflow > Processing Graph: the Graph Editor tab of the bottom dock."""
@@ -287,8 +344,11 @@ class BatchFlowMixin(WindowPart):
             except (ValueError, TypeError, KeyError):
                 pass
         done = [s for s in chunk.processing_steps if s.get("replayable")]
-        return (processing_graph.from_steps(chunk.processing_steps) if done
-                else processing_graph.from_template("3D model (textured)"))
+        return (
+            processing_graph.from_steps(chunk.processing_steps)
+            if done
+            else processing_graph.from_template("3D model (textured)")
+        )
 
     def _sync_graph(self) -> None:
         """The Graph Editor tab shows the active chunk's graph (another chunk, or
@@ -298,7 +358,10 @@ class BatchFlowMixin(WindowPart):
             self.graph_editor.load_graph(processing_graph.Graph())
             self._graph_chunk = None
             return
-        if getattr(self, "_graph_chunk", None) == chunk.id and chunk.graph == self.graph_editor.graph.to_json():
+        if (
+            getattr(self, "_graph_chunk", None) == chunk.id
+            and chunk.graph == self.graph_editor.graph.to_json()
+        ):
             self.graph_editor.refresh()
             return
         graph = self._chunk_graph(chunk)
@@ -335,7 +398,9 @@ class BatchFlowMixin(WindowPart):
             return
         self._flow_export_target = Path(folder)
         self._flow_view = self._viewport_jpeg()
-        self._run_stage("Fingerprinting the photos", provenance.photo_manifest, (chunk,), self._on_flow_photos)
+        self._run_stage(
+            "Fingerprinting the photos", provenance.photo_manifest, (chunk,), self._on_flow_photos
+        )
 
     def _viewport_jpeg(self) -> bytes | None:
         """The 3D view as it is now, as JPEG bytes, for the report."""
@@ -352,12 +417,18 @@ class BatchFlowMixin(WindowPart):
     def _on_flow_photos(self, photos: list) -> None:
         chunk = self.project.active_chunk
         folder = self._flow_export_target
-        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", f"{self.project.name}_{chunk.name}").strip("_") or "flow"
+        stem = (
+            re.sub(r"[^A-Za-z0-9_-]+", "_", f"{self.project.name}_{chunk.name}").strip("_")
+            or "flow"
+        )
         flow = provenance.build_flow(self.project.name, chunk, photos)
         images: dict[str, bytes] = {}
         if self._flow_view:
             images["3D view"] = self._flow_view
-        for kind, name, preview in (("ortho", "Orthomosaic", "ortho_preview.png"), ("dem", "DEM", "dem_preview.png")):
+        for kind, name, preview in (
+            ("ortho", "Orthomosaic", "ortho_preview.png"),
+            ("dem", "DEM", "dem_preview.png"),
+        ):
             directory = self._map_dir(chunk, kind)
             data = flow_report.preview_jpeg(directory / preview) if directory else None
             if data:
@@ -367,7 +438,9 @@ class BatchFlowMixin(WindowPart):
             flow_path = folder / f"{stem}.hylflow"
             provenance.save_flow(flow_path, flow)
             report_path = folder / f"{stem}_report.html"
-            report_path.write_text(flow_report.render_report(flow, images, flow_path.name), encoding="utf-8")
+            report_path.write_text(
+                flow_report.render_report(flow, images, flow_path.name), encoding="utf-8"
+            )
         except OSError as exc:
             QMessageBox.warning(self, "Export Processing Report", f"Could not write: {exc}")
             return
@@ -376,7 +449,10 @@ class BatchFlowMixin(WindowPart):
         manual = sum(1 for s in flow["steps"] if not s.get("replayable") and not s.get("input"))
         self.statusBar().showMessage(
             f"Exported {flow_path.name} and {report_path.name} ({len(flow['steps'])} steps"
-            + (f", {manual} manual" if manual else "") + ")", 15000)
+            + (f", {manual} manual" if manual else "")
+            + ")",
+            15000,
+        )
 
     def _open_file(self, path: Path) -> None:
         """Open in the system's viewer (Windows' under WSL)."""
@@ -387,7 +463,9 @@ class BatchFlowMixin(WindowPart):
                 subprocess.Popen(["wslview", str(path)])
                 return
             if shutil.which("explorer.exe") and shutil.which("wslpath"):
-                win = subprocess.run(["wslpath", "-w", str(path)], capture_output=True, text=True, check=False)
+                win = subprocess.run(
+                    ["wslpath", "-w", str(path)], capture_output=True, text=True, check=False
+                )
                 subprocess.Popen(["explorer.exe", win.stdout.strip()])
                 return
         except OSError:
@@ -399,7 +477,9 @@ class BatchFlowMixin(WindowPart):
 
     def _pick_flow_file(self, title: str) -> Path | None:
 
-        path, _ = QFileDialog.getOpenFileName(self, title, "", "Processing flow (*.hylflow);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, title, "", "Processing flow (*.hylflow);;All files (*)"
+        )
         return Path(path) if path else None
 
     def _replay_flow(self) -> None:
@@ -416,20 +496,31 @@ class BatchFlowMixin(WindowPart):
             return
         jobs, manual = provenance.replay_plan(flow)
         if not jobs:
-            QMessageBox.information(self, "Replay Processing Flow", "The flow has no steps that can be replayed.")
+            QMessageBox.information(
+                self, "Replay Processing Flow", "The flow has no steps that can be replayed."
+            )
             return
         listing = "\n".join(f"{n}. {stage}" for n, (stage, _s) in enumerate(jobs, 1))
-        text = (f"{len(flow.get('photos', []))} photos, {len(jobs)} step(s) to run with the recorded settings "
-                f"and seed:\n\n{listing}")
+        text = (
+            f"{len(flow.get('photos', []))} photos, {len(jobs)} step(s) to run with the recorded settings "
+            f"and seed:\n\n{listing}"
+        )
         if manual:
-            text += ("\n\nNot replayable (manual edits, repeat them by hand if needed): "
-                     + ", ".join(s.get("stage", "") for s in manual[:10]) + ("…" if len(manual) > 10 else ""))
+            text += (
+                "\n\nNot replayable (manual edits, repeat them by hand if needed): "
+                + ", ".join(s.get("stage", "") for s in manual[:10])
+                + ("…" if len(manual) > 10 else "")
+            )
         if chunk.photo_count == 0:
             text += "\n\nNext, choose the folder with the original photos: they are matched by fingerprint."
         else:
             text += "\n\nThe chunk's photos are checked against the flow's fingerprints first."
-        answer = QMessageBox.question(self, "Replay Processing Flow", text,
-                                      QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
+        answer = QMessageBox.question(
+            self,
+            "Replay Processing Flow",
+            text,
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+        )
         if answer != QMessageBox.StandardButton.Ok:
             return
         self._replay = {"flow": flow, "jobs": jobs, "name": path.name}
@@ -437,17 +528,27 @@ class BatchFlowMixin(WindowPart):
             folder = pick_folder(self, "Folder with the original photos")
             if folder is None:
                 return
-            self._run_stage("Fingerprinting the photos", provenance.hash_folder, (Path(folder),),
-                            self._on_replay_folder_hashed)
+            self._run_stage(
+                "Fingerprinting the photos",
+                provenance.hash_folder,
+                (Path(folder),),
+                self._on_replay_folder_hashed,
+            )
         else:
-            self._run_stage("Fingerprinting the photos", provenance.photo_manifest, (chunk,),
-                            self._on_replay_chunk_hashed)
+            self._run_stage(
+                "Fingerprinting the photos",
+                provenance.photo_manifest,
+                (chunk,),
+                self._on_replay_chunk_hashed,
+            )
 
     def _on_replay_folder_hashed(self, available: dict) -> None:
         flow = self._replay["flow"]
         found, missing = provenance.match_photos(flow, available)
         if not found:
-            QMessageBox.warning(self, "Replay Processing Flow", "None of the flow's photos are in that folder.")
+            QMessageBox.warning(
+                self, "Replay Processing Flow", "None of the flow's photos are in that folder."
+            )
             return
         if missing and not self._replay_accepts_missing(missing, len(flow["photos"])):
             return
@@ -461,9 +562,12 @@ class BatchFlowMixin(WindowPart):
         expected = {p.get("sha256") for p in flow.get("photos", [])}
         extra = sum(1 for p in photos if p.get("sha256") not in expected)
         if extra:
-            QMessageBox.warning(self, "Replay Processing Flow",
-                                f"The chunk has {extra} photo(s) that are not in the flow: the result would "
-                                "differ. Replay into a new project or chunk with only the flow's photos.")
+            QMessageBox.warning(
+                self,
+                "Replay Processing Flow",
+                f"The chunk has {extra} photo(s) that are not in the flow: the result would "
+                "differ. Replay into a new project or chunk with only the flow's photos.",
+            )
             return
         if missing and not self._replay_accepts_missing(missing, len(flow["photos"])):
             return
@@ -472,17 +576,21 @@ class BatchFlowMixin(WindowPart):
     def _replay_accepts_missing(self, missing: list[str], total: int) -> bool:
         names = ", ".join(missing[:8]) + ("…" if len(missing) > 8 else "")
         answer = QMessageBox.question(
-            self, "Replay Processing Flow",
+            self,
+            "Replay Processing Flow",
             f"{len(missing)} of {total} photos were not found ({names}). Replaying without them will give a "
             "different result. Replay anyway?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
         return answer == QMessageBox.StandardButton.Yes
 
     def _replay_run(self) -> None:
         replay, self._replay = self._replay, None
         if replay is None:
             return
-        jobs = [batch.BatchJob(stage, settings, all_chunks=False) for stage, settings in replay["jobs"]]
+        jobs = [
+            batch.BatchJob(stage, settings, all_chunks=False) for stage, settings in replay["jobs"]
+        ]
         self._start_batch(jobs, f"Replay of {replay['name']}")
 
     def _compare_flows(self) -> None:
@@ -499,7 +607,9 @@ class BatchFlowMixin(WindowPart):
             return
         out = second.with_name(f"compare_{first.stem}_vs_{second.stem}.html")
         try:
-            out.write_text(flow_report.render_comparison(a, b, first.name, second.name), encoding="utf-8")
+            out.write_text(
+                flow_report.render_comparison(a, b, first.name, second.name), encoding="utf-8"
+            )
         except OSError as exc:
             QMessageBox.warning(self, "Compare Flows", f"Could not write the comparison: {exc}")
             return

@@ -64,7 +64,9 @@ class CloudEditMixin(WindowPart):
             return
         self._set_ground_level(level)
 
-    def _on_model_transform_changed(self, rotation: list[list[float]], translation: list[float]) -> None:
+    def _on_model_transform_changed(
+        self, rotation: list[list[float]], translation: list[float]
+    ) -> None:
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
@@ -105,7 +107,10 @@ class CloudEditMixin(WindowPart):
                 sfm.write_without_points(Path(chunk.sparse_model_dir), removed_ids, path)
                 chunk.sparse_model_dir = str(path)
                 chunk.sparse_point_count = len(edited)
-                self._result_cache[("sparse", str(path))] = (edited, self._camera_poses.get(chunk.id, []))
+                self._result_cache[("sparse", str(path))] = (
+                    edited,
+                    self._camera_poses.get(chunk.id, []),
+                )
         except Exception as exc:  # noqa: BLE001 — report, keep the old cloud
             QMessageBox.warning(self, "Delete Points", f"Could not save the edited cloud: {exc}")
             return
@@ -123,9 +128,15 @@ class CloudEditMixin(WindowPart):
                     self._set_display_mode(mode)
                     break
         kind = self.viewport.displayed_cloud_kind
-        cloud = (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id) if kind else None
+        cloud = (
+            (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id)
+            if kind
+            else None
+        )
         if cloud is None or len(cloud) == 0:
-            QMessageBox.information(self, "Clean Floating Points", "Build a point cloud first (Align Photos).")
+            QMessageBox.information(
+                self, "Clean Floating Points", "Build a point cloud first (Align Photos)."
+            )
             return
         preset = self._ask_clean_preset(kind, len(cloud))
         if preset is None:
@@ -144,8 +155,12 @@ class CloudEditMixin(WindowPart):
         dialog.setWindowTitle("Clean Floating Points")
         form = QFormLayout(dialog)
         name = "dense cloud" if kind == "dense" else "tie points"
-        form.addRow(QLabel(f"Cleans the <b>{name}</b> ({points:,} points). The points found are shown "
-                           "in red before anything is deleted, and deleting can be undone."))
+        form.addRow(
+            QLabel(
+                f"Cleans the <b>{name}</b> ({points:,} points). The points found are shown "
+                "in red before anything is deleted, and deleting can be undone."
+            )
+        )
         level = QComboBox(dialog)
         for preset in cleaning.CLEAN_PRESETS.values():
             level.addItem(preset.name, preset.name)
@@ -178,8 +193,16 @@ class CloudEditMixin(WindowPart):
     def _confirm_clean(self, result: cleaning.CleanResult) -> None:
         chunk = self.project.active_chunk if self.project else None
         kind = self.viewport.displayed_cloud_kind
-        cloud = (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id) if chunk and kind else None
-        if cloud is None or self._clean_target != (kind, len(cloud)) or len(result.mask) != len(cloud):
+        cloud = (
+            (self._dense_clouds if kind == "dense" else self._sparse_clouds).get(chunk.id)
+            if chunk and kind
+            else None
+        )
+        if (
+            cloud is None
+            or self._clean_target != (kind, len(cloud))
+            or len(result.mask) != len(cloud)
+        ):
             return  # the cloud changed meanwhile
         if result.count == 0:
             QMessageBox.information(self, "Clean Floating Points", "No floating points found.")
@@ -189,10 +212,13 @@ class CloudEditMixin(WindowPart):
         box = QMessageBox(self)
         box.setWindowTitle("Clean Floating Points")
         box.setIcon(QMessageBox.Icon.Question)
-        box.setText(f"<b>{result.count:,} floating points</b> ({result.count / len(cloud):.1%}) found, shown in red.")
+        box.setText(
+            f"<b>{result.count:,} floating points</b> ({result.count / len(cloud):.1%}) found, shown in red."
+        )
         box.setInformativeText(
             f"{result.stray:,} stray points and {result.in_blobs:,} points in {result.blobs:,} small detached "
-            "blobs." + (f" {hidden:,} of them are outside the region and not drawn." if hidden > 0 else "")
+            "blobs."
+            + (f" {hidden:,} of them are outside the region and not drawn." if hidden > 0 else "")
             + "\n\nDelete them? (Edit → Undo brings them back.)"
         )
         delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
@@ -226,7 +252,9 @@ class CloudEditMixin(WindowPart):
             return
         cloud = self._segmentation[0]
         current = (
-            {id(self._dense_clouds.get(chunk.id)), id(self._sparse_clouds.get(chunk.id))} if chunk else set()
+            {id(self._dense_clouds.get(chunk.id)), id(self._sparse_clouds.get(chunk.id))}
+            if chunk
+            else set()
         )
         if id(cloud) not in current:
             self._segmentation = None
@@ -321,7 +349,9 @@ class CloudEditMixin(WindowPart):
         else:
             surface = result.surfaces[label]
             up = self.viewport.up_in_cloud()
-            tilt = np.degrees(np.arccos(min(abs(float(surface.normal @ up)) / np.linalg.norm(up), 1.0)))
+            tilt = np.degrees(
+                np.arccos(min(abs(float(surface.normal @ up)) / np.linalg.norm(up), 1.0))
+            )
             text = (
                 f"{surface.label}: {surface.points:,} points, ~{self.project.active_chunk.area_text(surface.area)} "
                 f"(tilt {tilt:.0f}° from horizontal)"
@@ -336,21 +366,32 @@ class CloudEditMixin(WindowPart):
         title = "Refine Picked Surface"
         dense = self._dense_clouds.get(chunk.id)
         if dense is None or chunk.dense_cloud_status != ReconstructionStatus.BUILT:
-            QMessageBox.information(self, title, "Build the dense cloud first: the refined area replaces part of it.")
+            QMessageBox.information(
+                self, title, "Build the dense cloud first: the refined area replaces part of it."
+            )
             return
         picked = self.picked_surface
         result = self._current_segmentation()
-        if picked is None or result is None or picked[0] is not result or self._segmentation[0] is not dense:
+        if (
+            picked is None
+            or result is None
+            or picked[0] is not result
+            or self._segmentation[0] is not dense
+        ):
             if self.viewport.displayed_cloud_kind != "dense":
                 self._set_display_mode("dense_cloud")
             self.act_pick_surface.trigger()
             QMessageBox.information(
-                self, title, "Pick the surface to refine first: Pick Surface (S), then click a wall or roof."
+                self,
+                title,
+                "Pick the surface to refine first: Pick Surface (S), then click a wall or roof.",
             )
             return
         seg, label = picked
         if label < 0:
-            QMessageBox.information(self, title, "Pick a wall, roof or the ground — vegetation can't be refined.")
+            QMessageBox.information(
+                self, title, "Pick a wall, roof or the ground — vegetation can't be refined."
+            )
             return
         if not chunk.sparse_model_dir or not chunk.alignment_image_dir or not mvs.is_available():
             QMessageBox.information(self, title, "Needs the alignment and a CUDA-enabled pycolmap.")
@@ -363,7 +404,9 @@ class CloudEditMixin(WindowPart):
             QMessageBox.warning(self, title, f"Could not read the alignment: {exc}")
             return
         if len(plan.views) < 2:
-            QMessageBox.information(self, title, "Too few photos see this surface well enough to refine it.")
+            QMessageBox.information(
+                self, title, "Too few photos see this surface well enough to refine it."
+            )
             return
         options = self._ask_refine_options(chunk, surface, box, dense, plan)
         if options is None:
@@ -379,8 +422,16 @@ class CloudEditMixin(WindowPart):
         self._run_stage(
             f"Refine {surface.label}",
             refine.refine_area,
-            (dense, box, Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), work, names,
-             refine.RefinePlan.neighbours_for(views), seg.spacing),
+            (
+                dense,
+                box,
+                Path(chunk.sparse_model_dir),
+                Path(chunk.alignment_image_dir),
+                work,
+                names,
+                refine.RefinePlan.neighbours_for(views),
+                seg.spacing,
+            ),
             self._on_surface_refined,
             kwargs={"flatten": flatten, "originals": originals, "max_image_size": max_image_size},
             estimate=("refine", plan.estimate_seconds(views, pixel_scale)),
@@ -393,7 +444,11 @@ class CloudEditMixin(WindowPart):
         photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
         if photo_set is None or photo_set.max_size <= 0:
             return None
-        return {name: chunk.images[image_id].path for image_id, name in photo_set.files.items() if image_id in chunk.images}
+        return {
+            name: chunk.images[image_id].path
+            for image_id, name in photo_set.files.items()
+            if image_id in chunk.images
+        }
 
     @staticmethod
     def _original_pixel_scale(chunk) -> float:
@@ -411,7 +466,9 @@ class CloudEditMixin(WindowPart):
             return min(photo_set.max_size, max(width, height))
         return max(width, height)
 
-    def _ask_refine_options(self, chunk, surface, box, dense, plan) -> tuple[int, float, bool, float] | None:
+    def _ask_refine_options(
+        self, chunk, surface, box, dense, plan
+    ) -> tuple[int, float, bool, float] | None:
         dialog = QDialog(self)
         dialog.setWindowTitle(f"Refine {surface.label}")
         form = QFormLayout(dialog)
@@ -483,7 +540,12 @@ class CloudEditMixin(WindowPart):
         form.addRow(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
-        return views.value(), float(flatten.currentData()), bool(source.currentData()), float(detail_box.currentData())
+        return (
+            views.value(),
+            float(flatten.currentData()),
+            bool(source.currentData()),
+            float(detail_box.currentData()),
+        )
 
     def _on_surface_refined(self, result: refine.RefineResult) -> None:
         chunk = self.project.active_chunk if self.project else None
@@ -516,10 +578,13 @@ class CloudEditMixin(WindowPart):
     def _select_vegetation(self) -> None:
         result = self._current_segmentation()
         if result is None:
-            QMessageBox.information(self, "Select Vegetation", "Run Detect Surfaces & Vegetation first.")
+            QMessageBox.information(
+                self, "Select Vegetation", "Run Detect Surfaces & Vegetation first."
+            )
             return
         mask = result.labels == segmentation.VEGETATION
         shown = self.viewport.highlight_points(mask)
         self.statusBar().showMessage(
-            f"{int(mask.sum()):,} vegetation points selected ({shown:,} drawn) — Delete removes them.", 10000
+            f"{int(mask.sum()):,} vegetation points selected ({shown:,} drawn) — Delete removes them.",
+            10000,
         )

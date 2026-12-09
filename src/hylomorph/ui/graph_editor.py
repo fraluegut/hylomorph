@@ -97,9 +97,15 @@ STATE_COLOURS = {
     "failed": QColor("#c8402f"),
 }
 TYPE_COLOURS = {
-    "photos": QColor("#a3acb9"), "sparse": QColor("#9b7be0"), "dense": QColor("#3d9be9"),
-    "mesh": QColor("#ec8f3a"), "textured": QColor("#e0607e"), "dem": QColor("#45b07a"),
-    "ortho": QColor("#4fc1c1"), "precision": QColor("#c7c74a"), "splats": QColor("#d46be0"),
+    "photos": QColor("#a3acb9"),
+    "sparse": QColor("#9b7be0"),
+    "dense": QColor("#3d9be9"),
+    "mesh": QColor("#ec8f3a"),
+    "textured": QColor("#e0607e"),
+    "dem": QColor("#45b07a"),
+    "ortho": QColor("#4fc1c1"),
+    "precision": QColor("#c7c74a"),
+    "splats": QColor("#d46be0"),
 }
 #: Node categories: header colour and the Add Node submenu.
 CATEGORIES: dict[str, tuple[QColor, tuple[str, ...]]] = {
@@ -114,9 +120,16 @@ CATEGORIES: dict[str, tuple[QColor, tuple[str, ...]]] = {
 }
 CUSTOM_COLOUR = QColor("#6f6326")
 #: What the eye on a node shows in the 3D view (display mode).
-DISPLAY = {"Align Photos": "tie_points", "Set Scale": "tie_points", "Build Dense Cloud": "dense_cloud",
-           "Build Model": "solid", "Clean Model": "solid", "Refine Mesh": "solid", "Build Texture": "textured",
-           "Build Gaussian Splats": "splats"}
+DISPLAY = {
+    "Align Photos": "tie_points",
+    "Set Scale": "tie_points",
+    "Build Dense Cloud": "dense_cloud",
+    "Build Model": "solid",
+    "Clean Model": "solid",
+    "Refine Mesh": "solid",
+    "Build Texture": "textured",
+    "Build Gaussian Splats": "splats",
+}
 STATE_WORDS = {
     G.DONE: "Done with these settings: nothing to compute.",
     G.OUTDATED: "Outdated: its settings or something upstream changed since it ran.",
@@ -163,8 +176,11 @@ class NodeItem(QGraphicsObject):
         self.running = False
         self.progress: float | None = None
         self.hover_row: int | None = None
-        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
-                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+        self.setFlags(
+            QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+            | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+            | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
+        )
         self.setAcceptHoverEvents(True)
         self.setPos(node.x, node.y)
         self.setZValue(1)
@@ -221,10 +237,15 @@ class NodeItem(QGraphicsObject):
         return G.PORTS[self.node.kind][1] is not None
 
     def on_out_port(self, scene_pos: QPointF) -> bool:
-        return self.has_output() and (scene_pos - self.out_port()).manhattanLength() <= SOCKET_HIT * 1.4
+        return (
+            self.has_output()
+            and (scene_pos - self.out_port()).manhattanLength() <= SOCKET_HIT * 1.4
+        )
 
     def on_in_port(self, scene_pos: QPointF) -> bool:
-        return self.has_input() and (scene_pos - self.in_port()).manhattanLength() <= SOCKET_HIT * 1.4
+        return (
+            self.has_input() and (scene_pos - self.in_port()).manhattanLength() <= SOCKET_HIT * 1.4
+        )
 
     def row_at(self, pos: QPointF) -> int | None:
         if self.node.collapsed or not 8 <= pos.x() <= NODE_W - 8:
@@ -266,7 +287,9 @@ class NodeItem(QGraphicsObject):
         # state strip (with the progress when running)
         state = "running" if self.running else self.state.get("state", G.NOT_RUN)
         strip = QRectF(0, HEADER_H, NODE_W, STRIP_H)
-        painter.setBrush(STATE_COLOURS.get(state, STATE_COLOURS[G.NOT_RUN]).darker(170 if self.running else 100))
+        painter.setBrush(
+            STATE_COLOURS.get(state, STATE_COLOURS[G.NOT_RUN]).darker(170 if self.running else 100)
+        )
         painter.drawRect(strip)
         if self.running:
             fraction = self.progress if self.progress is not None else (self.editor.pulse % 1.0)
@@ -274,7 +297,9 @@ class NodeItem(QGraphicsObject):
             if self.progress is None:  # unknown: a moving block
                 painter.drawRect(QRectF(fraction * (NODE_W - 60), HEADER_H, 60, STRIP_H))
             else:
-                painter.drawRect(QRectF(0, HEADER_H, NODE_W * max(0.0, min(1.0, fraction)), STRIP_H))
+                painter.drawRect(
+                    QRectF(0, HEADER_H, NODE_W * max(0.0, min(1.0, fraction)), STRIP_H)
+                )
         # outline
         selected = self.isSelected()
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -296,10 +321,14 @@ class NodeItem(QGraphicsObject):
         title.setPointSizeF(9.5)
         painter.setFont(title)
         right = 30 if self._eye_rect() else 8
-        text = painter.fontMetrics().elidedText(self.node.kind, Qt.TextElideMode.ElideRight,
-                                                int(NODE_W - 24 - right))
-        painter.drawText(QRectF(24, 0, NODE_W - 24 - right, HEADER_H),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+        text = painter.fontMetrics().elidedText(
+            self.node.kind, Qt.TextElideMode.ElideRight, int(NODE_W - 24 - right)
+        )
+        painter.drawText(
+            QRectF(24, 0, NODE_W - 24 - right, HEADER_H),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            text,
+        )
         eye = self._eye_rect()
         if eye is not None:
             self._paint_eye(painter, eye, self.editor.display_mode == DISPLAY[self.node.kind])
@@ -332,16 +361,24 @@ class NodeItem(QGraphicsObject):
         muted = QColor(COLORS["text_secondary"])
         if kind == "output":
             painter.setPen(text)
-            painter.drawText(rect.adjusted(0, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                             _type_name(value))
+            painter.drawText(
+                rect.adjusted(0, 0, -4, 0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                _type_name(value),
+            )
             return
         if kind == "input":
             linked = self.editor.graph.input_type(self.node)
             painter.setPen(text if linked else muted)
             label = _type_name(linked) if linked else " / ".join(G.TYPE_NAMES[t] for t in value)
-            label = painter.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, int(rect.width() - 6))
-            painter.drawText(rect.adjusted(4, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                             label)
+            label = painter.fontMetrics().elidedText(
+                label, Qt.TextElideMode.ElideRight, int(rect.width() - 6)
+            )
+            painter.drawText(
+                rect.adjusted(4, 0, 0, 0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                label,
+            )
             return
         if kind == "more":
             painter.setPen(muted)
@@ -358,8 +395,16 @@ class NodeItem(QGraphicsObject):
         if kind == "source":
             shown = self.editor.graph.settings(self.node).get(value, "—")
             painter.setPen(muted)
-            painter.drawText(inner, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, batch.label(value))
-            painter.drawText(inner, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, f"{shown} (link)")
+            painter.drawText(
+                inner,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                batch.label(value),
+            )
+            painter.drawText(
+                inner,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                f"{shown} (link)",
+            )
             return
         current = self.node.values.get(value)
         label = batch.label(value)
@@ -370,12 +415,20 @@ class NodeItem(QGraphicsObject):
             painter.drawRoundedRect(box, 2, 2)
             if current:
                 painter.setPen(QPen(QColor("white"), 1.6))
-                painter.drawLine(QPointF(box.left() + 2.5, box.center().y()),
-                                 QPointF(box.left() + 4.8, box.bottom() - 2.5))
-                painter.drawLine(QPointF(box.left() + 4.8, box.bottom() - 2.5), QPointF(box.right() - 2.2, box.top() + 2.5))
+                painter.drawLine(
+                    QPointF(box.left() + 2.5, box.center().y()),
+                    QPointF(box.left() + 4.8, box.bottom() - 2.5),
+                )
+                painter.drawLine(
+                    QPointF(box.left() + 4.8, box.bottom() - 2.5),
+                    QPointF(box.right() - 2.2, box.top() + 2.5),
+                )
             painter.setPen(text)
-            painter.drawText(inner.adjusted(17, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                             label)
+            painter.drawText(
+                inner.adjusted(17, 0, 0, 0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                label,
+            )
             return
         choices = self.editor.choices(self.node.kind).get(value)
         if value in batch.AUTOMATIC_ZERO and current == 0:
@@ -391,12 +444,19 @@ class NodeItem(QGraphicsObject):
         metrics = painter.fontMetrics()
         value_w = min(metrics.horizontalAdvance(shown) + 2, inner.width() * 0.62)
         painter.setPen(muted)
-        painter.drawText(QRectF(inner.left(), inner.top(), inner.width() - value_w - 6, inner.height()),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         metrics.elidedText(label, Qt.TextElideMode.ElideRight, int(inner.width() - value_w - 6)))
+        painter.drawText(
+            QRectF(inner.left(), inner.top(), inner.width() - value_w - 6, inner.height()),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            metrics.elidedText(
+                label, Qt.TextElideMode.ElideRight, int(inner.width() - value_w - 6)
+            ),
+        )
         painter.setPen(text)
-        painter.drawText(inner, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                         metrics.elidedText(shown, Qt.TextElideMode.ElideLeft, int(value_w)))
+        painter.drawText(
+            inner,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+            metrics.elidedText(shown, Qt.TextElideMode.ElideLeft, int(value_w)),
+        )
 
     def _paint_sockets(self, painter: QPainter) -> None:
         inputs, output = G.PORTS[self.node.kind]
@@ -405,12 +465,26 @@ class NodeItem(QGraphicsObject):
             y = self._socket_y("input") or HEADER_H / 2
             linked = self.editor.graph.input_type(self.node)
             colour = TYPE_COLOURS.get(linked or inputs[0], QColor("#888"))
-            ok = drag is not None and drag[1] == "out" and self.editor.graph.can_link(drag[0], self.node.id)
+            ok = (
+                drag is not None
+                and drag[1] == "out"
+                and self.editor.graph.can_link(drag[0], self.node.id)
+            )
             self._socket(painter, QPointF(0, y), colour, filled=bool(linked), glow=ok)
         if output:
             y = self._socket_y("output") or HEADER_H / 2
-            ok = drag is not None and drag[1] == "in" and self.editor.graph.can_link(self.node.id, drag[0])
-            self._socket(painter, QPointF(NODE_W, y), TYPE_COLOURS.get(output, QColor("#888")), filled=True, glow=ok)
+            ok = (
+                drag is not None
+                and drag[1] == "in"
+                and self.editor.graph.can_link(self.node.id, drag[0])
+            )
+            self._socket(
+                painter,
+                QPointF(NODE_W, y),
+                TYPE_COLOURS.get(output, QColor("#888")),
+                filled=True,
+                glow=ok,
+            )
 
     @staticmethod
     def _socket(painter: QPainter, at: QPointF, colour: QColor, filled: bool, glow: bool) -> None:
@@ -437,11 +511,16 @@ class NodeItem(QGraphicsObject):
             self.update()
         attr = row is not None and self.rows[row][0] == "attr"
         on_icon = self._arrow_rect().contains(event.pos()) or (
-            self._eye_rect() is not None and self._eye_rect().contains(event.pos()))
-        self.setCursor(Qt.CursorShape.PointingHandCursor if attr or on_icon else Qt.CursorShape.ArrowCursor)
+            self._eye_rect() is not None and self._eye_rect().contains(event.pos())
+        )
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if attr or on_icon else Qt.CursorShape.ArrowCursor
+        )
         if attr:
             key = self.rows[row][1]
-            self.setToolTip(f"{batch.label(key)}: {_fmt(self.node.values.get(key))} — click to change")
+            self.setToolTip(
+                f"{batch.label(key)}: {_fmt(self.node.values.get(key))} — click to change"
+            )
         else:
             self.setToolTip("")
         super().hoverMoveEvent(event)
@@ -621,7 +700,9 @@ class GraphView(QGraphicsView):
         self._temp = QGraphicsPathItem()
         self._temp.setZValue(3)
         out = G.PORTS[item.node.kind][1]
-        colour = TYPE_COLOURS.get(out or "", QColor("#2f80ed")) if side == "out" else QColor("#cfd5dd")
+        colour = (
+            TYPE_COLOURS.get(out or "", QColor("#2f80ed")) if side == "out" else QColor("#cfd5dd")
+        )
         self._temp.setPen(QPen(colour, 2.2, Qt.PenStyle.DashLine))
         self.scene().addItem(self._temp)
         self.editor.scene.update()
@@ -637,7 +718,9 @@ class GraphView(QGraphicsView):
             node_id, side = self.editor.drag
             item = self.editor.items[node_id]
             here = self.mapToScene(event.position().toPoint())
-            self._temp.setPath(_bezier(item.out_port(), here) if side == "out" else _bezier(here, item.in_port()))
+            self._temp.setPath(
+                _bezier(item.out_port(), here) if side == "out" else _bezier(here, item.in_port())
+            )
             return
         super().mouseMoveEvent(event)
 
@@ -657,9 +740,19 @@ class GraphView(QGraphicsView):
             if self._temp is not None:
                 self.scene().removeItem(self._temp)
                 self._temp = None
-            target = next((it for it in self.editor.items.values() if it.node.id != node_id
-                           and (it.sceneBoundingRect().contains(pos) or it.on_in_port(pos) or it.on_out_port(pos))),
-                          None)
+            target = next(
+                (
+                    it
+                    for it in self.editor.items.values()
+                    if it.node.id != node_id
+                    and (
+                        it.sceneBoundingRect().contains(pos)
+                        or it.on_in_port(pos)
+                        or it.on_out_port(pos)
+                    )
+                ),
+                None,
+            )
             if target is not None:
                 if side == "out":
                     self.editor.link(node_id, target.node.id)
@@ -671,7 +764,9 @@ class GraphView(QGraphicsView):
 
     def keyPressEvent(self, event) -> None:
         key, mods = event.key(), event.modifiers()
-        if key == Qt.Key.Key_Tab or (key == Qt.Key.Key_A and mods & Qt.KeyboardModifier.ShiftModifier):
+        if key == Qt.Key.Key_Tab or (
+            key == Qt.Key.Key_A and mods & Qt.KeyboardModifier.ShiftModifier
+        ):
             self.editor.add_menu_at(QCursor.pos())
             return
         if key in (Qt.Key.Key_F, Qt.Key.Key_Home):
@@ -773,9 +868,14 @@ class GraphEditor(QWidget):
     changed = Signal(dict)
     show_requested = Signal(str)
 
-    def __init__(self, parent: QWidget | None, graph: G.Graph, get_state: Callable[[], tuple[list, int]],
-                 run: Callable[[list[batch.BatchJob], str], None],
-                 get_log: Callable[[G.Node, dict], Path | None] | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None,
+        graph: G.Graph,
+        get_state: Callable[[], tuple[list, int]],
+        run: Callable[[list[batch.BatchJob], str], None],
+        get_log: Callable[[G.Node, dict], Path | None] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Graph Editor")
         self.graph = graph
@@ -818,11 +918,14 @@ class GraphEditor(QWidget):
         templates.setMenu(template_menu)
         toolbar.addWidget(templates)
         toolbar.addSeparator()
-        for text, slot, tip in (("Layout", self.auto_layout, "Arrange the nodes in columns"),
-                                ("Fit", self.fit, "The whole graph in view (F)"),
-                                ("Delete", self.delete_selected, "Delete the selected nodes and links (Del)"),
-                                ("Save…", self.save, ""), ("Load…", self.load, ""),
-                                ("Save as Template…", self.save_template, "")):
+        for text, slot, tip in (
+            ("Layout", self.auto_layout, "Arrange the nodes in columns"),
+            ("Fit", self.fit, "The whole graph in view (F)"),
+            ("Delete", self.delete_selected, "Delete the selected nodes and links (Del)"),
+            ("Save…", self.save, ""),
+            ("Load…", self.load, ""),
+            ("Save as Template…", self.save_template, ""),
+        ):
             action = QAction(text, self)
             action.setToolTip(tip or text)
             action.triggered.connect(slot)
@@ -834,7 +937,9 @@ class GraphEditor(QWidget):
         self.view.addAction(delete)
         toolbar.addSeparator()
         self.compute_button = QPushButton("Compute")
-        self.compute_button.setToolTip("Run the selected node and whatever it needs that is not done")
+        self.compute_button.setToolTip(
+            "Run the selected node and whatever it needs that is not done"
+        )
         self.compute_button.clicked.connect(self.compute_selected)
         self.compute_all_button = QPushButton("Compute All")
         self.compute_all_button.setToolTip("Run every node that is not done, in order")
@@ -844,7 +949,9 @@ class GraphEditor(QWidget):
 
         self.problems = QLabel("")
         self.problems.setStyleSheet("color:#e06464; padding:2px 4px;")
-        hint = QLabel("Drag between sockets to link · Tab / Shift+A add · F fit · H fold · middle button pans")
+        hint = QLabel(
+            "Drag between sockets to link · Tab / Shift+A add · F fit · H fold · middle button pans"
+        )
         hint.setStyleSheet("color:#8a93a3; padding:2px 4px;")
 
         left = QWidget()
@@ -983,7 +1090,7 @@ class GraphEditor(QWidget):
 
     def _spread_if_overlapping(self) -> None:
         rects = [it.sceneBoundingRect() for it in self.items.values()]
-        if any(a.intersects(b) for k, a in enumerate(rects) for b in rects[k + 1:]):
+        if any(a.intersects(b) for k, a in enumerate(rects) for b in rects[k + 1 :]):
             self.graph.layout(self.heights())
             for item in self.items.values():
                 item.setPos(item.node.x, item.node.y)
@@ -1072,11 +1179,16 @@ class GraphEditor(QWidget):
         self.changed.emit(self.graph.to_json())
 
     def mark_press(self) -> None:
-        self._press_positions = {nid: (it.pos().x(), it.pos().y()) for nid, it in self.items.items()}
+        self._press_positions = {
+            nid: (it.pos().x(), it.pos().y()) for nid, it in self.items.items()
+        }
 
     def moved_since_press(self) -> bool:
-        return any(self._press_positions.get(nid) != (it.pos().x(), it.pos().y()) for nid, it in self.items.items()
-                   if nid in self._press_positions)
+        return any(
+            self._press_positions.get(nid) != (it.pos().x(), it.pos().y())
+            for nid, it in self.items.items()
+            if nid in self._press_positions
+        )
 
     def positions_changed(self) -> None:
         self._press_positions = {}
@@ -1093,7 +1205,9 @@ class GraphEditor(QWidget):
 
     def add_node(self, kind: str, scene_pos: QPointF | None = None) -> None:
         if scene_pos is None:
-            scene_pos = self.view.mapToScene(self.view.viewport().rect().center()) - QPointF(NODE_W / 2, 40)
+            scene_pos = self.view.mapToScene(self.view.viewport().rect().center()) - QPointF(
+                NODE_W / 2, 40
+            )
         try:
             node = self.graph.add(kind, scene_pos.x(), scene_pos.y())
         except ValueError as exc:
@@ -1115,8 +1229,11 @@ class GraphEditor(QWidget):
             out = G.PORTS[source.kind][1]
             accepted = " or ".join(G.TYPE_NAMES[t] for t in G.PORTS[target.kind][0]) or "nothing"
             QMessageBox.information(
-                self, "Link", f"{target.kind} takes {accepted}; {source.kind} gives "
-                f"{G.TYPE_NAMES.get(out, 'nothing') if out else 'nothing'}.")
+                self,
+                "Link",
+                f"{target.kind} takes {accepted}; {source.kind} gives "
+                f"{G.TYPE_NAMES.get(out, 'nothing') if out else 'nothing'}.",
+            )
             return
         self.graph.link(source_id, target_id)
         self._rebuild_edges()
@@ -1203,7 +1320,13 @@ class GraphEditor(QWidget):
         target = field.findChild(QLineEdit) or field
         if isinstance(target, QLineEdit):
             target.returnPressed.connect(menu.close)
-        QTimer.singleShot(0, lambda: (target.setFocus(), target.selectAll() if hasattr(target, "selectAll") else None))
+        QTimer.singleShot(
+            0,
+            lambda: (
+                target.setFocus(),
+                target.selectAll() if hasattr(target, "selectAll") else None,
+            ),
+        )
         menu.exec(screen_pos)
 
     def set_value(self, node: G.Node, key: str, value: Any) -> None:
@@ -1223,7 +1346,10 @@ class GraphEditor(QWidget):
         if item.node.kind in DISPLAY:
             menu.addAction("Show in 3D View", lambda: self.show_result(item.node))
         menu.addSeparator()
-        menu.addAction("Expand" if item.node.collapsed else "Fold to Header", lambda: self.toggle_collapsed(item))
+        menu.addAction(
+            "Expand" if item.node.collapsed else "Fold to Header",
+            lambda: self.toggle_collapsed(item),
+        )
         if item.node.input:
             menu.addAction("Unlink Input", lambda: self.unlink(item.node.id))
         menu.addAction("Log", lambda: self.node_tabs.setCurrentIndex(1))
@@ -1260,15 +1386,21 @@ class GraphEditor(QWidget):
         name, ok = QInputDialog.getText(self, "Save as Template", "Template name:")
         if ok and name.strip():
             path = G.save_template(self.graph, name.strip())
-            QMessageBox.information(self, "Save as Template", f"Saved to {path}: it is now under New Graph.")
+            QMessageBox.information(
+                self, "Save as Template", f"Saved to {path}: it is now under New Graph."
+            )
 
     def save(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Graph", "graph.hylgraph", "Graph (*.hylgraph)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Graph", "graph.hylgraph", "Graph (*.hylgraph)"
+        )
         if path:
             self.graph.save(Path(path))
 
     def load(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Load Graph", "", "Graph (*.hylgraph);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Graph", "", "Graph (*.hylgraph);;All files (*)"
+        )
         if not path:
             return
         try:
@@ -1295,8 +1427,11 @@ class GraphEditor(QWidget):
                 return
 
     def _run(self, targets: list[str], title: str) -> None:
-        problems = [p for p in self.graph.problems()
-                    if any(p.startswith(self.graph.nodes[t].kind) for t in targets) or len(targets) > 1]
+        problems = [
+            p
+            for p in self.graph.problems()
+            if any(p.startswith(self.graph.nodes[t].kind) for t in targets) or len(targets) > 1
+        ]
         if problems:
             QMessageBox.information(self, title, "\n".join(problems))
             return
@@ -1344,8 +1479,10 @@ class GraphEditor(QWidget):
         if item is None:
             self.node_title.setText("Node")
             self.node_time.setText("")
-            note = QLabel("Select a node to see and change its engine and settings, its log, results and "
-                          f"documentation.\n\n{len(self.graph.nodes)} node(s).")
+            note = QLabel(
+                "Select a node to see and change its engine and settings, its log, results and "
+                f"documentation.\n\n{len(self.graph.nodes)} node(s)."
+            )
             note.setWordWrap(True)
             note.setStyleSheet("color:#8a93a3;")
             self.inspector_layout.addWidget(note)
@@ -1359,14 +1496,20 @@ class GraphEditor(QWidget):
             return
         node = item.node
         self.node_title.setText(f"Node — {node.kind}")
-        help_text = batch.JOB_TYPES[node.kind].help if node.kind in batch.JOB_TYPES else "The chunk's photos."
+        help_text = (
+            batch.JOB_TYPES[node.kind].help
+            if node.kind in batch.JOB_TYPES
+            else "The chunk's photos."
+        )
         inputs, output = G.PORTS[node.kind]
         ports = []
         if inputs:
             ports.append("takes " + " or ".join(G.TYPE_NAMES[t] for t in inputs))
         if output:
             ports.append("gives " + G.TYPE_NAMES[output])
-        info = QLabel(help_text + ("<br><span style='color:#8a93a3'>" + "; ".join(ports) + "</span>"))
+        info = QLabel(
+            help_text + ("<br><span style='color:#8a93a3'>" + "; ".join(ports) + "</span>")
+        )
         info.setWordWrap(True)
         self.inspector_layout.addWidget(info)
 
@@ -1378,14 +1521,21 @@ class GraphEditor(QWidget):
                 box.addItem(name, key)
             box.setCurrentIndex(max(box.findData(node.engine), 0))
             box.setEnabled(len(engines) > 1)
-            box.setToolTip("The software that runs this stage" + ("" if len(engines) > 1 else
-                           " (only one available for this stage yet)"))
-            box.currentIndexChanged.connect(lambda _i, b=box: self._set_engine(node, b.currentData()))
+            box.setToolTip(
+                "The software that runs this stage"
+                + ("" if len(engines) > 1 else " (only one available for this stage yet)")
+            )
+            box.currentIndexChanged.connect(
+                lambda _i, b=box: self._set_engine(node, b.currentData())
+            )
             form.addRow("Engine:", box)
         if node.kind in G.SOURCE:
             name, _by_type = G.SOURCE[node.kind]
             source = self.graph.settings(node).get(name, "— link an input —")
-            form.addRow(f"{batch.label(name)}:", QLabel(f"{source} <span style='color:#8a93a3'>(from the link)</span>"))
+            form.addRow(
+                f"{batch.label(name)}:",
+                QLabel(f"{source} <span style='color:#8a93a3'>(from the link)</span>"),
+            )
         choices = self.choices(node.kind)
         hidden = batch.JOB_TYPES[node.kind].hidden if node.kind in batch.JOB_TYPES else ()
         for key, value in node.values.items():
@@ -1412,7 +1562,9 @@ class GraphEditor(QWidget):
             parts.append(f"<p>{job.help}</p>")
         inputs, output = G.PORTS[node.kind]
         if inputs:
-            parts.append("<p><b>Input:</b> " + " or ".join(G.TYPE_NAMES[t] for t in inputs) + "</p>")
+            parts.append(
+                "<p><b>Input:</b> " + " or ".join(G.TYPE_NAMES[t] for t in inputs) + "</p>"
+            )
         if output:
             parts.append(f"<p><b>Output:</b> {G.TYPE_NAMES[output]}</p>")
         engine = G.ENGINES.get(node.kind, {}).get(node.engine)
@@ -1429,7 +1581,11 @@ class GraphEditor(QWidget):
         if doc:
             import html
 
-            parts.append("<hr><pre style='white-space:pre-wrap; font-family:inherit'>" + html.escape(doc) + "</pre>")
+            parts.append(
+                "<hr><pre style='white-space:pre-wrap; font-family:inherit'>"
+                + html.escape(doc)
+                + "</pre>"
+            )
         return "\n".join(parts)
 
     def _tab_changed(self) -> None:
@@ -1455,7 +1611,10 @@ class GraphEditor(QWidget):
         if size == self._log_size:
             return
         self._log_size = size
-        at_end = self.log_view.verticalScrollBar().value() >= self.log_view.verticalScrollBar().maximum() - 4
+        at_end = (
+            self.log_view.verticalScrollBar().value()
+            >= self.log_view.verticalScrollBar().maximum() - 4
+        )
         text = Path(path).read_text(encoding="utf-8", errors="replace")
         if len(text) > 400_000:
             text = "…\n" + text[-400_000:]
@@ -1483,19 +1642,28 @@ class GraphEditor(QWidget):
             rows.insert(0, ("time", _duration(seconds)))
         self.stats_table.setRowCount(len(rows))
         for r, (key, value) in enumerate(rows):
-            self.stats_table.setItem(r, 0, QTableWidgetItem(key.removeprefix("info.").replace("_", " ")))
-            self.stats_table.setItem(r, 1, QTableWidgetItem(value if isinstance(value, str) else _fmt(value)))
+            self.stats_table.setItem(
+                r, 0, QTableWidgetItem(key.removeprefix("info.").replace("_", " "))
+            )
+            self.stats_table.setItem(
+                r, 1, QTableWidgetItem(value if isinstance(value, str) else _fmt(value))
+            )
         self.stats_table.resizeColumnToContents(0)
         engine = (step or {}).get("engine") or {}
         status = [("State", "running" if running else state.get("state", G.NOT_RUN))]
         if item.node.kind != "Photos":
             status.append(("Node id", self.graph.node_hash(item.node)))
-        status += [("Engine", engine.get("name") or G.ENGINES.get(item.node.kind, {}).get(item.node.engine, "")),
-                   ("Engine version", engine.get("version", "")),
-                   ("Last run", (step or {}).get("started", "")),
-                   ("Duration", _duration(seconds) if seconds else ""),
-                   ("Seed", str((step or {}).get("seed", "") or "")),
-                   ("Exec mode", "LOCAL")]
+        status += [
+            (
+                "Engine",
+                engine.get("name") or G.ENGINES.get(item.node.kind, {}).get(item.node.engine, ""),
+            ),
+            ("Engine version", engine.get("version", "")),
+            ("Last run", (step or {}).get("started", "")),
+            ("Duration", _duration(seconds) if seconds else ""),
+            ("Seed", str((step or {}).get("seed", "") or "")),
+            ("Exec mode", "LOCAL"),
+        ]
         for key, value in ((step or {}).get("outputs") or {}).items():
             status.append((f"Output: {key}", str(value)))
         status = [(k, v) for k, v in status if v]
@@ -1522,9 +1690,12 @@ class GraphEditor(QWidget):
         self.refresh()
         self._changed()
 
-    def _editor(self, node: G.Node, key: str, value: Any, choices: tuple | None, live: bool = True) -> QWidget:
+    def _editor(
+        self, node: G.Node, key: str, value: Any, choices: tuple | None, live: bool = True
+    ) -> QWidget:
         """A field for a setting; `live`: each change is applied at once
         (the Attributes tab), else read back by _read_editor."""
+
         def apply(v: Any) -> None:
             if live:
                 self._set_value(node, key, v)

@@ -26,11 +26,19 @@ def _cone(height: float = 3.0, radius: float = 5.0, tilt: float = 0.05):
     def fn(x, y):
         r = np.hypot(x - 20, y - 20)
         return 100 + tilt * x + np.clip(height * (1 - r / radius), 0, None)
+
     return fn
 
 
 def _square(cx: float, cy: float, half: float) -> np.ndarray:
-    return np.array([[cx - half, cy - half], [cx + half, cy - half], [cx + half, cy + half], [cx - half, cy + half]])
+    return np.array(
+        [
+            [cx - half, cy - half],
+            [cx + half, cy - half],
+            [cx + half, cy + half],
+            [cx - half, cy + half],
+        ]
+    )
 
 
 def test_stockpile_volume_on_a_tilted_ground():
@@ -72,7 +80,11 @@ def test_contours_of_a_cone_are_circles(tmp_path):
     z, info = _dem(_cone(tilt=0.0))
     lines = measure.contours(z, info, interval=1.0, major_every=2, smoothing=0)
     levels = sorted({c.level for c in lines})
-    assert levels == [100.0, 101.0, 102.0]  # 100: the foot of the cone on flat ground; 103 is its tip
+    assert levels == [
+        100.0,
+        101.0,
+        102.0,
+    ]  # 100: the foot of the cone on flat ground; 103 is its tip
     for c in lines:
         assert c.closed
         r = np.hypot(c.points[:, 0] - 20, c.points[:, 1] - 20)

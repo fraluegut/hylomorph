@@ -127,7 +127,9 @@ def cut_mesh(vertices: np.ndarray, faces: np.ndarray, s: SectionDef) -> Cut:
         p = vertices[va] + t[:, None] * (vertices[vb] - vertices[va])
         points.append(np.where(cross[:, None], p, np.nan))
         # the mesh edge it crosses: the same node for both triangles sharing it
-        keys.append(np.where(cross, np.minimum(va, vb) * (len(vertices) + 1) + np.maximum(va, vb), -1))
+        keys.append(
+            np.where(cross, np.minimum(va, vb) * (len(vertices) + 1) + np.maximum(va, vb), -1)
+        )
     p3 = np.stack(points, axis=1)  # (k, 3 edges, 3)
     k3 = np.stack(keys, axis=1)  # (k, 3)
     has = ~np.isnan(p3[..., 0])
@@ -197,9 +199,14 @@ class Beyond:
     index: np.ndarray  # (h, w) int64: the point drawn in each pixel, -1 where none
 
 
-def beyond(points: np.ndarray, s: SectionDef, extent: tuple[float, float, float, float],
-           colours: np.ndarray | None = None, labels_rgb: np.ndarray | None = None,
-           pixels: int = BEYOND_PIXELS) -> Beyond:
+def beyond(
+    points: np.ndarray,
+    s: SectionDef,
+    extent: tuple[float, float, float, float],
+    colours: np.ndarray | None = None,
+    labels_rgb: np.ndarray | None = None,
+    pixels: int = BEYOND_PIXELS,
+) -> Beyond:
     """The points past the plane (within `s.depth` when set), nearest one
     per pixel, fading to white with distance: photo colours when given,
     else grey. `labels_rgb` (per point) tints them instead."""
@@ -261,7 +268,10 @@ def extent_of(points: np.ndarray, s: SectionDef, cut: Cut | None = None, margin:
         room = 0.25 * max(hi[0] - lo[0], hi[1] - lo[1], 1e-9)
         lo, hi = lo - room, hi + room
         if len(beyond_pts):
-            b_lo, b_hi = np.percentile(beyond_pts, 0.5, axis=0), np.percentile(beyond_pts, 99.5, axis=0)
+            b_lo, b_hi = (
+                np.percentile(beyond_pts, 0.5, axis=0),
+                np.percentile(beyond_pts, 99.5, axis=0),
+            )
             lo = np.maximum(lo, np.minimum(b_lo, allc.min(axis=0)))
             hi = np.minimum(hi, np.maximum(b_hi, allc.max(axis=0)))
     elif len(beyond_pts):
@@ -276,8 +286,12 @@ def plane_quad(s: SectionDef, bounds_min: np.ndarray, bounds_max: np.ndarray) ->
     """(4, 3) the cutting plane over the model's box (map frame), to draw in 3D."""
     if s.kind == "horizontal":
         (x0, y0), (x1, y1) = bounds_min[:2], bounds_max[:2]
-        return np.array([[x0, y0, s.height], [x1, y0, s.height], [x1, y1, s.height], [x0, y1, s.height]])
-    corners = np.array([[x, y] for x in (bounds_min[0], bounds_max[0]) for y in (bounds_min[1], bounds_max[1])])
+        return np.array(
+            [[x0, y0, s.height], [x1, y0, s.height], [x1, y1, s.height], [x0, y1, s.height]]
+        )
+    corners = np.array(
+        [[x, y] for x in (bounds_min[0], bounds_max[0]) for y in (bounds_min[1], bounds_max[1])]
+    )
     _o, u, _v, _n = axes(s)
     along = (corners - [s.x, s.y]) @ u[:2]
     a, b = float(along.min()), float(along.max())
@@ -302,8 +316,9 @@ CLASS_INDEX = {k: i for i, k in enumerate(CLASS_KEYS)}
 GREEN_INDEX = 0.05
 
 
-def geometric_classes(normals: np.ndarray | None, colours: np.ndarray | None, height: np.ndarray,
-                      unit: float = 1.0) -> np.ndarray:
+def geometric_classes(
+    normals: np.ndarray | None, colours: np.ndarray | None, height: np.ndarray, unit: float = 1.0
+) -> np.ndarray:
     """Element of each face or point from its shape alone (no AI):
     greenish is vegetation, upright is wall, flat or sloping low down is
     floor, higher up roof. `colours` in 0–1 or 0–255, `height` over the
@@ -405,7 +420,9 @@ def _rasterize(segments: np.ndarray, extent, pixel: float, shape: tuple[int, int
     return image
 
 
-def _fill_loops(loops: list[np.ndarray], extent, pixel: float, shape: tuple[int, int]) -> np.ndarray:
+def _fill_loops(
+    loops: list[np.ndarray], extent, pixel: float, shape: tuple[int, int]
+) -> np.ndarray:
     """Inside of the closed outlines, even-odd (the solid between a wall's
     two faces). Needs OpenCV; empty without it."""
     image = np.zeros(shape, bool)
@@ -424,9 +441,16 @@ def _fill_loops(loops: list[np.ndarray], extent, pixel: float, shape: tuple[int,
     return image
 
 
-def stack(vertices: np.ndarray, faces: np.ndarray, s: SectionDef, offsets: np.ndarray,
-          extent: tuple[float, float, float, float], face_keep: np.ndarray | None = None,
-          pixels: int = 1400, cancel=None) -> Stack:
+def stack(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    s: SectionDef,
+    offsets: np.ndarray,
+    extent: tuple[float, float, float, float],
+    face_keep: np.ndarray | None = None,
+    pixels: int = 1400,
+    cancel=None,
+) -> Stack:
     """Cut the model at every offset (along the looking direction; for a
     plan, downwards) and count, per pixel, the cuts through it. Walls go
     through most cuts; clutter, noise and slopes through few. `face_keep`
@@ -443,13 +467,21 @@ def stack(vertices: np.ndarray, faces: np.ndarray, s: SectionDef, offsets: np.nd
         if cancel is not None:
             cancel()
         cut = cut_mesh(vertices, f, offset_section(s, float(t)))
-        hit = _rasterize(cut.segments, extent, pixel, shape) | _fill_loops(cut.loops, extent, pixel, shape)
+        hit = _rasterize(cut.segments, extent, pixel, shape) | _fill_loops(
+            cut.loops, extent, pixel, shape
+        )
         count += ndimage.binary_dilation(hit, near)  # a cut a pixel off counts as the same place
     return Stack(count / max(len(offsets), 1), extent, np.asarray(offsets, float), pixel)
 
 
-def stack_points(points: np.ndarray, s: SectionDef, offsets: np.ndarray,
-                 extent: tuple[float, float, float, float], band: float, pixels: int = 1400) -> Stack:
+def stack_points(
+    points: np.ndarray,
+    s: SectionDef,
+    offsets: np.ndarray,
+    extent: tuple[float, float, float, float],
+    band: float,
+    pixels: int = 1400,
+) -> Stack:
     """`stack` for a cloud: per cut, the points within `band` of it."""
     from scipy import ndimage
 
@@ -471,7 +503,9 @@ def stack_points(points: np.ndarray, s: SectionDef, offsets: np.ndarray,
     return Stack(count / max(len(offsets), 1), extent, np.asarray(offsets, float), pixel)
 
 
-def simplify(st: Stack, threshold: float, min_area: float = 0.0, tolerance: float = 0.0) -> list[np.ndarray]:
+def simplify(
+    st: Stack, threshold: float, min_area: float = 0.0, tolerance: float = 0.0
+) -> list[np.ndarray]:
     """The simplified plan: outlines of what at least `threshold` of the
     cuts pass through, as polygons (paper coordinates), straightened to
     within `tolerance` (default two pixels); pieces smaller than
@@ -488,7 +522,7 @@ def simplify(st: Stack, threshold: float, min_area: float = 0.0, tolerance: floa
     eps = max(tolerance / st.pixel, 1.5)
     out = []
     for c in contours:
-        if cv2.contourArea(c) * st.pixel ** 2 < min_area:
+        if cv2.contourArea(c) * st.pixel**2 < min_area:
             continue
         poly = cv2.approxPolyDP(c, eps, True)[:, 0, :].astype(np.float64)
         if len(poly) < 3:
@@ -497,8 +531,16 @@ def simplify(st: Stack, threshold: float, min_area: float = 0.0, tolerance: floa
     return out
 
 
-def export_stack_svg(path: Path, s: SectionDef, st: Stack, polygons: list[np.ndarray], units: str,
-                     scale: int = 100, title: str = "", threshold: float = 0.5) -> Path:
+def export_stack_svg(
+    path: Path,
+    s: SectionDef,
+    st: Stack,
+    polygons: list[np.ndarray],
+    units: str,
+    scale: int = 100,
+    title: str = "",
+    threshold: float = 0.5,
+) -> Path:
     """The simplified plan to scale: the persistence picture (grey) under
     the outlines filled black (even-odd, so courtyards stay open)."""
     u0, v0, u1, v1 = st.extent
@@ -516,19 +558,27 @@ def export_stack_svg(path: Path, s: SectionDef, st: Stack, polygons: list[np.nda
     y = height + 8
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-         f'width="{width:.1f}mm" height="{height + 14:.1f}mm" viewBox="0 0 {width:.2f} {height + 14:.2f}">'),
-        f'<title>{_esc(title or s.name)}</title>',
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+            f'width="{width:.1f}mm" height="{height + 14:.1f}mm" viewBox="0 0 {width:.2f} {height + 14:.2f}">'
+        ),
+        f"<title>{_esc(title or s.name)}</title>",
         '<rect x="0" y="0" width="100%" height="100%" fill="white"/>',
-        (f'<image id="persistence" x="0" y="0" width="{width:.2f}" height="{height:.2f}" '
-        f'preserveAspectRatio="none" xlink:href="data:image/png;base64,{data}"/>'),
-        (f'<path id="plan" fill="#111" fill-rule="evenodd" stroke="#111" stroke-width="{0.25 * 100 / scale:.3f}" '
-        f'd="{path_d}"/>'),
-        (f'<g id="scale" font-family="sans-serif" font-size="3"><rect x="5" y="{y:.1f}" '
-        f'width="{bar_units * mm:.2f}" height="1.5" fill="#111"/>'
-        f'<text x="{5 + bar_units * mm + 2:.1f}" y="{y + 1.5:.1f}">{bar_units:g} {unit}'
-        f'{f"  ·  1:{scale}" if units == "m" else ""}  ·  {_esc(s.name)}: {len(st.offsets)} cuts, kept where '
-        f'{threshold:.0%} or more pass</text></g>'),
+        (
+            f'<image id="persistence" x="0" y="0" width="{width:.2f}" height="{height:.2f}" '
+            f'preserveAspectRatio="none" xlink:href="data:image/png;base64,{data}"/>'
+        ),
+        (
+            f'<path id="plan" fill="#111" fill-rule="evenodd" stroke="#111" stroke-width="{0.25 * 100 / scale:.3f}" '
+            f'd="{path_d}"/>'
+        ),
+        (
+            f'<g id="scale" font-family="sans-serif" font-size="3"><rect x="5" y="{y:.1f}" '
+            f'width="{bar_units * mm:.2f}" height="1.5" fill="#111"/>'
+            f'<text x="{5 + bar_units * mm + 2:.1f}" y="{y + 1.5:.1f}">{bar_units:g} {unit}'
+            f"{f'  ·  1:{scale}' if units == 'm' else ''}  ·  {_esc(s.name)}: {len(st.offsets)} cuts, kept where "
+            f"{threshold:.0%} or more pass</text></g>"
+        ),
         "</svg>",
     ]
     path.write_text("\n".join(lines))
@@ -537,10 +587,46 @@ def export_stack_svg(path: Path, s: SectionDef, st: Stack, polygons: list[np.nda
 
 def export_stack_dxf(path: Path, polygons: list[np.ndarray]) -> Path:
     """The simplified plan's outlines as closed polylines (layer PLAN)."""
-    out = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1009", "0", "ENDSEC",
-           "0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "1",
-           "0", "LAYER", "2", "PLAN", "70", "0", "62", "7", "6", "CONTINUOUS", "0", "ENDTAB", "0", "ENDSEC",
-           "0", "SECTION", "2", "ENTITIES"]
+    out = [
+        "0",
+        "SECTION",
+        "2",
+        "HEADER",
+        "9",
+        "$ACADVER",
+        "1",
+        "AC1009",
+        "0",
+        "ENDSEC",
+        "0",
+        "SECTION",
+        "2",
+        "TABLES",
+        "0",
+        "TABLE",
+        "2",
+        "LAYER",
+        "70",
+        "1",
+        "0",
+        "LAYER",
+        "2",
+        "PLAN",
+        "70",
+        "0",
+        "62",
+        "7",
+        "6",
+        "CONTINUOUS",
+        "0",
+        "ENDTAB",
+        "0",
+        "ENDSEC",
+        "0",
+        "SECTION",
+        "2",
+        "ENTITIES",
+    ]
     for poly in polygons:
         out += ["0", "POLYLINE", "8", "PLAN", "66", "1", "70", "1"]
         for x, y in poly:
@@ -595,13 +681,23 @@ STYLES: dict[str, tuple[str, float, str]] = {
 }
 
 
-def export_svg(path: Path, s: SectionDef, cut: Cut, view: Beyond | None, units: str, scale: int = 100,
-               title: str = "", styled: Styled | None = None, symbols: list[tuple[str, np.ndarray]] | None = None
-               ) -> Path:
+def export_svg(
+    path: Path,
+    s: SectionDef,
+    cut: Cut,
+    view: Beyond | None,
+    units: str,
+    scale: int = 100,
+    title: str = "",
+    styled: Styled | None = None,
+    symbols: list[tuple[str, np.ndarray]] | None = None,
+) -> Path:
     """To scale (1:scale on paper, mm) when in metres: the beyond picture,
     the closed cut outlines filled, every cut segment stroked by class,
     and element symbols (door swings, window panes) as polylines."""
-    u0, v0, u1, v1 = view.extent if view is not None else extent_of(cut.segments.reshape(-1, 2), s, cut)
+    u0, v0, u1, v1 = (
+        view.extent if view is not None else extent_of(cut.segments.reshape(-1, 2), s, cut)
+    )
     mm = 1000.0 / scale if units == "m" else 1000.0 / max(u1 - u0, 1e-9)
     width, height = (u1 - u0) * mm, (v1 - v0) * mm
 
@@ -611,18 +707,24 @@ def export_svg(path: Path, s: SectionDef, cut: Cut, view: Beyond | None, units: 
     k = scale / 100.0
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-         f'width="{width:.1f}mm" height="{height + 14:.1f}mm" viewBox="0 0 {width:.2f} {height + 14:.2f}">'),
-        f'<title>{_esc(title or s.name)}</title>',
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+            f'width="{width:.1f}mm" height="{height + 14:.1f}mm" viewBox="0 0 {width:.2f} {height + 14:.2f}">'
+        ),
+        f"<title>{_esc(title or s.name)}</title>",
         '<rect x="0" y="0" width="100%" height="100%" fill="white"/>',
     ]
     if view is not None:
         data = base64.b64encode(_png(view.image)).decode()
-        lines.append(f'<image id="beyond" x="0" y="0" width="{width:.2f}" height="{height:.2f}" '
-                     f'preserveAspectRatio="none" xlink:href="data:image/png;base64,{data}"/>')
+        lines.append(
+            f'<image id="beyond" x="0" y="0" width="{width:.2f}" height="{height:.2f}" '
+            f'preserveAspectRatio="none" xlink:href="data:image/png;base64,{data}"/>'
+        )
     lines.append('<g id="poche" stroke="none" fill-rule="evenodd">')
     for n, loop in enumerate(cut.loops):
-        cls = styled.loop_classes[n] if styled is not None and n < len(styled.loop_classes) else "cut"
+        cls = (
+            styled.loop_classes[n] if styled is not None and n < len(styled.loop_classes) else "cut"
+        )
         fill = STYLES.get(cls, STYLES["cut"])[2]
         if fill:
             lines.append(f'<polygon fill="{fill}" points="{" ".join(pt(*p) for p in loop)}"/>')
@@ -630,9 +732,11 @@ def export_svg(path: Path, s: SectionDef, cut: Cut, view: Beyond | None, units: 
     classes = styled.classes if styled is not None else np.full(len(cut.segments), "cut")
     for cls in dict.fromkeys(classes.tolist()):
         colour, stroke, _fill = STYLES.get(cls, STYLES["other"])
-        lines.append(f'<g id="cut-{cls}" stroke="{colour}" stroke-width="{stroke / k:.3f}" '
-                     f'stroke-linecap="round" fill="none">')
-        for (a, b) in cut.segments[classes == cls]:
+        lines.append(
+            f'<g id="cut-{cls}" stroke="{colour}" stroke-width="{stroke / k:.3f}" '
+            f'stroke-linecap="round" fill="none">'
+        )
+        for a, b in cut.segments[classes == cls]:
             (x1, y1), (x2, y2) = pt(*a).split(","), pt(*b).split(",")
             lines.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"/>')
         lines.append("</g>")
@@ -644,63 +748,178 @@ def export_svg(path: Path, s: SectionDef, cut: Cut, view: Beyond | None, units: 
         lines.append("</g>")
     for cls, poly in symbols or []:
         colour, stroke, _fill = STYLES.get(cls, STYLES["other"])
-        lines.append(f'<polyline fill="none" stroke="{colour}" stroke-width="{stroke / k:.3f}" '
-                     f'points="{" ".join(pt(*p) for p in poly)}"/>')
+        lines.append(
+            f'<polyline fill="none" stroke="{colour}" stroke-width="{stroke / k:.3f}" '
+            f'points="{" ".join(pt(*p) for p in poly)}"/>'
+        )
     bar_units = nice_length((u1 - u0) / 4)
     bar = bar_units * mm
     y = height + 8
     unit = "m" if units == "m" else "units"
-    what = f"cut at {s.height:.2f} {unit}" if s.kind == "horizontal" else f"vertical, {s.angle:.1f}°"
-    lines.append(f'<g id="scale" font-family="sans-serif" font-size="3"><rect x="5" y="{y:.1f}" '
-                 f'width="{bar:.2f}" height="1.5" fill="#111"/>'
-                 f'<text x="{5 + bar + 2:.1f}" y="{y + 1.5:.1f}">{bar_units:g} {unit}'
-                 f'{f"  ·  1:{scale}" if units == "m" else ""}  ·  {_esc(s.name)}, {what}</text></g>')
+    what = (
+        f"cut at {s.height:.2f} {unit}" if s.kind == "horizontal" else f"vertical, {s.angle:.1f}°"
+    )
+    lines.append(
+        f'<g id="scale" font-family="sans-serif" font-size="3"><rect x="5" y="{y:.1f}" '
+        f'width="{bar:.2f}" height="1.5" fill="#111"/>'
+        f'<text x="{5 + bar + 2:.1f}" y="{y + 1.5:.1f}">{bar_units:g} {unit}'
+        f"{f'  ·  1:{scale}' if units == 'm' else ''}  ·  {_esc(s.name)}, {what}</text></g>"
+    )
     lines.append("</svg>")
     path.write_text("\n".join(lines))
     return path
 
 
-DXF_COLOURS = {"cut": 7, "wall": 7, "door": 30, "window": 5, "floor": 7, "roof": 1, "vegetation": 3,
-               "ground": 33, "other": 8}
+DXF_COLOURS = {
+    "cut": 7,
+    "wall": 7,
+    "door": 30,
+    "window": 5,
+    "floor": 7,
+    "roof": 1,
+    "vegetation": 3,
+    "ground": 33,
+    "other": 8,
+}
 
 
-def export_dxf(path: Path, s: SectionDef, cut: Cut, styled: Styled | None = None,
-               symbols: list[tuple[str, np.ndarray]] | None = None) -> Path:
+def export_dxf(
+    path: Path,
+    s: SectionDef,
+    cut: Cut,
+    styled: Styled | None = None,
+    symbols: list[tuple[str, np.ndarray]] | None = None,
+) -> Path:
     """AutoCAD R12 DXF in paper coordinates of the section (metres with a
     scale): a layer per class (CUT_WALL, CUT_DOOR…), closed outlines as
     closed polylines, symbols on SYMBOL_* layers."""
     classes = styled.classes if styled is not None else np.full(len(cut.segments), "cut")
     used = sorted(set(classes.tolist()) | {"cut"} | {c for c, _p in symbols or []})
-    out = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1009", "0", "ENDSEC",
-           "0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", str(2 * len(used) + 1)]
+    out = [
+        "0",
+        "SECTION",
+        "2",
+        "HEADER",
+        "9",
+        "$ACADVER",
+        "1",
+        "AC1009",
+        "0",
+        "ENDSEC",
+        "0",
+        "SECTION",
+        "2",
+        "TABLES",
+        "0",
+        "TABLE",
+        "2",
+        "LAYER",
+        "70",
+        str(2 * len(used) + 1),
+    ]
     for cls in used:
         for prefix in ("CUT_", "SYMBOL_"):
-            out += ["0", "LAYER", "2", f"{prefix}{cls.upper()}", "70", "0", "62", str(DXF_COLOURS.get(cls, 7)),
-                    "6", "CONTINUOUS"]
+            out += [
+                "0",
+                "LAYER",
+                "2",
+                f"{prefix}{cls.upper()}",
+                "70",
+                "0",
+                "62",
+                str(DXF_COLOURS.get(cls, 7)),
+                "6",
+                "CONTINUOUS",
+            ]
     out += ["0", "LAYER", "2", "CUT_POINTS", "70", "0", "62", "7", "6", "CONTINUOUS"]
     out += ["0", "ENDTAB", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
     for (a, b), cls in zip(cut.segments, classes, strict=True):
-        out += ["0", "LINE", "8", f"CUT_{cls.upper()}", "10", f"{a[0]:.4f}", "20", f"{a[1]:.4f}", "30", "0.0",
-                "11", f"{b[0]:.4f}", "21", f"{b[1]:.4f}", "31", "0.0"]
+        out += [
+            "0",
+            "LINE",
+            "8",
+            f"CUT_{cls.upper()}",
+            "10",
+            f"{a[0]:.4f}",
+            "20",
+            f"{a[1]:.4f}",
+            "30",
+            "0.0",
+            "11",
+            f"{b[0]:.4f}",
+            "21",
+            f"{b[1]:.4f}",
+            "31",
+            "0.0",
+        ]
     for n, loop in enumerate(cut.loops):
-        cls = styled.loop_classes[n] if styled is not None and n < len(styled.loop_classes) else "cut"
+        cls = (
+            styled.loop_classes[n] if styled is not None and n < len(styled.loop_classes) else "cut"
+        )
         out += ["0", "POLYLINE", "8", f"CUT_{cls.upper()}", "66", "1", "70", "1"]
         for x, y in loop:
-            out += ["0", "VERTEX", "8", f"CUT_{cls.upper()}", "10", f"{x:.4f}", "20", f"{y:.4f}", "30", "0.0"]
+            out += [
+                "0",
+                "VERTEX",
+                "8",
+                f"CUT_{cls.upper()}",
+                "10",
+                f"{x:.4f}",
+                "20",
+                f"{y:.4f}",
+                "30",
+                "0.0",
+            ]
         out += ["0", "SEQEND", "8", f"CUT_{cls.upper()}"]
     for x, y in cut.points[:: max(1, len(cut.points) // 60000)]:
         out += ["0", "POINT", "8", "CUT_POINTS", "10", f"{x:.4f}", "20", f"{y:.4f}", "30", "0.0"]
     for cls, poly in symbols or []:
         out += ["0", "POLYLINE", "8", f"SYMBOL_{cls.upper()}", "66", "1", "70", "0"]
         for x, y in poly:
-            out += ["0", "VERTEX", "8", f"SYMBOL_{cls.upper()}", "10", f"{x:.4f}", "20", f"{y:.4f}", "30", "0.0"]
+            out += [
+                "0",
+                "VERTEX",
+                "8",
+                f"SYMBOL_{cls.upper()}",
+                "10",
+                f"{x:.4f}",
+                "20",
+                f"{y:.4f}",
+                "30",
+                "0.0",
+            ]
         out += ["0", "SEQEND", "8", f"SYMBOL_{cls.upper()}"]
     out += ["0", "ENDSEC", "0", "EOF"]
     path.write_text("\n".join(out) + "\n")
     return path
 
 
-__all__ = ["CLASS_KEYS", "Beyond", "Cut", "SectionDef", "Stack", "Styled", "axes", "beyond", "cut_cloud", "cut_in_3d", "cut_mesh",
-           "export_dxf", "export_stack_dxf", "export_stack_svg", "export_svg", "extent_of", "from_paper",
-           "geometric_classes", "loop_classes", "offset_section", "plane_quad", "segment_classes", "simplify",
-           "stack", "stack_points", "to_paper", "without"]
+__all__ = [
+    "CLASS_KEYS",
+    "Beyond",
+    "Cut",
+    "SectionDef",
+    "Stack",
+    "Styled",
+    "axes",
+    "beyond",
+    "cut_cloud",
+    "cut_in_3d",
+    "cut_mesh",
+    "export_dxf",
+    "export_stack_dxf",
+    "export_stack_svg",
+    "export_svg",
+    "extent_of",
+    "from_paper",
+    "geometric_classes",
+    "loop_classes",
+    "offset_section",
+    "plane_quad",
+    "segment_classes",
+    "simplify",
+    "stack",
+    "stack_points",
+    "to_paper",
+    "without",
+]

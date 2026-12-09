@@ -16,8 +16,19 @@ OCHRE, GREY = (190, 150, 100), (120, 120, 125)
 def _shape(i, mask, name, kind, parent=-1):
     cut = sh._crop(mask)
     form, poly = sh.fit_form(cut[0], cut[1][:2])
-    return sh.Shape(i, cut[0], cut[1], poly, form, int(cut[0].sum()), 0.9, "test", parent=parent,
-                    name=name, kind=kind)
+    return sh.Shape(
+        i,
+        cut[0],
+        cut[1],
+        poly,
+        form,
+        int(cut[0].sum()),
+        0.9,
+        "test",
+        parent=parent,
+        name=name,
+        kind=kind,
+    )
 
 
 def _scene():
@@ -36,7 +47,7 @@ def _scene():
             off = (sw // 2) * (r % 2)
             for x0 in range(-off, W, sw):
                 m = np.zeros((H, W), bool)
-                m[y0 + 2:y0 + sh_ - 2, max(0, x0 + 2):max(0, x0 + sw - 2)] = True
+                m[y0 + 2 : y0 + sh_ - 2, max(0, x0 + 2) : max(0, x0 + sw - 2)] = True
                 m &= ~door & ~plaque
                 if m.sum() < 0.6 * (sw - 4) * (sh_ - 4):
                     continue
@@ -88,8 +99,12 @@ def test_two_fabrics_a_door_its_cut_and_a_plaque():
 
 
 def test_matrix_drops_implied_edges_and_reports_loops():
-    rels = [su.Relation(3, "leans on", 2), su.Relation(2, "leans on", 1), su.Relation(3, "abuts", 1),
-            su.Relation(4, "bonds with", 2)]
+    rels = [
+        su.Relation(3, "leans on", 2),
+        su.Relation(2, "leans on", 1),
+        su.Relation(3, "abuts", 1),
+        su.Relation(4, "bonds with", 2),
+    ]
     m = su.harris_matrix([1, 2, 3, 4], rels)
     assert sorted(m.edges) == [(2, 1), (3, 2)]  # 3 over 1 is implied through 2
     assert m.level[3] == 0 and m.level[2] == m.level[4] == 1 and m.level[1] == 2

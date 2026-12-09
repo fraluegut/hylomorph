@@ -66,8 +66,13 @@ class StagesMixin(WindowPart):
         # success adds a step to the chunk's flow (core.provenance).
         self._stage_step = None
         if step is not None and self.project is not None and self.project.active_chunk is not None:
-            self._stage_step = {"stage": step[0], "settings": step[1], "context": step[2],
-                                "chunk": self.project.active_chunk.id, "started": time.time()}
+            self._stage_step = {
+                "stage": step[0],
+                "settings": step[1],
+                "context": step[2],
+                "chunk": self.project.active_chunk.id,
+                "started": time.time(),
+            }
             if sfm.is_available():
                 import pycolmap
 
@@ -76,7 +81,9 @@ class StagesMixin(WindowPart):
         if shown:
             self.console_panel.append_stage(f"Estimated time: {format_duration(shown)}")
         self._stage_cancelled, self._stage_error = False, ""
-        chunk_name = self.project.active_chunk.name if self.project and self.project.active_chunk else ""
+        chunk_name = (
+            self.project.active_chunk.name if self.project and self.project.active_chunk else ""
+        )
         running = self.tasks.running() if self._batch is not None else None
         if running is not None:
             self._stage_task = None  # the batch's task: the batch closes it
@@ -106,7 +113,9 @@ class StagesMixin(WindowPart):
         self._stage_worker.progress_hint.connect(self._update_progress_dialog)
         self._stage_worker.succeeded.connect(self._mark_stage_ok)
         self._stage_worker.succeeded.connect(on_succeeded)
-        self._stage_worker.failed.connect(self._on_stage_failed)  # bound method: runs on the GUI thread
+        self._stage_worker.failed.connect(
+            self._on_stage_failed
+        )  # bound method: runs on the GUI thread
         self._stage_worker.cancelled.connect(self._on_stage_cancelled)
         self._stage_worker.finished.connect(self._on_stage_finished)
 
@@ -116,11 +125,21 @@ class StagesMixin(WindowPart):
     def _mark_stage_ok(self, result) -> None:
         self._stage_ok = True
         record, self._stage_step = self._stage_step, None
-        chunk = self.project.manifest.chunks.get(record["chunk"]) if record and self.project else None
+        chunk = (
+            self.project.manifest.chunks.get(record["chunk"]) if record and self.project else None
+        )
         if chunk is not None:
-            chunk.processing_steps.append(provenance.make_step(
-                record["stage"], record["settings"], result, record["started"],
-                time.time() - record["started"], provenance.SEED, record["context"]))
+            chunk.processing_steps.append(
+                provenance.make_step(
+                    record["stage"],
+                    record["settings"],
+                    result,
+                    record["started"],
+                    time.time() - record["started"],
+                    provenance.SEED,
+                    record["context"],
+                )
+            )
             if self._stage_log is not None:
                 chunk.processing_steps[-1]["log"] = str(self._stage_log)
             self._step_awaits_commit = True
@@ -167,7 +186,12 @@ class StagesMixin(WindowPart):
         logger.error("%s failed: %s", label, message)
         chunk = self.project.active_chunk if self.project else None
         if chunk is not None:
-            for field in ("sparse_cloud_status", "dense_cloud_status", "mesh_status", "texture_status"):
+            for field in (
+                "sparse_cloud_status",
+                "dense_cloud_status",
+                "mesh_status",
+                "texture_status",
+            ):
                 if getattr(chunk, field) == ReconstructionStatus.BUILDING:
                     setattr(chunk, field, ReconstructionStatus.FAILED)
             self._refresh_all()
@@ -181,6 +205,7 @@ class StagesMixin(WindowPart):
 
     def _memory_items(self) -> list[tuple[str, int]]:
         """What this session holds in memory: loaded clouds and results."""
+
         def size(value, depth: int = 0) -> int:
             if isinstance(value, np.ndarray):
                 return int(value.nbytes)
@@ -197,7 +222,11 @@ class StagesMixin(WindowPart):
         names = {"dense": "Dense clouds", "sparse": "Tie points and cameras", "mesh": "Models"}
         out: dict[str, int] = {}
         for key, value in self._result_cache.items():
-            kind = names.get(key[0], "Other results") if isinstance(key, tuple) and key else "Other results"
+            kind = (
+                names.get(key[0], "Other results")
+                if isinstance(key, tuple) and key
+                else "Other results"
+            )
             out[kind] = out.get(kind, 0) + size(value)
         if self._precision is not None:
             out["Precision map"] = size(self._precision[1])
@@ -205,7 +234,9 @@ class StagesMixin(WindowPart):
 
     def _on_stage_finished(self) -> None:
         elapsed = time.monotonic() - self._stage_started
-        self.console_panel.append_stage(f"— finished in {elapsed // 60:.0f} min {elapsed % 60:.0f} s —")
+        self.console_panel.append_stage(
+            f"— finished in {elapsed // 60:.0f} min {elapsed % 60:.0f} s —"
+        )
         self.console_panel.stop_file()
         if self._stage_ok and self._stage_estimate is not None:
             record_stage_time(self._stage_estimate[0], elapsed, self._stage_estimate[1])

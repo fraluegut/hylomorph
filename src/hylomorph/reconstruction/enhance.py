@@ -60,8 +60,13 @@ from hylomorph.engines.cancel import CancelToken, check
 ProgressCallback = Callable[[str], None]
 
 BRANCHES = ("geometric", "visual")
-RISK = {"illumination": "low", "low_light": "low", "denoise": "low", "deblur": "medium",
-        "super_resolution": "high"}
+RISK = {
+    "illumination": "low",
+    "low_light": "low",
+    "denoise": "low",
+    "deblur": "medium",
+    "super_resolution": "high",
+}
 #: Steps allowed in the geometric branch unless the user takes the risk.
 GEOMETRIC_SAFE = frozenset({"illumination", "low_light", "denoise"})
 TILE = 512
@@ -80,28 +85,51 @@ class Model:
 
 MODELS: dict[str, Model] = {
     "SCUNet (real noise)": Model(
-        "denoise", "https://github.com/cszn/KAIR/releases/download/v1.0/scunet_color_real_psnr.pth",
-        "Apache-2.0", "https://github.com/cszn/SCUNet"),
+        "denoise",
+        "https://github.com/cszn/KAIR/releases/download/v1.0/scunet_color_real_psnr.pth",
+        "Apache-2.0",
+        "https://github.com/cszn/SCUNet",
+    ),
     "Restormer (real noise)": Model(
-        "denoise", "https://github.com/swz30/Restormer/releases/download/v1.0/real_denoising.pth",
-        "MIT", "https://github.com/swz30/Restormer"),
+        "denoise",
+        "https://github.com/swz30/Restormer/releases/download/v1.0/real_denoising.pth",
+        "MIT",
+        "https://github.com/swz30/Restormer",
+    ),
     "Restormer (motion blur)": Model(
-        "deblur", "https://github.com/swz30/Restormer/releases/download/v1.0/motion_deblurring.pth",
-        "MIT", "https://github.com/swz30/Restormer"),
+        "deblur",
+        "https://github.com/swz30/Restormer/releases/download/v1.0/motion_deblurring.pth",
+        "MIT",
+        "https://github.com/swz30/Restormer",
+    ),
     "Restormer (defocus blur)": Model(
-        "deblur", "https://github.com/swz30/Restormer/releases/download/v1.0/single_image_defocus_deblurring.pth",
-        "MIT", "https://github.com/swz30/Restormer"),
+        "deblur",
+        "https://github.com/swz30/Restormer/releases/download/v1.0/single_image_defocus_deblurring.pth",
+        "MIT",
+        "https://github.com/swz30/Restormer",
+    ),
     "Real-ESRGAN ×2": Model(
-        "super_resolution", "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
-        "BSD-3-Clause", "https://github.com/xinntao/Real-ESRGAN", 2),
+        "super_resolution",
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
+        "BSD-3-Clause",
+        "https://github.com/xinntao/Real-ESRGAN",
+        2,
+    ),
     "Real-ESRGAN ×4": Model(
-        "super_resolution", "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
-        "BSD-3-Clause", "https://github.com/xinntao/Real-ESRGAN", 4),
+        "super_resolution",
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
+        "BSD-3-Clause",
+        "https://github.com/xinntao/Real-ESRGAN",
+        4,
+    ),
     "SwinIR ×4 (real)": Model(
         "super_resolution",
         "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/"
         "003_realSR_BSRGAN_DFO_s64w8_SwinIR-M_x4_GAN.pth",
-        "Apache-2.0", "https://github.com/JingyunLiang/SwinIR", 4),
+        "Apache-2.0",
+        "https://github.com/JingyunLiang/SwinIR",
+        4,
+    ),
 }
 
 
@@ -126,10 +154,16 @@ WRITE_S_PER_MEGAPIXEL = 0.03
 CHECK_S_PER_PHOTO = 0.4
 
 
-def estimate_seconds(settings: EnhanceSettings, photos: int, width: int, height: int, check: bool = False) -> float:
+def estimate_seconds(
+    settings: EnhanceSettings, photos: int, width: int, height: int, check: bool = False
+) -> float:
     """Time to enhance `photos` photos of width x height."""
     longest = max(width, height, 1)
-    scale = 1.0 if settings.work_size <= 0 or longest <= settings.work_size else settings.work_size / longest
+    scale = (
+        1.0
+        if settings.work_size <= 0 or longest <= settings.work_size
+        else settings.work_size / longest
+    )
     megapixels = width * height * scale * scale / 1e6
     per_photo = PHOTO_IO_S + (0.1 * megapixels if settings.low_light else 0.0)
     for task in ("denoise", "deblur", "super_resolution"):
@@ -180,9 +214,16 @@ class EnhanceSettings:
             name = getattr(self, task)
             if name and (name not in MODELS or MODELS[name].task != task):
                 out.append(f"{name!r} is not a {task.replace('_', ' ')} model")
-            if (name and self.branch == "geometric" and task not in GEOMETRIC_SAFE and not self.allow_risky):
-                out.append(f"{task.replace('_', ' ')} invents detail differently in each photo: "
-                           "use it in the visual branch (texture), or allow risky steps")
+            if (
+                name
+                and self.branch == "geometric"
+                and task not in GEOMETRIC_SAFE
+                and not self.allow_risky
+            ):
+                out.append(
+                    f"{task.replace('_', ' ')} invents detail differently in each photo: "
+                    "use it in the visual branch (texture), or allow risky steps"
+                )
         if not self.steps():
             out.append("choose at least one step")
         return out
@@ -233,8 +274,9 @@ def load_model(name: str, say: ProgressCallback | None = None):
         return RestormerModel(weights(name, say), "cuda" if torch.cuda.is_available() else "cpu")
     import spandrel
 
-    descriptor = spandrel.ModelLoader(device="cuda" if torch.cuda.is_available() else "cpu").load_from_file(
-        str(weights(name, say)))
+    descriptor = spandrel.ModelLoader(
+        device="cuda" if torch.cuda.is_available() else "cpu"
+    ).load_from_file(str(weights(name, say)))
     descriptor.eval()
     if torch.cuda.is_available() and descriptor.supports_half:
         descriptor.half()
@@ -265,15 +307,18 @@ def run_tiled(descriptor, image: np.ndarray, cancel_token: CancelToken | None = 
                 ph, pw = (-th) % multiple, (-tw) % multiple
                 if ph or pw:
                     tile = np.pad(tile, ((0, ph), (0, pw), (0, 0)), mode="reflect")
-                tensor = torch.from_numpy(np.ascontiguousarray(tile.transpose(2, 0, 1)))[None].to(device, dtype)
+                tensor = torch.from_numpy(np.ascontiguousarray(tile.transpose(2, 0, 1)))[None].to(
+                    device, dtype
+                )
                 result = descriptor(tensor)[0].float().clamp(0, 1).cpu().numpy().transpose(1, 2, 0)
-                result = result[:th * scale, :tw * scale]
+                result = result[: th * scale, : tw * scale]
                 # keep the tile's centre (its margins overlap the neighbours)
                 cy0, cx0 = (y0 - ya) * scale, (x0 - xa) * scale
                 cy1 = cy0 + (min(h, y0 + step) - y0) * scale
                 cx1 = cx0 + (min(w, x0 + step) - x0) * scale
-                out[y0 * scale:min(h, y0 + step) * scale, x0 * scale:min(w, x0 + step) * scale] = \
-                    result[cy0:cy1, cx0:cx1]
+                out[
+                    y0 * scale : min(h, y0 + step) * scale, x0 * scale : min(w, x0 + step) * scale
+                ] = result[cy0:cy1, cx0:cx1]
     return out
 
 
@@ -355,13 +400,20 @@ def _write(image: np.ndarray, path: Path, exif: bytes | None, icc: bytes | None)
         kwargs["exif"] = exif
     if icc:
         kwargs["icc_profile"] = icc
-    PILImage.fromarray((np.clip(image, 0, 1) * 255 + 0.5).astype(np.uint8)).save(out, "JPEG", **kwargs)
+    PILImage.fromarray((np.clip(image, 0, 1) * 255 + 0.5).astype(np.uint8)).save(
+        out, "JPEG", **kwargs
+    )
     path.write_bytes(out.getvalue())
     return len(out.getvalue())
 
 
-def enhance_image(image: np.ndarray, settings: EnhanceSettings, models: dict, stats: tuple | None = None,
-                  cancel_token: CancelToken | None = None) -> np.ndarray:
+def enhance_image(
+    image: np.ndarray,
+    settings: EnhanceSettings,
+    models: dict,
+    stats: tuple | None = None,
+    cancel_token: CancelToken | None = None,
+) -> np.ndarray:
     """One photo through the chosen steps. `models`: task -> loaded model;
     `stats`: (this photo's mean, the set's target) for illumination."""
     if settings.illumination and stats is not None:
@@ -431,10 +483,12 @@ def enhance_chunk(
             scale = out.shape[1] / pixels.shape[1]
             total += _write(out, partial / names[image.id], exif, icc)
             elapsed = time.monotonic() - started
-            say(f"Enhancing: {k}/{len(images)} photos ({elapsed:.0f}s elapsed, "
-                f"~{elapsed / k * (len(images) - k):.0f}s remaining)…")
+            say(
+                f"Enhancing: {k}/{len(images)} photos ({elapsed:.0f}s elapsed, "
+                f"~{elapsed / k * (len(images) - k):.0f}s remaining)…"
+            )
         if torch is not None and torch.cuda.is_available():
-            peak = torch.cuda.max_memory_allocated() / 2 ** 20
+            peak = torch.cuda.max_memory_allocated() / 2**20
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
         raise
@@ -445,20 +499,47 @@ def enhance_chunk(
     partial.rename(directory)
     steps = ", ".join(s.steps())
     label = f"Enhanced ({s.branch}): {steps}"
-    photo_set = PhotoSet(id=set_id, label=label, kind="enhanced", branch=s.branch, operations=s.steps(), max_size=-1 if s.work_size <= 0 else int(s.work_size * scale),
-                         jpeg_quality=JPEG_QUALITY, directory=str(directory), total_bytes=total,
-                         files={img.id: names[img.id] for img in images})
+    photo_set = PhotoSet(
+        id=set_id,
+        label=label,
+        kind="enhanced",
+        branch=s.branch,
+        operations=s.steps(),
+        max_size=-1 if s.work_size <= 0 else int(s.work_size * scale),
+        jpeg_quality=JPEG_QUALITY,
+        directory=str(directory),
+        total_bytes=total,
+        files={img.id: names[img.id] for img in images},
+    )
     seconds = time.monotonic() - started
     report = directory / "enhancement.json"
-    report.write_text(json.dumps({
-        "settings": asdict(s), "steps": s.steps(), "photos": len(images), "seconds": round(seconds, 1),
-        "peak_vram_mb": round(peak, 1), "scale": scale,
-        "models": {getattr(s, t): {"licence": MODELS[getattr(s, t)].licence, "source": MODELS[getattr(s, t)].source,
-                                   "url": MODELS[getattr(s, t)].url}
-                   for t in ("denoise", "deblur", "super_resolution") if getattr(s, t)},
-    }, indent=1))
-    say(f"Done: {len(images)} photos in {seconds / 60:.1f} min" + (f", up to {peak:,.0f} MB of GPU memory" if peak else "")
-        + ".")
+    report.write_text(
+        json.dumps(
+            {
+                "settings": asdict(s),
+                "steps": s.steps(),
+                "photos": len(images),
+                "seconds": round(seconds, 1),
+                "peak_vram_mb": round(peak, 1),
+                "scale": scale,
+                "models": {
+                    getattr(s, t): {
+                        "licence": MODELS[getattr(s, t)].licence,
+                        "source": MODELS[getattr(s, t)].source,
+                        "url": MODELS[getattr(s, t)].url,
+                    }
+                    for t in ("denoise", "deblur", "super_resolution")
+                    if getattr(s, t)
+                },
+            },
+            indent=1,
+        )
+    )
+    say(
+        f"Done: {len(images)} photos in {seconds / 60:.1f} min"
+        + (f", up to {peak:,.0f} MB of GPU memory" if peak else "")
+        + "."
+    )
     return EnhanceResult(photo_set, report, seconds, len(images), scale, peak, steps)
 
 
@@ -491,8 +572,10 @@ class Consistency:
         o_ok, e_ok = total(self.original, "agreeing"), total(self.enhanced, "agreeing")
         return {
             "pairs": len(self.original),
-            "matches_original": o_match, "matches_enhanced": e_match,
-            "agreeing_original": o_ok, "agreeing_enhanced": e_ok,
+            "matches_original": o_match,
+            "matches_enhanced": e_match,
+            "agreeing_original": o_ok,
+            "agreeing_enhanced": e_ok,
             "share_original": o_ok / o_match if o_match else 0.0,
             "share_enhanced": e_ok / e_match if e_match else 0.0,
             "agreeing_change": (e_ok - o_ok) / o_ok if o_ok else 0.0,
@@ -507,7 +590,7 @@ def _pairs(model, count: int) -> list[tuple[int, int]]:
         if len(ids) > 12:
             ids = ids[:: max(1, len(ids) // 12)]
         for i, a in enumerate(ids):
-            for b in ids[i + 1:]:
+            for b in ids[i + 1 :]:
                 shared[(a, b)] = shared.get((a, b), 0) + 1
     chosen, used = [], {}
     for (a, b), _n in sorted(shared.items(), key=lambda kv: -kv[1]):
@@ -520,7 +603,9 @@ def _pairs(model, count: int) -> list[tuple[int, int]]:
     return chosen
 
 
-def _check_pair(model, a: int, b: int, path_a: Path, path_b: Path, tolerance: float) -> tuple[int, int]:
+def _check_pair(
+    model, a: int, b: int, path_a: Path, path_b: Path, tolerance: float
+) -> tuple[int, int]:
     """(ratio-test SIFT matches, those within `tolerance` px of the
     epipolar line given by the alignment)."""
     import cv2
@@ -562,7 +647,9 @@ def _check_pair(model, a: int, b: int, path_a: Path, path_b: Path, tolerance: fl
     ha = np.c_[xa, np.ones(len(xa))]
     hb = np.c_[xb, np.ones(len(xb))]
     lines = ha @ essential.T  # epipolar lines in b (normalised coords)
-    distance = np.abs(np.sum(lines * hb, axis=1)) / np.maximum(np.hypot(lines[:, 0], lines[:, 1]), 1e-12)
+    distance = np.abs(np.sum(lines * hb, axis=1)) / np.maximum(
+        np.hypot(lines[:, 0], lines[:, 1]), 1e-12
+    )
     focal = float(np.mean(cam_b.calibration_matrix()[[0, 1], [0, 1]]))
     return len(good), int((distance * focal <= tolerance).sum())
 
@@ -591,7 +678,10 @@ def consistency(
         check(cancel_token)
         name_a, name_b = model.images[a].name, model.images[b].name
         orig = [Path((original_names or {}).get(n, original_dir / n)) for n in (name_a, name_b)]
-        for target, paths in ((result.original, orig), (result.enhanced, [enhanced_dir / name_a, enhanced_dir / name_b])):
+        for target, paths in (
+            (result.original, orig),
+            (result.enhanced, [enhanced_dir / name_a, enhanced_dir / name_b]),
+        ):
             try:
                 matches, agreeing = _check_pair(model, a, b, paths[0], paths[1], tolerance_px)
             except FileNotFoundError:
@@ -615,8 +705,13 @@ def enhance_and_check(
     result = enhance_chunk(chunk, root_dir, settings, progress, cancel_token)
     if check_consistency and chunk.sparse_model_dir and chunk.alignment_image_dir:
         try:
-            checked = consistency(Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir),
-                                  Path(result.photo_set.directory), progress=progress, cancel_token=cancel_token)
+            checked = consistency(
+                Path(chunk.sparse_model_dir),
+                Path(chunk.alignment_image_dir),
+                Path(result.photo_set.directory),
+                progress=progress,
+                cancel_token=cancel_token,
+            )
         except ImportError as error:  # OpenCV missing
             say(f"Consistency not checked: {error}")
         else:
@@ -631,12 +726,18 @@ def enhance_and_check(
 
 def describe(summary: dict[str, float]) -> str:
     change = summary["agreeing_change"]
-    verdict = ("the enhanced photos agree better with the cameras" if change > 0.05 else
-               "the enhanced photos agree worse with the cameras: check before using them for geometry"
-               if change < -0.05 else "about the same agreement with the cameras")
-    return (f"{summary['pairs']} pairs: {summary['agreeing_original']:,} → {summary['agreeing_enhanced']:,} matches "
-            f"agreeing with the alignment ({change:+.0%}); share {summary['share_original']:.0%} → "
-            f"{summary['share_enhanced']:.0%}: {verdict}.")
+    verdict = (
+        "the enhanced photos agree better with the cameras"
+        if change > 0.05
+        else "the enhanced photos agree worse with the cameras: check before using them for geometry"
+        if change < -0.05
+        else "about the same agreement with the cameras"
+    )
+    return (
+        f"{summary['pairs']} pairs: {summary['agreeing_original']:,} → {summary['agreeing_enhanced']:,} matches "
+        f"agreeing with the alignment ({change:+.0%}); share {summary['share_original']:.0%} → "
+        f"{summary['share_enhanced']:.0%}: {verdict}."
+    )
 
 
 def scale_of(photo_dir: Path, model_dir: Path) -> float:
@@ -681,5 +782,19 @@ def texture_sources(model_dir: Path, photo_dir: Path, work_dir: Path) -> tuple[P
     return model_dir, photo_dir, work_dir / "texture_views"
 
 
-__all__ = ["BRANCHES", "MODELS", "Consistency", "EnhanceResult", "EnhanceSettings", "consistency", "describe",
-           "enhance_and_check", "enhance_chunk", "models_for", "rescaled_model", "scale_of", "texture_sources", "weights"]
+__all__ = [
+    "BRANCHES",
+    "MODELS",
+    "Consistency",
+    "EnhanceResult",
+    "EnhanceSettings",
+    "consistency",
+    "describe",
+    "enhance_and_check",
+    "enhance_chunk",
+    "models_for",
+    "rescaled_model",
+    "scale_of",
+    "texture_sources",
+    "weights",
+]

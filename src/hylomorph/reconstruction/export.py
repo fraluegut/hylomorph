@@ -56,17 +56,23 @@ def estimate_seconds(faces: int) -> float:
 # -- face labels -----------------------------------------------------------------------
 
 
-def face_labels(vertices: np.ndarray, faces: np.ndarray, sites: mat.SiteFeatures, mmap: mat.MaterialMap) -> np.ndarray:
+def face_labels(
+    vertices: np.ndarray, faces: np.ndarray, sites: mat.SiteFeatures, mmap: mat.MaterialMap
+) -> np.ndarray:
     """Material index of every face (UNKNOWN where no site is near)."""
     from scipy.spatial import cKDTree
 
     centres = vertices[faces].mean(axis=1)
     dist, site = cKDTree(sites.centres).query(centres, k=1, distance_upper_bound=4 * sites.voxel)
-    labels = np.where(np.isfinite(dist), mmap.label[np.minimum(site, len(mmap.label) - 1)], mat.UNKNOWN)
+    labels = np.where(
+        np.isfinite(dist), mmap.label[np.minimum(site, len(mmap.label) - 1)], mat.UNKNOWN
+    )
     return smooth_face_labels(faces, labels.astype(np.int64), len(mmap.materials))
 
 
-def smooth_face_labels(faces: np.ndarray, labels: np.ndarray, n_materials: int, rounds: int = SMOOTHING_ROUNDS) -> np.ndarray:
+def smooth_face_labels(
+    faces: np.ndarray, labels: np.ndarray, n_materials: int, rounds: int = SMOOTHING_ROUNDS
+) -> np.ndarray:
     """Majority vote over faces sharing a vertex (unknown faces take their
     neighbours' label)."""
     import scipy.sparse as sp
@@ -75,11 +81,14 @@ def smooth_face_labels(faces: np.ndarray, labels: np.ndarray, n_materials: int, 
         return labels
     n_faces, n_verts = len(faces), int(faces.max()) + 1
     rows = np.repeat(np.arange(n_faces), 3)
-    incidence = sp.csr_matrix((np.ones(len(rows)), (rows, faces.reshape(-1))), shape=(n_faces, n_verts))
+    incidence = sp.csr_matrix(
+        (np.ones(len(rows)), (rows, faces.reshape(-1))), shape=(n_faces, n_verts)
+    )
     for _ in range(rounds):
         known = labels >= 0
         onehot = sp.csr_matrix(
-            (np.ones(int(known.sum())), (np.flatnonzero(known), labels[known])), shape=(n_faces, n_materials)
+            (np.ones(int(known.sum())), (np.flatnonzero(known), labels[known])),
+            shape=(n_faces, n_materials),
         )
         votes = incidence @ (incidence.T @ onehot)  # faces -> vertices -> faces
         votes = np.asarray(votes.todense())
@@ -100,7 +109,9 @@ def vertex_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
 
 
-def box_uvs(vertices: np.ndarray, faces: np.ndarray, tile: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def box_uvs(
+    vertices: np.ndarray, faces: np.ndarray, tile: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Box projection (Z up): each face is projected along its dominant
     axis; vertices are duplicated where faces of different axes meet.
     Returns (new faces, source vertex of each new vertex, uvs)."""
@@ -126,11 +137,24 @@ class _Glb:
         self.bin = bytearray()
         self.gltf: dict = {
             "asset": {"version": "2.0", "generator": "Hylomorph Studio"},
-            "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [], "meshes": [], "materials": [],
-            "textures": [], "images": [], "samplers": [
-                {"wrapS": REPEAT, "wrapT": REPEAT, "magFilter": LINEAR, "minFilter": LINEAR_MIPMAP_LINEAR}
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [],
+            "meshes": [],
+            "materials": [],
+            "textures": [],
+            "images": [],
+            "samplers": [
+                {
+                    "wrapS": REPEAT,
+                    "wrapT": REPEAT,
+                    "magFilter": LINEAR,
+                    "minFilter": LINEAR_MIPMAP_LINEAR,
+                }
             ],
-            "buffers": [], "bufferViews": [], "accessors": [],
+            "buffers": [],
+            "bufferViews": [],
+            "accessors": [],
         }
 
     def _view(self, data: bytes, target: int | None = None) -> int:
@@ -232,7 +256,9 @@ def export_model(
         say(f"Assigning a material to each of {len(faces):,} faces…")
         labels = face_labels(vertices, faces, sites, mmap)
     else:  # no materials detected: one material with the vertex colours
-        mmap = mat.MaterialMap([], np.zeros(0, np.int16), np.zeros(0, np.float16), np.zeros(0, np.int16))
+        mmap = mat.MaterialMap(
+            [], np.zeros(0, np.int16), np.zeros(0, np.float16), np.zeros(0, np.int16)
+        )
         labels = np.full(len(faces), mat.UNKNOWN, dtype=np.int64)
     check(cancel_token)
 
@@ -241,9 +267,15 @@ def export_model(
     scale = metres_per_unit or 1.0
     upright = (vertices @ np.asarray(rotation).T + np.asarray(translation)) * scale
     normals_up = vertex_normals(upright, faces)
-    to_gltf = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], dtype=np.float64)  # (x, y, z) -> (x, z, -y)
+    to_gltf = np.array(
+        [[1, 0, 0], [0, 0, 1], [0, -1, 0]], dtype=np.float64
+    )  # (x, y, z) -> (x, z, -y)
 
-    manifest = json.loads((pbr_dir / "materials.json").read_text()) if pbr_dir and (pbr_dir / "materials.json").is_file() else {"materials": []}
+    manifest = (
+        json.loads((pbr_dir / "materials.json").read_text())
+        if pbr_dir and (pbr_dir / "materials.json").is_file()
+        else {"materials": []}
+    )
     pbr_by_name = {m["name"]: m for m in manifest["materials"]}
     glb = _Glb()
     primitives = []
@@ -299,23 +331,40 @@ def export_model(
             normal = glb.texture((folder / maps["normal"]).read_bytes())
             orm_tex = glb.texture(_png_bytes(orm))
             material["pbrMetallicRoughness"] = {
-                "baseColorTexture": {"index": base}, "metallicRoughnessTexture": {"index": orm_tex},
-                "metallicFactor": 1.0, "roughnessFactor": 1.0,
+                "baseColorTexture": {"index": base},
+                "metallicRoughnessTexture": {"index": orm_tex},
+                "metallicFactor": 1.0,
+                "roughnessFactor": 1.0,
             }
             material["normalTexture"] = {"index": normal, "scale": 1.0}
             material["extras"] = {"kind": info["kind"], "tile_size_m": tile, "hylomorph": True}
-            entry.update(kind=info["kind"], tile=tile, textures=copies, roughness=info["roughness"],
-                         metallic=info["metallic"])
+            entry.update(
+                kind=info["kind"],
+                tile=tile,
+                textures=copies,
+                roughness=info["roughness"],
+                metallic=info["metallic"],
+            )
         else:
             kind = next((m.kind for m in mmap.materials if m.name == name), "other")
             preset = mat.KIND_BY_KEY.get(kind, mat.KIND_BY_KEY["other"])
-            color = list(preset.color) if name != UNLABELLED else ([1.0, 1.0, 1.0] if use_vcolors else [0.5, 0.5, 0.5])
+            color = (
+                list(preset.color)
+                if name != UNLABELLED
+                else ([1.0, 1.0, 1.0] if use_vcolors else [0.5, 0.5, 0.5])
+            )
             material["pbrMetallicRoughness"] = {
                 "baseColorFactor": [*np.asarray(color, float).tolist(), 1.0],
-                "metallicFactor": preset.metallic, "roughnessFactor": preset.roughness,
+                "metallicFactor": preset.metallic,
+                "roughnessFactor": preset.roughness,
             }
-            entry.update(kind=kind, color=color, roughness=preset.roughness, metallic=preset.metallic,
-                         vertex_colors=use_vcolors)
+            entry.update(
+                kind=kind,
+                color=color,
+                roughness=preset.roughness,
+                metallic=preset.metallic,
+                vertex_colors=use_vcolors,
+            )
         glb.gltf["materials"].append(material)
         blender_materials.append(entry)
         exported.append((name, int(mask.sum())))

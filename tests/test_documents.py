@@ -29,10 +29,24 @@ def _studio():
     shapes, colour, valid = _scene()
     cam = ds.DrawingCamera(np.eye(3), np.zeros(3), "orthographic", W, H, SCALE)
     nan = np.full((H, W), np.nan)
-    render = ds.Render(cam, valid, nan.copy(), nan.copy(), np.zeros((H, W, 3), np.float32),
-                       np.zeros((H, W, 3)), colour, np.full((H, W), SCALE))
-    layers = ds.Layers(render, [np.array([[0, 0], [10, 0]])], [], [np.array([[0, 0], [0, 10]])], None,
-                       ds.StudioSettings())
+    render = ds.Render(
+        cam,
+        valid,
+        nan.copy(),
+        nan.copy(),
+        np.zeros((H, W, 3), np.float32),
+        np.zeros((H, W, 3)),
+        colour,
+        np.full((H, W), SCALE),
+    )
+    layers = ds.Layers(
+        render,
+        [np.array([[0, 0], [10, 0]])],
+        [],
+        [np.array([[0, 0], [0, 10]])],
+        None,
+        ds.StudioSettings(),
+    )
     layers.set_shapes(shapes)
     view = ds.ViewSpec(np.eye(3), np.zeros(3), np.array([0, 0, 1.0]))
     studio = ds.Studio(None, layers, view, np.full((H, W), 0.25, np.float32), (200.0, 30.0))
@@ -49,7 +63,9 @@ def test_studio_kept_and_opened_again(tmp_path):
     assert look2.selected_unit == 2 and look2.photo == 0.4 and look2.elements == {"Plaque": 0.0}
     assert again.light_angles == (200.0, 30.0)
     assert len(again.layers.shapes) == len(studio.layers.shapes)
-    assert [u.number for u in again.layers.strat.units] == [u.number for u in studio.layers.strat.units]
+    assert [u.number for u in again.layers.strat.units] == [
+        u.number for u in studio.layers.strat.units
+    ]
     assert len(again.layers.strat.relations) == len(studio.layers.strat.relations)
     a = ds.compose(studio.layers, studio.darkness, look)
     b = ds.compose(again.layers, again.darkness, look2)

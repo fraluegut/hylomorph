@@ -18,8 +18,17 @@ def _frame(units: str = "m", epsg: int | None = None) -> MP.MapFrame:
 def test_geotiff_carries_georeference(tmp_path: Path):
     tifffile = pytest.importorskip("tifffile")
     z = np.arange(600 * 700, dtype=np.float32).reshape(600, 700)
-    MP.write_georeferenced(tmp_path / "a.tif", MP._tiles(z), z.shape, np.float32, 440000.0, 4475000.0, 0.5,
-                           32630, MP.NODATA)
+    MP.write_georeferenced(
+        tmp_path / "a.tif",
+        MP._tiles(z),
+        z.shape,
+        np.float32,
+        440000.0,
+        4475000.0,
+        0.5,
+        32630,
+        MP.NODATA,
+    )
     with tifffile.TiffFile(tmp_path / "a.tif") as tif:
         page = tif.pages[0]
         assert np.array_equal(page.asarray(), z)
@@ -38,7 +47,9 @@ def test_dem_of_a_slope_with_a_hole(tmp_path: Path):
     hole = np.hypot(xy[:, 0] - 10, xy[:, 1] - 10) < 1.0
     xy = xy[~hole]
     xyz = np.c_[xy, 0.1 * xy[:, 0] + 0.05 * xy[:, 1]]
-    stray = np.array([[60.0, 60.0, 5.0], [61.0, 60.0, 5.0]])  # far-out noise: no effect on the bounds
+    stray = np.array(
+        [[60.0, 60.0, 5.0], [61.0, 60.0, 5.0]]
+    )  # far-out noise: no effect on the bounds
     settings = MP.DemSettings(interpolation="Disabled", resolution=0.25)
     result = MP.build_dem(np.r_[xyz, stray], None, _frame(), tmp_path / "d1", settings)
     z, info = MP.load_dem(result.out_dir)
@@ -88,7 +99,9 @@ def test_local_frame_without_gps_uses_view_and_scale():
 
 
 def test_utm_round_trip_through_the_geo_frame():
-    frame = georef.GeoFrame.from_gps(np.array([40.40, 40.41]), np.array([-3.70, -3.69]), np.array([650.0, 660.0]))
+    frame = georef.GeoFrame.from_gps(
+        np.array([40.40, 40.41]), np.array([-3.70, -3.69]), np.array([650.0, 660.0])
+    )
     enu = np.array([[0.0, 0.0, 0.0], [100.0, 50.0, 10.0]])
     geo = frame.to_geodetic(enu)
     again = frame.to_enu(geo[:, 0], geo[:, 1], geo[:, 2])
@@ -105,7 +118,9 @@ def test_plane_surface_sits_on_the_ground_under_the_cameras(tmp_path: Path):
     rng = np.random.default_rng(2)
     ground = np.c_[rng.uniform(-50, 50, (5000, 2)), rng.normal(0, 0.05, 5000)]
     roofs = np.c_[rng.uniform(-5, 5, (3000, 2)), np.full(3000, 6.0)]  # a building: above the ground
-    horizon = np.c_[rng.uniform(400, 900, (4000, 2)), rng.normal(0, 1, 4000)]  # seen by oblique photos
+    horizon = np.c_[
+        rng.uniform(400, 900, (4000, 2)), rng.normal(0, 1, 4000)
+    ]  # seen by oblique photos
     cams = np.c_[rng.uniform(-20, 20, (30, 2)), np.full(30, 30.0)]
     result = MP.plane_surface(np.r_[ground, roofs, horizon], _frame(), tmp_path / "p", cams)
     z, info = MP.load_dem(result.out_dir)
