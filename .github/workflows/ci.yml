@@ -1,7 +1,13 @@
-# Lint, types and tests on every push and pull request.
-# The tests run with the CPU builds of COLMAP and Open3D (no torch: the AI
+# Continuous integration: lint, types, tests (Linux and Windows, with
+# coverage) and the package build, on every push to master and every pull
+# request. The release workflow runs it too, before building installers.
+#
+# The tests use the CPU builds of COLMAP and Open3D and no torch (the AI
 # tests skip themselves), headless (QT_QPA_PLATFORM=offscreen, set in
 # tests/conftest.py).
+#
+# On master the coverage figure goes to the `badges` branch, which the
+# README's coverage badge reads.
 name: CI
 
 on:
@@ -9,21 +15,38 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  EXTRAS: --extra dev --extra vision --extra mesh --extra colmap
 
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uvx ruff@0.17.6 check .
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Ruff
+        run: uvx ruff@0.17.6 check --output-format=github .
+
+  types:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --python 3.12 $EXTRAS
+      - name: mypy
+        run: uv run --no-sync mypy
 
   test:
     name: test (${{ matrix.os }})
@@ -33,7 +56,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: System libraries for Qt (headless) and Open3D
         if: runner.os == 'Linux'
@@ -42,16 +65,72 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libgomp1
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
       - name: Install
-        run: uv sync --python 3.12 --extra dev --extra vision --extra mesh --extra colmap
-
-      - name: Types
-        if: runner.os == 'Linux'
-        run: uv run --no-sync mypy
+        shell: bash
+        run: uv sync --locked --python 3.12 $EXTRAS
 
       - name: Tests
+        if: runner.os != 'Linux'
         run: uv run --no-sync pytest -q
+
+      - name: Tests with coverage
+        if: runner.os == 'Linux'
+        run: |
+          uv run --no-sync pytest -q --cov --cov-report=xml --cov-report=term
+          echo "### Coverage: $(uv run --no-sync coverage report --format=total) %" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Coverage report
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage.xml
+
+  coverage-badge:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # push the badge's figure to the badges branch
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage
+      - name: Publish the figure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          total=$(python3 -c "import xml.etree.ElementTree as E; print(round(100 * float(E.parse('coverage.xml').getroot().get('line-rate'))))")
+          if   (( total >= 80 )); then color=brightgreen
+          elif (( total >= 60 )); then color=green
+          elif (( total >= 40 )); then color=yellow
+          else color=orange; fi
+          mkdir badges && cd badges
+          printf '{"schemaVersion": 1, "label": "coverage", "message": "%s%%", "color": "%s"}\n' "$total" "$color" > coverage.json
+          git init -q -b badges
+          git add coverage.json
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Coverage ${total}%"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Wheel and sdist
+        run: uv build
+      - name: Check the package
+        run: |
+          uvx twine check --strict dist/*
+          unzip -l dist/*.whl | grep -q "licenses/LICENSE"
+          unzip -l dist/*.whl | grep -q "resources/locales/es.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: dist/
