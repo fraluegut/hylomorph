@@ -60,7 +60,7 @@ def _encode(source: Path, max_size: int, quality: int) -> bytes:
         exif = image.info.get("exif")
         icc = image.info.get("icc_profile")
         if image.mode not in ("RGB", "L"):
-            image = image.convert("RGB")
+            image = image.convert("RGB")  # type: ignore[assignment]
         if max_size > 0 and max(image.size) > max_size:
             image.thumbnail((max_size, max_size), PILImage.Resampling.LANCZOS)
         out = io.BytesIO()

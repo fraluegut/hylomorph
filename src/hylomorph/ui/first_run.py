@@ -66,7 +66,7 @@ def needed() -> bool:
 
 
 def check_at_start() -> bool:
-    return _settings().value(SETTING_UPDATES, False, type=bool)
+    return bool(_settings().value(SETTING_UPDATES, False, type=bool))
 
 
 def set_check_at_start(on: bool) -> None:
@@ -94,7 +94,7 @@ class FirstRunDialog(QDialog):
         for name in theme.THEMES:
             button = QRadioButton()
             button.setChecked(name == saved)
-            button.toggled.connect(lambda on, n=name: on and self._preview_theme(n))
+            button.toggled.connect(lambda on, n=name: self._preview_theme(n) if on else None)
             self.themes.addButton(button)
             self.theme_buttons[name] = button
             row.addWidget(button)

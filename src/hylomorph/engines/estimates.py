@@ -34,7 +34,7 @@ def typical_size(chunk: Chunk) -> tuple[int, int]:
     for img in chunk.images.values():
         if img.width and img.height:
             sizes[(img.width, img.height)] = sizes.get((img.width, img.height), 0) + 1
-    return max(sizes, key=sizes.get) if sizes else (0, 0)
+    return max(sizes, key=lambda size: sizes[size]) if sizes else (0, 0)
 
 
 def _megapixels(width: int, height: int, max_size: int) -> float:

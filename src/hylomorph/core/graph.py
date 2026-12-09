@@ -327,7 +327,7 @@ def _settings_match(wanted: dict[str, Any], recorded: dict[str, Any]) -> bool:
     for key, value in wanted.items():
         if key == "folder":
             continue
-        got = recorded.get(key)
+        got: Any = recorded.get(key)
         if isinstance(value, float) or isinstance(got, float):
             try:
                 if abs(float(value) - float(got)) > 1e-9 * max(1.0, abs(float(value))):

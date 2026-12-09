@@ -179,7 +179,7 @@ class ScriptEditor(QWidget):
         examples = QPushButton("Examples")
         menu = QMenu(self)
         for title, text in EXAMPLES.items():
-            menu.addAction(title, lambda t=text: self.code.setPlainText(t))
+            menu.addAction(title, lambda t=text: self.code.setPlainText(t))  # type: ignore[misc]
         examples.setMenu(menu)
         load = QPushButton("Load…")
         load.clicked.connect(self.load)

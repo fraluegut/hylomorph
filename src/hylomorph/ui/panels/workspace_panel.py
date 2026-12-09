@@ -92,10 +92,11 @@ class WorkspacePanel(QWidget):
         self.tree.expandAll()
         if several:  # only the active chunk's photos open
             for i in range(root.childCount()):
-                item = root.child(i)
-                if item.data(0, _CHUNK_ROLE) != active:
-                    for j in range(item.childCount()):
-                        item.child(j).setExpanded(False)
+                chunk_row = root.child(i)
+                if chunk_row is not None and chunk_row.data(0, _CHUNK_ROLE) != active:
+                    for j in range(chunk_row.childCount()):
+                        if (photo_row := chunk_row.child(j)) is not None:
+                            photo_row.setExpanded(False)
 
     @staticmethod
     def _document_rows(chunk: Chunk, chunk_item: QTreeWidgetItem) -> None:

@@ -387,8 +387,10 @@ class ModellingMixin(WindowPart):
     def _show_while_building() -> bool:
         """Draw the model as it forms (splats, alignment…)? One setting
         for every stage that can."""
-        return QSettings("Hylomorph", "Hylomorph Studio").value(
-            "live/show_while_building", True, type=bool
+        return bool(
+            QSettings("Hylomorph", "Hylomorph Studio").value(
+                "live/show_while_building", True, type=bool
+            )
         )
 
     def _show_while_building_box(self, parent, what: str) -> QCheckBox:

@@ -109,7 +109,7 @@ class PrecisionPanel(QWidget):
         for widget in (self.measure, self.colour, self.threshold, self.select_button):
             widget.setEnabled(has)
         self.table.setRowCount(0)
-        if not has:
+        if summary is None:
             self.summary.setText(
                 "Analyse Precision shows which zones are measured well and which poorly "
                 "(needs the dense cloud)."

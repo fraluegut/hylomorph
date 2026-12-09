@@ -133,7 +133,7 @@ def build_mesh(
     mesh.compute_vertex_normals()
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    o3d.io.write_triangle_mesh(str(output_path), mesh)
+    o3d.io.write_triangle_mesh(str(output_path), mesh)  # type: ignore[arg-type]
 
     vertex_count = len(mesh.vertices)
     face_count = len(mesh.triangles)
@@ -254,7 +254,7 @@ def poisson_surface(
         spacing = float(np.median(np.asarray(pcd.compute_nearest_neighbor_distance())))
         vertex_cloud = o3d.geometry.PointCloud(mesh.vertices)
         distance = np.asarray(vertex_cloud.compute_point_cloud_distance(pcd))
-        mesh.remove_vertices_by_mask(distance > DISABLED_DISTANCE_FACTOR * max(spacing, 1e-12))
+        mesh.remove_vertices_by_mask(distance > DISABLED_DISTANCE_FACTOR * max(spacing, 1e-12))  # type: ignore[arg-type]
     mesh.remove_unreferenced_vertices()
     return mesh
 

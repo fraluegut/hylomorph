@@ -122,7 +122,11 @@ def gather(project_name: str, chunk, model_dir: str | Path, frame) -> ReportData
     seen_by: list[np.ndarray] = []
     for k, im in enumerate(images):
         image_id = names.get(im.name)
-        width = photo_size(chunk, image_id)[0] if image_id in chunk.images else im.camera.width
+        width = (
+            photo_size(chunk, image_id)[0]
+            if image_id is not None and image_id in chunk.images
+            else im.camera.width
+        )
         original_scale[im.camera_id] = width / im.camera.width
         rows = np.array(
             [row[p.point3D_id] for p in im.points2D if p.has_point3D() and p.point3D_id in row],

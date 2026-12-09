@@ -313,7 +313,7 @@ def _gcp_section(data: ReportData, figures: dict[str, QImage]) -> str:
     if not fit:
         return ""
     results = fit.get("results") or []
-    rows_by_kind = {"control": [], "check": []}
+    rows_by_kind: dict[str, list] = {"control": [], "check": []}
     xy, errs, labels = [], [], []
     for r in results:
         if r.get("error") is None:
@@ -443,7 +443,7 @@ def build(data: ReportData, title: str = "Accuracy Report") -> tuple[str, dict[s
         figures[f"dist{n}"] = distortion_figure(model)
         parts.append(f"<p><img src='fig://dist{n}' width='800'></p>")
 
-    if data.gps_errors is not None and len(data.gps_errors):
+    if data.gps_errors is not None and len(data.gps_errors) and data.gps_rmse is not None:
         r = data.gps_rmse
         parts.append("<h2 style='page-break-before: always'>Camera Locations</h2>")
         parts.append(

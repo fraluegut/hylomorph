@@ -324,7 +324,7 @@ def quilt_tileable(
     filled = np.zeros((size, size), dtype=bool)
 
     # Candidate blocks: random positions in every source.
-    pool = []
+    pool: list = []
     per = max(candidates // len(sources), 8)
     for src in sources:
         h, w = src.shape[:2]
@@ -527,6 +527,7 @@ def build_pbr(
                 if not _covered(cand, sites, mmap, m, tree):
                     continue
                 view = views[cand.view]
+                assert view is not None  # sources only hold views that exist
                 patch = _sample_patch(
                     cand,
                     photo(cand.view),

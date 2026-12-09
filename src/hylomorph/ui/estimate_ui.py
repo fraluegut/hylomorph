@@ -158,7 +158,7 @@ class LiveEstimate:
             self.label.setText("<i>cannot estimate for these settings</i>")
             return
         parts = value if isinstance(value, dict) else {}
-        total = (sum(parts.values()) if parts else float(value)) * self.factor
+        total = (sum(parts.values()) if isinstance(value, dict) else float(value)) * self.factor
         text = f"<b>{format_duration(total)}</b>"
         if self.note is not None:
             extra = self.note()

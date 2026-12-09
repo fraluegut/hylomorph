@@ -81,8 +81,9 @@ class Task:
             return 0.0
         if self.fraction is not None:
             return self.fraction
-        if self.estimate and self.started is not None:
-            return min(0.97, self.seconds() / self.estimate)
+        elapsed = self.seconds()
+        if self.estimate and elapsed is not None:
+            return min(0.97, elapsed / self.estimate)
         return None if self.state == RUNNING else 0.0
 
 
@@ -261,7 +262,7 @@ class TaskManagerPanel(QWidget):
                     item.setForeground(STATE_COLOURS.get(task.state, QColor("#888")))
                 tip = task.note or (f"{task.batch}" if task.batch else "")
                 item.setToolTip(tip)
-        counts = {}
+        counts: dict[str, int] = {}
         for task in tasks:
             counts[task.state] = counts.get(task.state, 0) + 1
         self.summary.setText(
