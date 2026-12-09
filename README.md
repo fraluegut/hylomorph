@@ -7,6 +7,9 @@
 
 # Hylomorph Studio
 
+[![CI](https://github.com/fraluegut/hylomorph/actions/workflows/ci.yml/badge.svg)](https://github.com/fraluegut/hylomorph/actions/workflows/ci.yml)
+[![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
 **Beyond Geometry.** Open-source photogrammetry, 3D reconstruction, semantic
 segmentation, material identification and physics-ready model preparation.
 
