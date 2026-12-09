@@ -77,7 +77,7 @@ hylomorph = "hylomorph.cli.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"hylomorph.resources" = ["sample_photos/*.JPG", "sample_photos/*.md", "icons/*.svg", "branding/*"]
+"hylomorph.resources" = ["sample_photos/*.JPG", "sample_photos/*.md", "icons/*.svg", "branding/*", "locales/*.json"]
 
 [tool.ruff]
 line-length = 100

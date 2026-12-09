@@ -80,8 +80,8 @@ def _log_session() -> None:
 def gui() -> int:
     from PySide6.QtWidgets import QApplication
 
+    from hylomorph.ui import first_run, i18n
     from hylomorph.ui.branding import app_icon
-    from hylomorph.ui.main_window import MainWindow
     from hylomorph.ui.theme import STYLESHEET
 
     _log_session()
@@ -92,8 +92,16 @@ def gui() -> int:
     app.setWindowIcon(app_icon())
     app.setStyleSheet(STYLESHEET)
 
+    first_run.run_if_needed(app)  # language, theme, updates: once
+    i18n.install(app)
+    from hylomorph.ui.main_window import (
+        MainWindow,  # after the language: its texts are read as it is built
+    )
+
     window = MainWindow()
     window.show()
+    if first_run.check_at_start():
+        window.check_for_updates(quiet=True)
 
     return app.exec()
 

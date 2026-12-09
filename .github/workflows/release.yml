@@ -1,7 +1,18 @@
 # Push a tag v<version> (the version in pyproject.toml) and this builds
-# the launchers for Linux and Windows and attaches them, with the wheel,
-# to a GitHub release of that tag.
+# the installers for Windows and Linux and publishes them as a release of
+# the public repository RELEASES_REPO, where the application looks for
+# updates (src/hylomorph/updates.py; this repository is private).
 #   git tag v0.1.0b1 && git push origin v0.1.0b1
+#
+# Needs the secret RELEASES_TOKEN: a fine-grained token with "Contents:
+# read and write" on RELEASES_REPO only.
+#
+# Each release carries:
+#   Hylomorph-Setup-<version>.exe        Windows installer (Inno Setup)
+#   hylomorph-<version>-linux.tar.gz     Linux: the launcher and install.sh
+#   hylomorph-launcher-linux             Linux: the launcher alone (what updates it)
+#   hylomorph-launcher-windows.exe       Windows: the launcher alone, no install
+#   hylomorph-<version>-py3-none-any.whl
 name: Release
 
 on:
@@ -10,7 +21,10 @@ on:
   workflow_dispatch:  # by hand from the Actions tab: builds, no release
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASES_REPO: fraluegut/hylomorph-releases
 
 jobs:
   build:
@@ -26,12 +40,13 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
-      - name: Tag matches the version in pyproject.toml
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Version
+        id: version
         shell: bash
         run: |
           version=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* && "v$version" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::tag $GITHUB_REF_NAME but pyproject.toml says $version"
             exit 1
           fi
@@ -46,12 +61,37 @@ jobs:
           uv run --no-project --python 3.12 --with pyinstaller
           python packaging/launcher/build.py --wheel "$(ls dist/hylomorph-*.whl)" --out dist
 
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" `
+            "/DLauncher=$PWD\dist\hylomorph-launcher-windows.exe" "/O$PWD\dist" packaging\windows\hylomorph.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Linux archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          name="hylomorph-${{ steps.version.outputs.version }}-linux"
+          mkdir -p "dist/$name/icons"
+          cp dist/hylomorph-launcher-linux "dist/$name/"
+          cp packaging/linux/install-release.sh "dist/$name/install.sh"
+          cp packaging/linux/hylomorph.desktop "dist/$name/"
+          cp src/hylomorph/resources/branding/icon-*.png "dist/$name/icons/"
+          chmod +x "dist/$name/install.sh" "dist/$name/hylomorph-launcher-linux"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+
       - uses: actions/upload-artifact@v4
         with:
           name: hylomorph-${{ runner.os }}
           # The wheel is the same on both: ship the Linux one.
           path: |
             dist/hylomorph-launcher-*
+            dist/Hylomorph-Setup-*.exe
+            dist/hylomorph-*-linux.tar.gz
             ${{ runner.os == 'Linux' && 'dist/hylomorph-*.whl' || '' }}
 
   release:
@@ -64,12 +104,19 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Release
+      - name: Release in ${{ env.RELEASES_REPO }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::the secret RELEASES_TOKEN is missing (see the top of this file)"
+            exit 1
+          fi
           prerelease=""
-          case "$GITHUB_REF_NAME" in *a*|*b*|*rc*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "Hylomorph ${GITHUB_REF_NAME#v}" --generate-notes $prerelease \
-            dist/hylomorph-launcher-* dist/hylomorph-*.whl
+          case "$GITHUB_REF_NAME" in *a[0-9]*|*b[0-9]*|*rc[0-9]*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$RELEASES_REPO" \
+            --title "Hylomorph Studio ${GITHUB_REF_NAME#v}" $prerelease \
+            --notes "Windows: download Hylomorph-Setup-${GITHUB_REF_NAME#v}.exe and run it.
+          Linux: download hylomorph-${GITHUB_REF_NAME#v}-linux.tar.gz, extract it and run install.sh.
+          The first start installs the rest (a few GB, once); later versions update from the application." \
+            dist/Hylomorph-Setup-*.exe dist/hylomorph-*-linux.tar.gz dist/hylomorph-launcher-* dist/hylomorph-*.whl

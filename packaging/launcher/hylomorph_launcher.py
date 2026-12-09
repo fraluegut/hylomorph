@@ -191,19 +191,25 @@ def install(say) -> None:
         log.close()
 
 
+def this_launcher() -> str:
+    """This launcher's path: the application updates it (ui/updates_ui.py)."""
+    return str(Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve())
+
+
 def run_app(args: list[str]) -> int:
     code = "import sys; from hylomorph.cli.main import main; sys.exit(main())"
+    env = clean_env(HYLOMORPH_LAUNCHER=this_launcher())
     # the window: no console (pythonw); a command line run keeps one
     gui = WINDOWS and (not args or args[0] not in ("process", "run", "jobs", "-h", "--help"))
     cmd = [str(env_python(gui)), "-c", code, *args]
     if WINDOWS:
         if gui:
-            subprocess.Popen(cmd, creationflags=subprocess.DETACHED_PROCESS, close_fds=True, env=clean_env())
+            subprocess.Popen(cmd, creationflags=subprocess.DETACHED_PROCESS, close_fds=True, env=env)
             return 0
-        return subprocess.call(cmd, env=clean_env())
+        return subprocess.call(cmd, env=env)
     sys.stdout.flush()  # execve drops what is buffered
     sys.stderr.flush()
-    os.execve(cmd[0], cmd, clean_env())
+    os.execve(cmd[0], cmd, env)
     return 0  # not reached
 
 
@@ -228,7 +234,8 @@ def install_with_window() -> bool:
             console(f"✖ {e}")
             return False
 
-    root.title(f"{APP} — first start")
+    updating = env_python().is_file()  # installed before: a new version
+    root.title(f"{APP} — " + ("updating" if updating else "first start"))
     root.geometry("760x420")
     try:
         icon = bundle_dir() / "icon-64.png"
@@ -237,7 +244,9 @@ def install_with_window() -> bool:
     except tk.TclError:
         pass
     head = tk.Label(root, anchor="w", justify="left", font=("TkDefaultFont", 11),
-                    text=(f"Installing {APP} on this computer: once, a few GB "
+                    text=(f"Installing the new version of {APP}: only what changed is downloaded.\n"
+                          "A minute or two; later starts are quick." if updating else
+                          f"Installing {APP} on this computer: once, a few GB "
                           "(the AI, COLMAP, Open3D).\nIt may take a while; later starts are quick."))
     head.pack(fill="x", padx=12, pady=(12, 6))
     text = scrolledtext.ScrolledText(root, height=18, font=("TkFixedFont", 9))

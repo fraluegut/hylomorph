@@ -6,13 +6,14 @@ import logging
 import math
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import ClassVar
 from uuid import uuid4
 
 import numpy as np
-from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QProcess, QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -79,7 +80,7 @@ from hylomorph.reconstruction import (
 )
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.resources import sample_photo_paths
-from hylomorph.ui import lighting, maps, open_project, recent_projects, theme
+from hylomorph.ui import first_run, i18n, lighting, maps, open_project, recent_projects, theme
 from hylomorph.ui import markers as markers_ui
 from hylomorph.ui.batch_dialog import BatchDialog
 from hylomorph.ui.dialogs import (
@@ -456,6 +457,36 @@ class MainWindow(QMainWindow):
         self._photo_stats_key, self._photo_stats_cache = key, by_id
         self.photos_panel.set_stats(by_id, units)
 
+    def check_for_updates(self, quiet: bool) -> None:
+        """Look for a newer version (ui/updates_ui.py); `quiet`: say
+        nothing unless there is one."""
+        from hylomorph.ui.updates_ui import UpdateChecker
+
+        if getattr(self, "_update_checker", None) is None:
+            self._update_checker = UpdateChecker(self)
+        self._update_checker.check(quiet)
+
+    def _set_language(self, code: str) -> None:
+        """Saved for the next start: the texts are laid over the widgets
+        as they are built."""
+        if code == i18n.saved_language():
+            return
+        i18n.save_language(code)
+        box = QMessageBox(self)
+        box.setWindowTitle(i18n.tr("Language"))
+        box.setText(i18n.catalog(code).get("The new language is used from the next start of Hylomorph.",
+                                          "The new language is used from the next start of Hylomorph."))
+        restart = box.addButton(i18n.tr("Restart Now"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(i18n.tr("Later"), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is restart and self.close():
+            from hylomorph import updates
+
+            launcher = updates.launcher_path()
+            program, args = (str(launcher), []) if launcher else (sys.executable, ["-m", "hylomorph.cli.main"])
+            QProcess.startDetached(program, args)
+            QApplication.quit()
+
     def _set_theme(self, name: str, save: bool = True) -> None:
         app = QApplication.instance()
         theme.apply(app, name)
@@ -783,7 +814,8 @@ class MainWindow(QMainWindow):
         self.act_orthographic.setCheckable(True)
         self.viewport.projection_changed.connect(self.act_orthographic.setChecked)
         self.view_actions = {
-            name: make(label, lambda checked=False, n=name: self.viewport.set_view(n), icon_name, tip=label)
+            name: make(i18n.tr(label, "view"), lambda checked=False, n=name: self.viewport.set_view(n), icon_name,
+                       tip=i18n.tr(label, "view"))
             for name, label, icon_name in (
                 ("top", "Top", "view_top"),
                 ("bottom", "Bottom", None),
@@ -865,12 +897,20 @@ class MainWindow(QMainWindow):
         saved_theme = QSettings("Hylomorph", "Hylomorph Studio").value("view/theme", "Dark")
         self.theme_actions = {}
         for name in theme.THEMES:
-            action = theme_menu.addAction(name)
+            action = theme_menu.addAction(i18n.tr(name, "theme"))
             action.setCheckable(True)
             action.setChecked(name == saved_theme)
             action.triggered.connect(lambda _c=False, n=name: self._set_theme(n))
             theme_group.addAction(action)
             self.theme_actions[name] = action
+        language_menu = view_menu.addMenu("Language")
+        language_group = QActionGroup(self)
+        for code, name in i18n.LANGUAGES.items():
+            action = language_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(code == i18n.current)
+            action.triggered.connect(lambda _c=False, c=code: self._set_language(c))
+            language_group.addAction(action)
         light_menu = view_menu.addMenu("Lighting")
         light_group = QActionGroup(self)
         saved = QSettings("Hylomorph", "Hylomorph Studio").value("view/lighting", lighting.DEFAULT_LEVEL)
@@ -952,6 +992,16 @@ class MainWindow(QMainWindow):
         ai_menu.addActions(self.experimental_menus)
 
         help_menu = menubar.addMenu("&Help")
+        self.act_check_updates = QAction("Check for Updates…", self)
+        self.act_check_updates.triggered.connect(lambda: self.check_for_updates(quiet=False))
+        help_menu.addAction(self.act_check_updates)
+        self.act_updates_at_start = QAction("Check for Updates at Start", self, checkable=True)
+        self.act_updates_at_start.setToolTip(
+            "Look for a newer version each time Hylomorph opens (a small request to GitHub)")
+        self.act_updates_at_start.setChecked(first_run.check_at_start())
+        self.act_updates_at_start.toggled.connect(first_run.set_check_at_start)
+        help_menu.addAction(self.act_updates_at_start)
+        help_menu.addSeparator()
         self.act_github = QAction("Hylomorph on GitHub", self)
         self.act_github.setToolTip(REPOSITORY_URL)
         self.act_github.triggered.connect(self._open_repository)
