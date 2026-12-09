@@ -1,6 +1,5 @@
-"""Finding a newer version: the releases of the public repository
-RELEASES_REPO on GitHub, where the release workflow publishes the
-installers (the code's own repository is private).
+"""Finding a newer version: the releases of RELEASES_REPO on GitHub,
+where the release workflow publishes the installers.
 
     latest = newest_release()           # None without network
     if latest and is_newer(latest.version, __version__): ...
@@ -19,7 +18,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-RELEASES_REPO = "fraluegut/hylomorph-releases"
+RELEASES_REPO = "fraluegut/hylomorph"
 API = f"https://api.github.com/repos/{RELEASES_REPO}/releases?per_page=20"
 RELEASES_PAGE = f"https://github.com/{RELEASES_REPO}/releases"
 TIMEOUT = 8.0

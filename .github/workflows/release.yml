@@ -1,11 +1,8 @@
 # Push a tag v<version> (the version in pyproject.toml) and this builds
 # the installers for Windows and Linux and publishes them as a release of
-# the public repository RELEASES_REPO, where the application looks for
-# updates (src/hylomorph/updates.py; this repository is private).
+# this repository, where the application looks for updates
+# (src/hylomorph/updates.py).
 #   git tag v0.1.0b1 && git push origin v0.1.0b1
-#
-# Needs the secret RELEASES_TOKEN: a fine-grained token with "Contents:
-# read and write" on RELEASES_REPO only.
 #
 # Each release carries:
 #   Hylomorph-Setup-<version>.exe        Windows installer (Inno Setup)
@@ -22,9 +19,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  RELEASES_REPO: fraluegut/hylomorph-releases
 
 jobs:
   build:
@@ -98,23 +92,21 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the release
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Release in ${{ env.RELEASES_REPO }}
+      - name: Release
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::the secret RELEASES_TOKEN is missing (see the top of this file)"
-            exit 1
-          fi
           prerelease=""
           case "$GITHUB_REF_NAME" in *a[0-9]*|*b[0-9]*|*rc[0-9]*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --repo "$RELEASES_REPO" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Hylomorph Studio ${GITHUB_REF_NAME#v}" $prerelease \
             --notes "Windows: download Hylomorph-Setup-${GITHUB_REF_NAME#v}.exe and run it.
           Linux: download hylomorph-${GITHUB_REF_NAME#v}-linux.tar.gz, extract it and run install.sh.
