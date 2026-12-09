@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from hylomorph.core.exceptions import EngineNotAvailableError
+from hylomorph.core.paths import link_or_copy
 from hylomorph.engines.cancel import CancelToken, check, colmap_token
 from hylomorph.engines.colmap import mvs
 from hylomorph.engines.colmap.sfm import SparsePointCloud
@@ -295,7 +296,7 @@ def _use_originals(
         image, source = by_name.get(name), originals.get(name)
         if image is None or source is None or not source.is_file():
             raise ValueError(f"Original photo for {name} not found")
-        (images / name).symlink_to(source.resolve())
+        link_or_copy(images / name, source.resolve())
         if image.camera_id in scaled:
             continue
         camera = rec.cameras[image.camera_id]

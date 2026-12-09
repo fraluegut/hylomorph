@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -98,7 +99,9 @@ def test_newest_release_and_download_from_files(tmp_path: Path):
     running = tmp_path / "hylomorph"
     running.write_bytes(b"old")
     updates.replace_launcher(got, running)
-    assert running.read_bytes() == source.read_bytes() and running.stat().st_mode & 0o111
+    assert running.read_bytes() == source.read_bytes()
+    if sys.platform != "win32":  # Windows has no executable bit
+        assert running.stat().st_mode & 0o111
 
 
 def test_launcher_path(monkeypatch, tmp_path: Path):

@@ -65,7 +65,7 @@ class PhotometricResult:
 
 def read_lights(path: Path) -> dict[str, np.ndarray]:
     """Light directions by photo name (unit vectors), from .lp or JSON."""
-    text = Path(path).read_text()
+    text = Path(path).read_text(encoding="utf-8")
     lights: dict[str, np.ndarray] = {}
     if Path(path).suffix.lower() == ".json":
         data = json.loads(text)

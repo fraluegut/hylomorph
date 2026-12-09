@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import os
 import re
+import shutil
 from pathlib import Path, PureWindowsPath
 
 #: Filesystem types of Windows drives mounted inside WSL.
@@ -87,3 +88,21 @@ def wsl_to_windows(path: Path) -> str | None:
         return None
     rest = (match.group(2) or "/").replace("/", "\\")
     return f"{match.group(1).upper()}:{rest}"
+
+
+def link_or_copy(target: Path, source: Path) -> str:
+    """Put `source` at `target` the cheapest way the system allows: a
+    symbolic link; else (Windows without Developer Mode or administrator
+    rights refuses those) a hard link, on the same drive; else a copy.
+    Returns which: "symlink", "hardlink" or "copy"."""
+    try:
+        target.symlink_to(source)
+        return "symlink"
+    except OSError:
+        pass
+    try:
+        os.link(source, target)
+        return "hardlink"
+    except OSError:
+        shutil.copyfile(source, target)
+        return "copy"

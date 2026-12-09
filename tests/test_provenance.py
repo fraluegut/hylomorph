@@ -52,7 +52,7 @@ def test_result_metrics_take_numbers_paths_and_nested_info():
         "info.resolution": 0.5,
         "poses_count": 3,
     }
-    assert outputs == {"out_dir": "/x/d"}
+    assert outputs == {"out_dir": str(Path("/x/d"))}  # the system's own form
 
 
 def test_step_records_settings_engine_and_seed():

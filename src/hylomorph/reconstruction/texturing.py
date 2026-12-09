@@ -608,7 +608,7 @@ def _write_outputs(
     m = faces.shape[0]
     corner_ids = np.arange(3 * m).reshape(m, 3) + 1
     face_rows = np.stack([faces + 1, corner_ids], axis=2).reshape(m, 6)
-    with open(output_dir / OBJ_NAME, "w") as fh:
+    with open(output_dir / OBJ_NAME, "w", encoding="utf-8") as fh:
         fh.write(f"# Hylomorph Studio textured model\nmtllib {MTL_NAME}\n")
         np.savetxt(fh, vertices, fmt="v %.6f %.6f %.6f")
         np.savetxt(fh, uvs.reshape(-1, 2), fmt="vt %.6f %.6f")

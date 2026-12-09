@@ -215,7 +215,7 @@ def write_usd(
             "    }",
         ]
     lines += ["}", ""]
-    path.write_text("\n".join(lines))
+    path.write_text("\n".join(lines), encoding="utf-8")
     return path
 
 
@@ -282,7 +282,7 @@ if SHOTS:
     scene.frame_start, scene.frame_end = 1, len(SHOTS)
     scene.render.resolution_x, scene.render.resolution_y = SHOTS[0]["width"], SHOTS[0]["height"]
 """
-    path.write_text(script)
+    path.write_text(script, encoding="utf-8")
     return path
 
 

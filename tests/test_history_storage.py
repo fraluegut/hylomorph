@@ -100,3 +100,18 @@ def test_enu_of_points_100m_apart():
     lat = np.array([37.0, 37.0 + 100 / 111_000])
     enu = georef.to_enu(lat, np.array([-6.0, -6.0]), np.array([0.0, 0.0]))
     assert abs(np.linalg.norm(enu[1] - enu[0]) - 100) < 1.0
+
+
+def test_paths_of_every_system_count_as_references() -> None:
+    found: set[str] = set()
+    storage._paths_in(
+        {
+            "a": "C:\\Users\\ana\\p_data\\dense_1",
+            "b": ["/home/ana/x", "D:/fotos"],
+            "c": "\\\\server\\share\\y",
+            "d": "relative/name",
+            "e": "Medium",
+        },
+        found,
+    )
+    assert len(found) == 4

@@ -1714,7 +1714,7 @@ def write_georef_json(
         else str(surface_dir / "dem.tif"),
         "surface_pixel": info.get("resolution"),
     }
-    path.write_text(json.dumps(data, indent=1))
+    path.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
 
 def _colour_gains(photos, frame, pts, scores, say, cancel_token) -> np.ndarray:

@@ -1,6 +1,8 @@
+import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from hylomorph.core.chunk import Chunk
 from hylomorph.core.image import Image
@@ -9,6 +11,7 @@ from hylomorph.engines.colmap.mvs import read_ply_points
 from hylomorph.engines.colmap.sfm import SparsePointCloud, staged_names
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="WSL's paths, from Linux")
 def test_windows_paths_translate_to_wsl() -> None:
     assert windows_to_wsl("C:\\Users\\Ana\\Imágenes\\a b.JPG") == Path(
         "/mnt/c/Users/Ana/Imágenes/a b.JPG"

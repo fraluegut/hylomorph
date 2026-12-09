@@ -16,6 +16,7 @@ from hylomorph.engines.colmap.sfm import SparsePointCloud
 @pytest.fixture
 def config(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))  # where Windows keeps it
     monkeypatch.setenv("HYLOMORPH_PLUGINS", "")
     saved = dict(batch.JOB_TYPES), batch.PER_CHUNK, dict(graph.PORTS), dict(plugins.PLUGINS)
     yield tmp_path / "config" / "hylomorph"

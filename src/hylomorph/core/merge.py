@@ -23,6 +23,8 @@ from uuid import uuid4
 
 import numpy as np
 
+from hylomorph.core.paths import link_or_copy
+
 METHODS = ("Cameras", "Markers", "Georeference")
 
 
@@ -302,7 +304,7 @@ def merge(
             source = Path(chunk.alignment_image_dir or "") / image.name
             target = images_dir / name_in_model
             if source.exists() and not target.exists():
-                target.symlink_to(source.resolve())
+                link_or_copy(target, source.resolve())
         for point in rec.points3D.values():
             elements = [
                 (image_map[e.image_id], e.point2D_idx)
