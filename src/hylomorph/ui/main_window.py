@@ -127,11 +127,13 @@ class MainWindow(
         super().__init__()
         self.project: Project | None = None
         self._stage_thread: QThread | None = None
+        #: While a stage runs: the actions it disabled and whether each was on.
+        self._busy_held: dict[QAction, bool] | None = None
         self._stage_worker: StageWorker | None = None
         self._stage_started = 0.0
         self._progress: StageProgressDialog | None = None
         self._step_started = 0.0
-        self._stage_estimate: tuple[str, float] | None = None  # (calibration key, model seconds)
+        self._stage_estimate: tuple[str, float | dict[str, float]] | None = None  # (key, model)
         self._stage_ok = False
         self._sparse_clouds: dict[str, SparsePointCloud] = {}  # chunk id -> sparse cloud
         self._camera_poses: dict[str, list[CameraPose]] = {}  # chunk id -> aligned camera poses
@@ -350,15 +352,21 @@ class MainWindow(
         self.photos_panel.details_shown.connect(self._fill_photo_stats)
         self.viewport.camera_clicked.connect(self._on_camera_clicked)
         self.workspace_panel.display_mode_requested.connect(self._set_display_mode)
-        self.workspace_panel.chunk_activated.connect(self._activate_chunk)
-        self.workspace_panel.chunk_add_requested.connect(self._add_chunk)
-        self.workspace_panel.chunk_rename_requested.connect(self._rename_chunk)
-        self.workspace_panel.chunk_duplicate_requested.connect(self._duplicate_chunk)
-        self.workspace_panel.chunk_remove_requested.connect(self._remove_chunk)
+        self.workspace_panel.chunk_activated.connect(self._unless_busy(self._activate_chunk))
+        self.workspace_panel.chunk_add_requested.connect(self._unless_busy(self._add_chunk))
+        self.workspace_panel.chunk_rename_requested.connect(self._unless_busy(self._rename_chunk))
+        self.workspace_panel.chunk_duplicate_requested.connect(
+            self._unless_busy(self._duplicate_chunk)
+        )
+        self.workspace_panel.chunk_remove_requested.connect(self._unless_busy(self._remove_chunk))
         self.workspace_panel.image_activated.connect(self._show_photo_mask)
         self.workspace_panel.document_requested.connect(self._open_document)
-        self.workspace_panel.drawing_rename_requested.connect(self._rename_kept_drawing)
-        self.workspace_panel.drawing_remove_requested.connect(self._remove_kept_drawing)
+        self.workspace_panel.drawing_rename_requested.connect(
+            self._unless_busy(self._rename_kept_drawing)
+        )
+        self.workspace_panel.drawing_remove_requested.connect(
+            self._unless_busy(self._remove_kept_drawing)
+        )
         panel = self.materials_panel
         panel.detect_requested.connect(self._detect_materials)
         panel.classify_requested.connect(self._reclassify_materials)
@@ -1944,18 +1952,90 @@ class MainWindow(
 
     # ------------------------------------------------------------ clean model
 
+    #: What stays usable while a stage runs: looking, not changing. The
+    #: stage works on the project in another thread, so whatever edits it
+    #: (or switches the chunk under it) waits until it ends.
+    SAFE_WHILE_BUSY: ClassVar[frozenset[str]] = frozenset(
+        {
+            "act_navigate",
+            "act_select_rect",
+            "act_show_cameras",
+            "act_show_colors",
+            "act_material_shading",
+            "act_adaptive_points",
+            "act_fly",
+            "act_wireframe",
+            "act_show_detail",
+            "act_show_masks",
+            "act_show_surfaces",
+            "act_show_materials",
+            "act_show_map",
+            "act_show_pbr",
+            "act_zoom_in",
+            "act_zoom_out",
+            "act_reset_view",
+            "act_center_view",
+            "act_orthographic",
+            "act_exit",
+            "act_check_updates",
+            "act_github",
+        }
+    )
+
+    def _held_actions(self) -> list[QAction]:
+        safe = set(self.display_actions.values())
+        return [
+            value
+            for name, value in vars(self).items()
+            if name.startswith("act_")
+            and isinstance(value, QAction)
+            and name not in self.SAFE_WHILE_BUSY
+            and value not in safe
+        ]
+
     def _set_workflow_actions_enabled(self, enabled: bool) -> None:
-        for action in (
-            self.act_import_photos,
-            self.act_add_folder,
-            self.act_align,
-            self.act_build_dense,
-            self.act_build_mesh,
-            self.act_build_texture,
-        ):
-            action.setEnabled(enabled)
-        if enabled:
-            self._update_action_states()
+        """Off while a stage runs: every action that edits the project, and
+        the panels that do; the 3D view, the photos and the view switches
+        stay live, so the window never freezes behind a long stage. On:
+        each action as it was, then as the project now allows."""
+        panels = (self.markers_panel, self.sections_panel, self.materials_panel)
+        if not enabled:
+            if self._busy_held is None:
+                self._busy_held = {a: a.isEnabled() for a in self._held_actions()}
+            for action in self._busy_held:
+                action.setEnabled(False)
+            for panel in panels:
+                panel.setEnabled(False)
+            return
+        held, self._busy_held = self._busy_held, None
+        for action, was in (held or {}).items():
+            action.setEnabled(was)
+        for panel in panels:
+            panel.setEnabled(True)
+        self._update_action_states()
+
+    def _hold_while_busy(self) -> None:
+        """A refresh during a stage switched some actions back on: note
+        what they should be once it ends, and keep them off."""
+        if self._busy_held is None:
+            return
+        for action in self._held_actions():
+            if action.isEnabled():
+                self._busy_held[action] = True
+                action.setEnabled(False)
+
+    def _unless_busy(self, handler):
+        """`handler`, or a word to wait while a stage runs."""
+
+        def guarded(*args):
+            if self._stage_thread is not None:
+                self.statusBar().showMessage(
+                    "A stage is running: chunks and drawings can be changed when it ends", 6000
+                )
+                return None
+            return handler(*args)
+
+        return guarded
 
     def _update_action_states(self) -> None:
         """Enable each stage only when its engine is installed and its
@@ -2164,6 +2244,7 @@ class MainWindow(
             action.setEnabled(mode in available)
         if self.viewport.display_mode not in available and available:
             self._show_best_view()
+        self._hold_while_busy()
 
     # -- batch process ----------------------------------------------------
 

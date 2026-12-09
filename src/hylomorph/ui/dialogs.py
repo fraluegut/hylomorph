@@ -74,6 +74,39 @@ def record_stage_time(key: str, measured_seconds: float, model_seconds: float) -
     settings.setValue(f"calibration/factor/{key}", value)
 
 
+def _part_key(key: str, part: str) -> str:
+    slug = "".join(c if c.isalnum() else "_" for c in part.lower()).strip("_")
+    return f"calibration/factor/{key}/{slug}"
+
+
+def part_factors(key: str, parts: dict[str, float]) -> dict[str, float]:
+    """Each part's learned correction. A stage measured part by part has
+    one per part (1 for a part never measured): one number for a whole
+    alignment, learned on small sets where structure-from-motion is
+    nothing, made a 907-photo one look four times shorter. A stage never
+    measured by parts keeps its single correction."""
+    settings = _settings()
+    learned = {p: settings.value(_part_key(key, p), None) for p in parts}
+    if all(v is None for v in learned.values()):
+        return dict.fromkeys(parts, stage_factor(key))
+    return {p: 1.0 if v is None else float(v) for p, v in learned.items()}
+
+
+def calibrated_seconds(key: str, model: float | dict[str, float]) -> float:
+    """A time model (seconds, or {part: seconds}) corrected for this PC."""
+    if isinstance(model, dict):
+        factors = part_factors(key, model)
+        return sum(seconds * factors[p] for p, seconds in model.items())
+    return float(model) * stage_factor(key)
+
+
+def record_part_time(key: str, part: str, measured_seconds: float, model_seconds: float) -> None:
+    """After a run: one part's measured / model, as record_stage_time."""
+    record_stage_time(
+        _part_key(key, part).removeprefix("calibration/factor/"), measured_seconds, model_seconds
+    )
+
+
 def format_duration(seconds: float) -> str:
     if seconds < 90:
         return f"~{max(seconds, 1):.0f} s"

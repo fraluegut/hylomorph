@@ -104,8 +104,9 @@ class LiveEstimate:
         value = self.model()
         if value is None:
             return None
-        total = sum(value.values()) if isinstance(value, dict) else float(value)
-        return total * self.factor
+        from hylomorph.ui.dialogs import calibrated_seconds
+
+        return calibrated_seconds(self.key, value)
 
     def update(self, *_args) -> None:
         if self._busy:
@@ -147,7 +148,7 @@ class LiveEstimate:
             combo.blockSignals(blocked)
 
     def _write_line(self) -> None:
-        from hylomorph.ui.dialogs import format_duration
+        from hylomorph.ui.dialogs import format_duration, part_factors
 
         try:
             value = self.model()
@@ -157,8 +158,12 @@ class LiveEstimate:
         if value is None:
             self.label.setText("<i>cannot estimate for these settings</i>")
             return
-        parts = value if isinstance(value, dict) else {}
-        total = (sum(parts.values()) if isinstance(value, dict) else float(value)) * self.factor
+        if isinstance(value, dict):
+            factors = part_factors(self.key, value)
+            parts = {name: sec * factors[name] for name, sec in value.items()}
+            total = sum(parts.values())
+        else:
+            parts, total = {}, float(value) * self.factor
         text = f"<b>{format_duration(total)}</b>"
         if self.note is not None:
             extra = self.note()
@@ -168,9 +173,7 @@ class LiveEstimate:
             text += (
                 "<br><small>"
                 + ", ".join(
-                    f"{name} {format_duration(sec * self.factor)}"
-                    for name, sec in parts.items()
-                    if sec > 0
+                    f"{name} {format_duration(sec)}" for name, sec in parts.items() if sec > 0
                 )
                 + "</small>"
             )

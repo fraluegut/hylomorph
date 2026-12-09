@@ -69,7 +69,7 @@ class AlignmentMixin(WindowPart):
             kwargs={"settings": settings, "photo_set": photo_set},
             estimate=(
                 "align",
-                sum(self._align_estimate_parts(chunk, settings, chunk.active_photo_set).values()),
+                self._align_estimate_parts(chunk, settings, chunk.active_photo_set),
             ),
             live=self.viewport.show_live_alignment if self._show_while_building() else None,
         )
