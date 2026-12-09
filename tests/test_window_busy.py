@@ -13,7 +13,6 @@ from hylomorph.ui.main_window import MainWindow
 
 def _slow(release: threading.Event, progress=None, cancel_token=None):
     release.wait(10)
-    return None
 
 
 def test_a_running_stage_leaves_the_view_free_and_holds_edits(qtbot):

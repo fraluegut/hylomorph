@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -46,14 +48,57 @@ from hylomorph.ui.window.shared import logger
 class AlignmentMixin(WindowPart):
     """Part of MainWindow. Align Photos, Build Dense Cloud, photo copies and enhancement, the ground plane and the region."""
 
-    def _align_photos(self) -> None:
+    QUICK_LOOK_KEY = "workflow/quick_look_after_import"
+
+    @classmethod
+    def _quick_look_enabled(cls) -> bool:
+        return bool(
+            QSettings("Hylomorph", "Hylomorph Studio").value(cls.QUICK_LOOK_KEY, True, type=bool)
+        )
+
+    def _set_quick_look(self, on: bool) -> None:
+        QSettings("Hylomorph", "Hylomorph Studio").setValue(self.QUICK_LOOK_KEY, bool(on))
+
+    def _quick_look(self) -> None:
+        """Layer 0: photos just imported into a chunk not aligned yet are
+        aligned the recommended way in the background, the window free,
+        so there are cameras and points to look at while deciding the
+        rest. Not during a batch, another stage or without the engine."""
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        if (
+            self.headless
+            or self._batch is not None
+            or self._stage_thread is not None
+            or not self._quick_look_enabled()
+            or chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+            or chunk.photo_count < 3
+            or not sfm.is_available()
+        ):
+            return
+        recommended, choices = advisor.alignment_choices(chunk)
+        choice = next(c for c in choices if c.key == recommended)
+        settings = replace(sfm.AlignmentSettings(), **choice.settings)  # type: ignore[arg-type]
+        self.console_panel.append_stage(
+            f"Quick look: aligning the photos the {choice.title.lower()} way in the background "
+            "(Workflow > Quick Look After Import turns this off)."
+        )
+        self._align_photos(settings, background=True)
+
+    def _align_photos(
+        self, settings: sfm.AlignmentSettings | None = None, background: bool = False
+    ) -> None:
+        """Align the chunk's photos: with these settings, or those of a
+        preset or the dialog. `background`: no progress window at first,
+        only the status-bar button."""
         if self.project is None or self.project.active_chunk is None:
             return
         chunk = self.project.active_chunk
         if chunk.photo_count == 0:
             self._notice("Align Photos", "Import photos before aligning.")
             return
-        settings = self._preset("Align Photos") or self._ask_alignment_settings(chunk)
+        settings = settings or self._preset("Align Photos") or self._ask_alignment_settings(chunk)
         if settings is None:
             return
         root = self.project.processing_dir
@@ -76,6 +121,7 @@ class AlignmentMixin(WindowPart):
                 self._align_estimate_parts(chunk, settings, chunk.active_photo_set),
             ),
             live=self.viewport.show_live_alignment if self._show_while_building() else None,
+            background=background,
         )
 
     def _extend_alignment(self) -> None:
@@ -138,7 +184,6 @@ class AlignmentMixin(WindowPart):
     ) -> QWidget:
         """The guided row: a button per recommended way to align (the
         recommended one first and applied), its time, and why."""
-        from dataclasses import replace
 
         recommended, choices = advisor.alignment_choices(chunk)
         box = QWidget(parent)
