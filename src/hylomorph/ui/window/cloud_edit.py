@@ -21,10 +21,11 @@ from hylomorph.engines import estimates
 from hylomorph.engines.colmap import mvs, refine, sfm
 from hylomorph.reconstruction import cleaning, segmentation
 from hylomorph.ui.dialogs import format_duration, stage_factor
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class CloudEditMixin:
+class CloudEditMixin(WindowPart):
     """Part of MainWindow. Editing the cloud: region, ground, deleting and cleaning points, surfaces and their refinement."""
 
     def _on_region_changed(self, region: tuple[list[float], list[float]] | None) -> None:

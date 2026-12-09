@@ -1,4 +1,4 @@
-# Lint and tests on every push and pull request.
+# Lint, types and tests on every push and pull request.
 # The tests run with the CPU builds of COLMAP and Open3D (no torch: the AI
 # tests skip themselves), headless (QT_QPA_PLATFORM=offscreen, set in
 # tests/conftest.py).
@@ -48,6 +48,10 @@ jobs:
 
       - name: Install
         run: uv sync --python 3.12 --extra dev --extra vision --extra mesh --extra colmap
+
+      - name: Types
+        if: runner.os == 'Linux'
+        run: uv run --no-sync mypy
 
       - name: Tests
         run: uv run --no-sync pytest -q

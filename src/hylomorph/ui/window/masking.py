@@ -30,9 +30,10 @@ from hylomorph.engines import estimates
 from hylomorph.reconstruction import masks
 from hylomorph.ui.estimate_ui import LiveEstimate
 from hylomorph.ui.file_dialogs import pick_folder
+from hylomorph.ui.window.base import WindowPart
 
 
-class MaskingMixin:
+class MaskingMixin(WindowPart):
     """Part of MainWindow. Masks: importing, showing, enabling and clearing them."""
 
     def _import_masks(self) -> None:

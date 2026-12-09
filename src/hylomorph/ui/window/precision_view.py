@@ -11,9 +11,10 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from hylomorph.core.chunk import ReconstructionStatus
 from hylomorph.engines.colmap import mvs
 from hylomorph.reconstruction import precision
+from hylomorph.ui.window.base import WindowPart
 
 
-class PrecisionMixin:
+class PrecisionMixin(WindowPart):
     """Part of MainWindow. The precision map: analysis, zones, colours and selecting the imprecise."""
 
     def _analyse_precision(self) -> None:

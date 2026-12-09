@@ -10,10 +10,11 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from hylomorph.engines.colmap import sfm
 from hylomorph.reconstruction import mapping
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class ChunksMixin:
+class ChunksMixin(WindowPart):
     """Part of MainWindow. Chunks: add, activate, rename, duplicate, remove, align and merge."""
 
     def _add_chunk(self) -> None:

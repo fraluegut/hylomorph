@@ -25,10 +25,11 @@ from hylomorph import ai
 from hylomorph.core.chunk import ReconstructionStatus
 from hylomorph.reconstruction import export, materials, pbr
 from hylomorph.ui.file_dialogs import pick_folder
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import DETAIL_MIN_CONFIDENCE, logger
 
 
-class MaterialsMixin:
+class MaterialsMixin(WindowPart):
     """Part of MainWindow. Materials: detection, painting, classes, PBR textures and export to Blender."""
 
     def _sync_materials(self, chunk) -> None:

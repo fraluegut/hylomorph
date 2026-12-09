@@ -19,10 +19,11 @@ from hylomorph.ui.batch_dialog import BatchDialog
 from hylomorph.ui.dialogs import format_duration
 from hylomorph.ui.file_dialogs import pick_folder
 from hylomorph.ui.task_manager import ERROR, SKIPPED, STOPPED, SUCCESS
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class BatchFlowMixin:
+class BatchFlowMixin(WindowPart):
     """Part of MainWindow. Batch Process, the processing graph, and processing flows: export, replay, compare."""
 
     def _preset(self, kind: str):

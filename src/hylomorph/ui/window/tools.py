@@ -27,10 +27,11 @@ from hylomorph.core.chunk import ReconstructionStatus
 from hylomorph.engines import estimates
 from hylomorph.ui.estimate_ui import LiveEstimate
 from hylomorph.ui.file_dialogs import pick_file, pick_folder, pick_photos
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class ToolsMixin:
+class ToolsMixin(WindowPart):
     """Part of MainWindow. Video import, camera export, brackets, panoramas, photometric stereo, lens calibration, targets, plugins and the render farm."""
 
     def _chunk_busy(self, title: str) -> bool:

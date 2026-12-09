@@ -16,11 +16,12 @@ from hylomorph.engines.colmap import sfm
 from hylomorph.ui.dialogs import format_duration, record_stage_time, stage_factor
 from hylomorph.ui.progress import StageProgressDialog
 from hylomorph.ui.task_manager import ERROR, RUNNING, STOPPED, SUCCESS
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 from hylomorph.ui.workers import StageWorker
 
 
-class StagesMixin:
+class StagesMixin(WindowPart):
     """Part of MainWindow. Running a stage in the background: progress, cancel, failure, timing."""
 
     def _run_stage(

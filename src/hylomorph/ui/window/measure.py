@@ -6,9 +6,10 @@ from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from hylomorph.core import georef
 from hylomorph.ui.viewport import rotation_for_up_axis
+from hylomorph.ui.window.base import WindowPart
 
 
-class MeasureMixin:
+class MeasureMixin(WindowPart):
     """Part of MainWindow. Measuring and setting the real scale (from a measurement or from GPS)."""
 
     def _activate_measure(self) -> None:

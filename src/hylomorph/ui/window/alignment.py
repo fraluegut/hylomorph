@@ -35,10 +35,11 @@ from hylomorph.ui.dialogs import (
 )
 from hylomorph.ui.estimate_ui import LiveEstimate
 from hylomorph.ui.viewport import UP_AXIS_OPTIONS
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class AlignmentMixin:
+class AlignmentMixin(WindowPart):
     """Part of MainWindow. Align Photos, Build Dense Cloud, photo copies and enhancement, the ground plane and the region."""
 
     def _align_photos(self) -> None:

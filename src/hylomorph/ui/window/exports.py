@@ -20,10 +20,11 @@ from hylomorph.core.chunk import ReconstructionStatus
 from hylomorph.reconstruction import mapping
 from hylomorph.ui import maps
 from hylomorph.ui.file_dialogs import pick_folder
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class ExportsMixin:
+class ExportsMixin(WindowPart):
     """Part of MainWindow. DEM and orthomosaic builds, point and tile exports, the accuracy report."""
 
     @staticmethod

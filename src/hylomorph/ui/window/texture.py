@@ -22,10 +22,11 @@ from hylomorph.engines.colmap.sfm import SparsePointCloud
 from hylomorph.reconstruction import enhance, meshing, retopology, texturing
 from hylomorph.ui.dialogs import format_duration
 from hylomorph.ui.estimate_ui import LiveEstimate
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class TextureMixin:
+class TextureMixin(WindowPart):
     """Part of MainWindow. Clean Model (retopology), its detail classes, and Build Texture."""
 
     def _clean_model(self) -> None:

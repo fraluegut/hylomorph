@@ -12,9 +12,10 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from hylomorph import ai
 from hylomorph.core.chunk import ReconstructionStatus
 from hylomorph.reconstruction import mapping, materials
+from hylomorph.ui.window.base import WindowPart
 
 
-class SectionsMixin:
+class SectionsMixin(WindowPart):
     """Part of MainWindow. Sections (plans and vertical sections) and the elements detected on them."""
 
     def _show_sections(self) -> None:

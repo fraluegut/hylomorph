@@ -25,10 +25,11 @@ from hylomorph.engines.colmap.sfm import SparsePointCloud
 from hylomorph.reconstruction import meshing, refine_mesh
 from hylomorph.reconstruction.meshing import MeshResult
 from hylomorph.ui.estimate_ui import LiveEstimate
+from hylomorph.ui.window.base import WindowPart
 from hylomorph.ui.window.shared import logger
 
 
-class ModellingMixin:
+class ModellingMixin(WindowPart):
     """Part of MainWindow. Build Model, Refine Model and Gaussian splats."""
 
     def _build_mesh(self) -> None:
