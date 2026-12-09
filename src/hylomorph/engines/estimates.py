@@ -19,7 +19,11 @@ from hylomorph.core.paths import is_slow_mount
 # 25 s, incremental SfM 110 s, global 80 s).
 FEATURES_S_PER_MEGAPIXEL = 0.026
 MATCH_S_PER_PAIR = 0.0065
-MAPPING_S = {"Incremental": 0.058, "Global": 0.042}  # x photos^1.5
+#: Structure-from-motion: seconds = a * photos ** b * (key points / 8192) ** 0.8.
+#: Fitted on 154 photos (above) and 907 (Abrevadero: incremental 47 min,
+#: global 17 min at 8192 key points, 9.7 min at 4096): the incremental
+#: mapper grows much faster with the set than the global one.
+MAPPING_S = {"Incremental": (0.0127, 1.8), "Global": (0.0539, 1.45)}
 WINDOWS_COPY_BYTES_PER_S = 40e6
 # Build Model: 858k points, octree depth 12: 67 s.
 MESH_S_PER_POINT = 7.8e-5
@@ -102,7 +106,8 @@ def align_parts(
     parts[f"matching ({pairing.lower()})"] = (
         MATCH_S_PER_PAIR * pair_count(n, pairing) * max_features / 8192
     )
-    parts["structure-from-motion"] = MAPPING_S.get(mapper, MAPPING_S["Incremental"]) * n**1.5
+    scale, power = MAPPING_S.get(mapper, MAPPING_S["Incremental"])
+    parts["structure-from-motion"] = scale * n**power * (max_features / 8192) ** 0.8
     return parts
 
 
