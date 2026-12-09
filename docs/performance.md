@@ -76,7 +76,12 @@ frame must take 16 ms.
    each alignment folder holds the two keys.
 2. [ ] Layer 0 on a subset: every Nth photo in order aligned first, the
    rest added into it (cameras held). Measured: the subset of 303
-   photos aligns in under a minute; adding the rest — being measured.
+   photos aligns in 35 s (264 cameras, 1.18 px), but its shape is off
+   from the reference by 41 % of the scene (median), and adding the rest
+   incrementally with those cameras held took 23 min (885 cameras,
+   1.18 px, still 29 % off) — slower and worse than the whole set with
+   the global mapper at 4096 (13.4 min, 0.15 %). Not worth it as
+   measured; the subset alone may still serve as a rough first look.
 3. [ ] Sequential matching with loop detection, chosen automatically
    when consecutive photos overlap (measure against the vocabulary
    tree).
