@@ -62,6 +62,9 @@ def _ps_quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+_picker_open = False
+
+
 def _run_powershell(script: str) -> list[str] | None:
     """Run a PowerShell script on the Windows side and return its output
     lines, or None if PowerShell could not run. Waits in a local event
@@ -73,9 +76,23 @@ def _run_powershell(script: str) -> list[str] | None:
     window is not used as owner: Windows would disable it while the
     dialog is open, and leave it disabled if PowerShell were killed.)
     """
+    global _picker_open
     exe = _powershell()
     if exe is None:
         return None
+    if _picker_open:
+        # one Windows dialog at a time: a second click while the first is
+        # open (perhaps behind another window) would only stack another
+        logger.info("A Windows file dialog is already open")
+        return []
+    _picker_open = True
+    try:
+        return _run_powershell_dialog(exe, script)
+    finally:
+        _picker_open = False
+
+
+def _run_powershell_dialog(exe: str, script: str) -> list[str] | None:
     prelude = (
         "$ProgressPreference = 'SilentlyContinue'\n"
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
@@ -85,6 +102,16 @@ def _run_powershell(script: str) -> list[str] | None:
         "FormBorderStyle='None'; Opacity=0; StartPosition='Manual'; "
         "Size=(New-Object System.Drawing.Size 1,1); Location=[System.Windows.Forms.Cursor]::Position}\n"
         "$owner.Show()\n"
+        # Windows refuses the foreground to a process started from WSL, so
+        # the dialog opened behind the other windows. A synthetic Alt press
+        # lifts that lock for the SetForegroundWindow that follows.
+        "Add-Type -Name Foreground -Namespace Hylomorph -MemberDefinition "
+        '\'[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); '
+        '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);\'\n'
+        "[Hylomorph.Foreground]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)\n"
+        "[Hylomorph.Foreground]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)\n"
+        "[void][Hylomorph.Foreground]::SetForegroundWindow($owner.Handle)\n"
+        "$owner.Activate()\n"
     )
     encoded = base64.b64encode((prelude + script).encode("utf-16-le")).decode("ascii")
 
