@@ -54,7 +54,7 @@ uv run hylomorph
 
 ## Status
 
-**Beta — version 0.1.0b1.** Working end to end on real photos; anything
+**Beta — version 0.1.0b2.** Working end to end on real photos; anything
 may still change, including the project format. See
 [CHANGELOG.md](CHANGELOG.md) for what each version brings.
 

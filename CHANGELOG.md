@@ -11,8 +11,42 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ## [Unreleased]
 
+## [0.1.0b2] - 2026-12-09
+
 ### Added
 
+- Installers: a light launcher for Windows (setup with Inno Setup) and
+  Linux (`.tar.gz`) that installs the application once and starts it;
+  built and published by the release workflow on every version tag.
+- First start: language (English or Spanish), theme and update checks,
+  asked once and kept in Preferences.
+- Spanish interface: menus, panels and dialogs translated; the language
+  changes without restarting.
+- Update checks: a newer release offered at start (betas to betas,
+  finals only to finals), with its notes and download.
+- Drawing Studio: the model drawn from any view in layers, every object
+  as a closed shape, nested and named; every stone of the masonry from
+  SAM 2 on zoomed tiles; stratigraphic units by phase and the Harris
+  matrix.
+- Technical Drawing: an elevation's lines and 45° shadows from an
+  orthomosaic, and the lines of the surface from the photo.
+- Parametric model: planes and relief maps fitted to a point cloud.
+- Documents in tabs (photos, maps, drawings, studios), kept under the
+  chunk.
+- Material Shading: the textured model lit as metallic/roughness
+  materials, with roughness and metallic from the detected materials and
+  the PBR textures' normal maps.
+- Build Dense Cloud extras, off by default: *Remove reflections* and
+  *Fill holes in smooth surfaces* (colours at the average exposure).
+- Adaptive point size: points as wide as the gaps between them.
+- Region: remove it, or fit it to everything.
+- Alignment drawn live while the mapper adds photos.
+- Add Photos takes videos (they go to Import Video); the Windows picker
+  opens where the application is.
+- Session log with crash tracebacks.
+- Field capture guide (`docs/guia-de-captura.md`).
+- Project files: the GPL-3.0 licence text, contributing guide, security
+  policy, issue and pull request templates, README screenshots.
 - Watch Gaussian splats form: with *Show while building* (on by default)
   the 3D view draws the splats while they train, once a second, from any
   angle.
@@ -97,11 +131,29 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 - Photometric stereo: normal map, albedo and height map from photos under
   known lights (light file or chrome sphere).
 
+### Changed
+
+- The main window split by area into 17 modules (no change in use).
+- Continuous integration on Linux and Windows: ruff (lint and format),
+  mypy, the tests with coverage, the package build; a release is
+  published only after all of it passes, with notes from this file.
+  Dependabot keeps the actions and `uv.lock` up to date.
+
 ### Removed
+
 - Floor Plan (walls fitted to the cloud): replaced by Sections.
 
 ### Fixed
 
+- Windows: *Free Disk Space* read project paths written with `\` as
+  outside the project; links to results fall back to hard links or
+  copies when symbolic links need privileges; text files read and
+  written as UTF-8.
+- Import Video and other menu actions no longer receive the menu's
+  checked flag as their first argument (Import Video took it for a
+  path).
+- Links follow results into a saved project; Build Dense Cloud fails
+  loudly when there is nothing to build.
 - Ground under sloping or terraced sites (sections, elements): a
   progressive morphological filter instead of one wide opening, which
   sank the ground on slopes and called flat ground "roof".
@@ -144,5 +196,6 @@ rough edges and changes.
 - AI material detection.
 - Themes, photos panel, native Windows file pickers under WSL.
 
-[Unreleased]: https://github.com/fraluegut/hylomorph/compare/v0.1.0b1...HEAD
+[Unreleased]: https://github.com/fraluegut/hylomorph/compare/v0.1.0b2...HEAD
+[0.1.0b2]: https://github.com/fraluegut/hylomorph/compare/v0.1.0b1...v0.1.0b2
 [0.1.0b1]: https://github.com/fraluegut/hylomorph/releases/tag/v0.1.0b1
