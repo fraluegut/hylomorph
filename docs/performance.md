@@ -68,9 +68,12 @@ frame must take 16 ms.
 
 ## Next
 
-1. [ ] Reuse features and matches: an alignment with the same photos
+1. [x] Reuse features and matches: an alignment with the same photos
    and key-point settings starts from the previous database instead of
-   an empty one (saves 3.5–6.5 min per repeat on this set).
+   an empty one (saves 3.5–6.5 min per repeat on this set). Same photos,
+   size, key points, camera model, masks and lens calibrations reuse the
+   features; same pairing as well reuses the matches. A `reuse.json` in
+   each alignment folder holds the two keys.
 2. [ ] Layer 0 on a subset: every Nth photo in order aligned first, the
    rest added into it (cameras held). Measured: the subset of 303
    photos aligns in under a minute; adding the rest — being measured.
