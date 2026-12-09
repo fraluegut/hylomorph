@@ -7,8 +7,22 @@
 
 # Hylomorph Studio
 
-[![CI](https://github.com/fraluegut/hylomorph/actions/workflows/ci.yml/badge.svg)](https://github.com/fraluegut/hylomorph/actions/workflows/ci.yml)
-[![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+<p>
+  <a href="https://github.com/fraluegut/hylomorph/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/fraluegut/hylomorph/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/fraluegut/hylomorph/actions/workflows/ci.yml"><img alt="Coverage" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/fraluegut/hylomorph/badges/coverage.json"></a>
+  <a href="https://github.com/fraluegut/hylomorph/releases"><img alt="Release" src="https://img.shields.io/github/v/release/fraluegut/hylomorph?include_prereleases&amp;label=release"></a>
+  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
+  <br>
+  <img alt="Platforms: Windows, Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational">
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&amp;logoColor=white">
+  <img alt="Qt: PySide6" src="https://img.shields.io/badge/Qt-PySide6-41CD52?logo=qt&amp;logoColor=white">
+  <img alt="GPU: CUDA optional" src="https://img.shields.io/badge/GPU-CUDA%20optional-76B900?logo=nvidia&amp;logoColor=white">
+  <img alt="Languages: English, Español" src="https://img.shields.io/badge/languages-English%20%7C%20Espa%C3%B1ol-blueviolet">
+  <br>
+  <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
+  <a href="https://mypy-lang.org/"><img alt="Checked with mypy" src="https://img.shields.io/badge/types-mypy-2A6DB2"></a>
+  <a href="https://github.com/astral-sh/uv"><img alt="uv" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json"></a>
+</p>
 
 **Beyond Geometry.** Open-source photogrammetry, 3D reconstruction, semantic
 segmentation, material identification and physics-ready model preparation.
