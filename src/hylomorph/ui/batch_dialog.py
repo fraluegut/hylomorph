@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -44,7 +45,7 @@ class JobEditor(QDialog):
             note = QLabel(job_type.help)
             note.setStyleSheet("color: gray;")
             form.addRow(note)
-        self.getters: dict[str, object] = {}
+        self.getters: dict[str, Callable[[], object]] = {}
         for name, value in job.values.items():
             if name in job_type.hidden:
                 continue
@@ -136,7 +137,7 @@ class BatchDialog(QDialog):
         add = QPushButton("Add…", self)
         menu = QMenu(add)
         for name in batch.JOB_TYPES:
-            menu.addAction(name, lambda n=name: self._add(n))
+            menu.addAction(name, lambda n=name: self._add(n))  # type: ignore[misc]
         add.setMenu(menu)
         edit = QPushButton("Edit…", self)
         edit.clicked.connect(self._edit)

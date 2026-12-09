@@ -53,10 +53,9 @@ def _decode(path: Path) -> np.ndarray | None:
     try:
         with Image.open(path) as image:
             image.draft("RGB", (THUMB_PX, THUMB_PX))  # JPEG: scale while decoding
-            image = ImageOps.exif_transpose(image)
-            image = image.convert("RGB")
-            image.thumbnail((THUMB_PX, THUMB_PX), Image.Resampling.BILINEAR)
-            return np.asarray(image, dtype=np.uint8).copy()
+            picture = ImageOps.exif_transpose(image).convert("RGB")
+            picture.thumbnail((THUMB_PX, THUMB_PX), Image.Resampling.BILINEAR)
+            return np.asarray(picture, dtype=np.uint8).copy()
     except Exception:  # noqa: BLE001 — unreadable photo: no thumbnail, never a crash
         return None
 

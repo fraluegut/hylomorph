@@ -79,7 +79,7 @@ class MaterialsPanel(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellDoubleClicked.connect(
-            lambda row, column: column != 0 and self.select_requested.emit(row)
+            lambda row, column: self.select_requested.emit(row) if column != 0 else None
         )
 
         self.add_kind = QComboBox()
@@ -91,12 +91,16 @@ class MaterialsPanel(QWidget):
         )
         self.remove_button = QPushButton("Remove")
         self.remove_button.clicked.connect(
-            lambda: self.current_row() >= 0 and self.remove_requested.emit(self.current_row())
+            lambda: (
+                self.remove_requested.emit(self.current_row()) if self.current_row() >= 0 else None
+            )
         )
         self.select_button = QPushButton("Select")
         self.select_button.setToolTip("Highlight this material's points (Delete removes them)")
         self.select_button.clicked.connect(
-            lambda: self.current_row() >= 0 and self.select_requested.emit(self.current_row())
+            lambda: (
+                self.select_requested.emit(self.current_row()) if self.current_row() >= 0 else None
+            )
         )
         edit = QHBoxLayout()
         edit.addWidget(self.add_kind, 1)

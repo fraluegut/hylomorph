@@ -106,7 +106,7 @@ def preview_jpeg(path: Path, max_side: int = 1400) -> bytes | None:
             rgba = im.convert("RGBA")
             flat = PILImage.new("RGB", rgba.size, (255, 255, 255))
             flat.paste(rgba, mask=rgba.split()[3])
-            im = flat
+            im = flat  # type: ignore[assignment]
         buf = io.BytesIO()
         im.convert("RGB").save(buf, "JPEG", quality=85)
     return buf.getvalue()

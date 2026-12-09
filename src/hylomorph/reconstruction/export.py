@@ -28,6 +28,7 @@ import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -244,7 +245,7 @@ def export_model(
     textures_dir = out_dir / "textures"
     textures_dir.mkdir(exist_ok=True)
     say(f"Reading {mesh_path.name}…")
-    mesh = o3d.io.read_triangle_mesh(str(mesh_path))
+    mesh = o3d.io.read_triangle_mesh(str(mesh_path))  # type: ignore[arg-type]
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
     faces = np.asarray(mesh.triangles, dtype=np.int64)
     if len(faces) == 0:
@@ -299,7 +300,7 @@ def export_model(
         new_faces, source, uvs = box_uvs(upright, sub, tile)
         positions = upright[source] @ to_gltf.T
         normals = normals_up[source] @ to_gltf.T
-        prim = {
+        prim: dict[str, Any] = {
             "attributes": {
                 "POSITION": glb.accessor(positions, "VEC3"),
                 "NORMAL": glb.accessor(normals, "VEC3"),
@@ -310,6 +311,7 @@ def export_model(
         }
         use_vcolors = vcolors is not None and name == UNLABELLED
         if use_vcolors:
+            assert vcolors is not None
             prim["attributes"]["COLOR_0"] = glb.accessor(vcolors[source], "VEC3")
         primitives.append(prim)
 
@@ -400,6 +402,7 @@ slanted walls. Height drives a Bump node. Keep the object's scale at 1
 
 import json
 from pathlib import Path
+from typing import Any
 
 import bpy
 

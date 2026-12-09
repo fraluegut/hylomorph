@@ -248,7 +248,9 @@ def for_cloud(
         classes = np.where(np.asarray(labels) >= 0, labels, classes).astype(np.int8)
     size = size or 0.5 * unit
     if target is None:
-        target = 0.02 * unit if metres else zone_map(xyz, pmap, classes, size, 1.0, gain).error
-        if not metres:
-            target = default_target(target, None)
+        target = (
+            0.02 * unit
+            if metres
+            else default_target(zone_map(xyz, pmap, classes, size, 1.0, gain).error, None)
+        )
     return zone_map(xyz, pmap, classes, size, float(target), gain)

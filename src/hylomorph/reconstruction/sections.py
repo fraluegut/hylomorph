@@ -436,7 +436,7 @@ def _fill_loops(
     for loop in loops:
         one = np.zeros(shape, np.uint8)
         pts = np.c_[(loop[:, 0] - u0) / pixel, (v1 - loop[:, 1]) / pixel]
-        cv2.fillPoly(one, [np.round(pts).astype(np.int32)], 1)
+        cv2.fillPoly(one, [np.round(pts).astype(np.int32)], 1)  # type: ignore[list-item]
         image ^= one.astype(bool)
     return image
 

@@ -203,7 +203,12 @@ class UpdateChecker(QObject):
         dialog.setAutoClose(False)
         dialog.setAutoReset(False)
         cancelled = threading.Event()
-        dialog.canceled.connect(lambda: (cancelled.set(), dialog.done(0)))
+
+        def cancel() -> None:
+            cancelled.set()
+            dialog.done(0)
+
+        dialog.canceled.connect(cancel)
         result: dict[str, str] = {}
 
         def progress(done: int, total: int) -> None:

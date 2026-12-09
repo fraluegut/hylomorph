@@ -97,7 +97,7 @@ class MaskingMixin(WindowPart):
             index = method_box.count() - 1
             method_box.setItemData(index, notes[method], Qt.ItemDataRole.ToolTipRole)
             if not available[method]:
-                method_box.model().item(index).setEnabled(False)
+                method_box.model().item(index).setEnabled(False)  # type: ignore[attr-defined]
         method_box.setCurrentIndex(next(i for i, m in enumerate(masks.METHODS) if available[m]))
         form.addRow("Method:", method_box)
         note = QLabel(dialog)

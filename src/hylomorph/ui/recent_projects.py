@@ -23,7 +23,7 @@ def load() -> list[Path]:
     raw = _settings().value(_KEY, [])
     if isinstance(raw, str):  # QSettings returns a lone string for one-item lists
         raw = [raw]
-    paths = [Path(p) for p in (raw or []) if p]
+    paths = [Path(p) for p in (raw or []) if p]  # type: ignore[attr-defined]
     existing = [p for p in paths if p.is_file()]
     if len(existing) != len(paths):
         _store(existing)

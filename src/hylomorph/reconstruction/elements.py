@@ -464,7 +464,8 @@ def photo_probabilities(
     assign = sim.argmax(dim=1).cpu().numpy()
     closeness = sim.max(dim=1).values.cpu().numpy()
     rng = np.random.default_rng(0)
-    chosen, owner = [], []
+    chosen: list[int] = []
+    owner: list[int] = []
     for c in range(len(centroids)):
         members = np.flatnonzero(assign == c)
         if len(members) == 0:

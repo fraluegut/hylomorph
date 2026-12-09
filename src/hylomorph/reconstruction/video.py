@@ -222,13 +222,15 @@ def make_test_video(
         str(path),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    stdin = proc.stdin
+    assert stdin is not None
     for k in range(frames):
         x = int(k * (texture.shape[1] - w) / max(frames - 1, 1))
         frame = texture[h // 2 : h // 2 + h, x : x + w]
         if k % 3 == 1:
             frame = ndimage.gaussian_filter(frame, 3)
         rgb = np.repeat(np.clip(frame, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
-        proc.stdin.write(rgb.tobytes())
-    proc.stdin.close()
+        stdin.write(rgb.tobytes())
+    stdin.close()
     proc.wait()
     return path

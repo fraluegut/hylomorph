@@ -284,7 +284,7 @@ class ExportsMixin(WindowPart):
     def _export_report(self) -> None:
         chunk = self.project.active_chunk if self.project else None
         model = self._gcp_model(chunk)
-        if model is None:
+        if chunk is None or model is None:
             return
         folder = pick_folder(self, "Save the accuracy report in folder")
         if folder is None:

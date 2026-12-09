@@ -94,8 +94,9 @@ def fuse(paths: list[Path], target: Path, jpeg_quality: int = 95) -> Path:
     import cv2
     from PIL import Image as PILImage
 
-    frames = [cv2.imread(str(p), cv2.IMREAD_COLOR) for p in paths]
-    if any(f is None for f in frames):
+    read = [cv2.imread(str(p), cv2.IMREAD_COLOR) for p in paths]
+    frames = [f for f in read if f is not None]
+    if len(frames) < len(read):
         raise ValueError(f"Could not read one of {', '.join(p.name for p in paths)}")
     cv2.createAlignMTB().process(frames, frames)
     fused = cv2.createMergeMertens().process(frames)

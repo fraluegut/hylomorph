@@ -289,12 +289,14 @@ class GLTexturedMeshItem(GLGraphicsItem):
         n = len(corner_positions)
         normals = face_normals(corner_positions) if corner_normals is None else corner_normals
         material = (
-            np.tile(np.float32([DEFAULT_ROUGHNESS, DEFAULT_METALLIC]), (n, 1))
+            np.tile(np.array([DEFAULT_ROUGHNESS, DEFAULT_METALLIC], np.float32), (n, 1))
             if corner_material is None
             else corner_material
         )
         detail = (
-            np.tile(np.float32([-1.0, 0.0]), (n, 1)) if corner_detail is None else corner_detail
+            np.tile(np.array([-1.0, 0.0], np.float32), (n, 1))
+            if corner_detail is None
+            else corner_detail
         )
         self._vertices = np.ascontiguousarray(
             np.concatenate([corner_positions, corner_uvs, normals, material, detail], axis=1),

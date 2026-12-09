@@ -56,7 +56,7 @@ def build_panorama(
         if k % 10 == 0:
             say(f"Reading photos: {k}/{len(photos)}…")
     say(f"Stitching {len(images)} photos ({s.projection.lower()} projection)…")
-    stitcher = cv2.Stitcher_create(cv2.Stitcher_PANORAMA)
+    stitcher = cv2.Stitcher.create(cv2.Stitcher_PANORAMA)
     warper = {"Spherical": "spherical", "Cylindrical": "cylindrical", "Plane": "plane"}[
         s.projection
     ]

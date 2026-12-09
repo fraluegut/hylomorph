@@ -314,7 +314,7 @@ def run(
             out.reprojection_error = aligned.mean_reprojection_error
             out.tie_points, out.track_length = aligned.sparse_point_count, aligned.mean_track_length
             out.features, out.verified_matches = database_counts(aligned.database_path)
-            if aligned.model_dir is None:
+            if aligned.model_dir is None or aligned.image_dir is None:
                 out.error = "alignment failed"
                 continue
             centres = camera_centres(aligned.model_dir, name_to_id)

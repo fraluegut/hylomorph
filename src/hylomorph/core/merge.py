@@ -360,7 +360,9 @@ def merge(
             joined = SparsePointCloud(
                 np.vstack([c.xyz for c in clouds]),
                 np.vstack([c.rgb for c in clouds]),
-                np.vstack([c.normals for c in clouds]) if with_normals else None,
+                np.vstack([c.normals for c in clouds if c.normals is not None])
+                if with_normals
+                else None,
             )
             dense_dir = work / "dense_merge"
             dense_dir.mkdir()
@@ -379,7 +381,7 @@ def merge(
         ids = {image_id: by_key.get(_photo_key(img)) for image_id, img in chunk.images.items()}
         for data in chunk.markers:
             m = gcp.Marker.from_json(data)
-            moved = {ids[i]: xy for i, xy in m.projections.items() if ids.get(i)}
+            moved = {new_id: xy for i, xy in m.projections.items() if (new_id := ids.get(i))}
             if m.label in by_label:
                 by_label[m.label].projections.update(
                     {k: v for k, v in moved.items() if k not in by_label[m.label].projections}

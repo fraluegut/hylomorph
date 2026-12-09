@@ -51,11 +51,15 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import numpy as np
 
 from hylomorph.engines.cancel import CancelToken, check
+
+if TYPE_CHECKING:
+    from hylomorph.core.chunk import PhotoSet
 
 ProgressCallback = Callable[[str], None]
 
@@ -231,7 +235,7 @@ class EnhanceSettings:
 
 @dataclass
 class EnhanceResult:
-    photo_set: object  # core.chunk.PhotoSet
+    photo_set: PhotoSet
     report_path: Path
     seconds: float
     photos: int
