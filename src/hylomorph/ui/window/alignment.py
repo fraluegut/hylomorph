@@ -12,15 +12,18 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
+    QLabel,
     QMessageBox,
+    QPushButton,
     QSpinBox,
+    QVBoxLayout,
     QWidget,
 )
 
 from hylomorph.core import georef, photo_sets
 from hylomorph.core.chunk import ORIGINAL_PHOTO_SET, ReconstructionStatus, staged_names
 from hylomorph.core.image import AlignmentStatus
-from hylomorph.engines import estimates
+from hylomorph.engines import advisor, estimates
 from hylomorph.engines.colmap import mvs, sfm
 from hylomorph.engines.colmap.mvs import DenseResult
 from hylomorph.engines.colmap.sfm import AlignmentResult
@@ -28,6 +31,7 @@ from hylomorph.reconstruction import enhance
 from hylomorph.ui.dialogs import (
     DenseCloudDialog,
     PhotoCopiesDialog,
+    calibrated_seconds,
     format_bytes,
     format_duration,
     record_patch_match_timing,
@@ -129,6 +133,47 @@ class AlignmentMixin(WindowPart):
             copy_needed=copy_needed,
         )
 
+    def _alignment_guide(
+        self, chunk, parent, accuracy_box, features_box, mapper_box, parts_of, current_settings
+    ) -> QWidget:
+        """The guided row: a button per recommended way to align (the
+        recommended one first and applied), its time, and why."""
+        from dataclasses import replace
+
+        recommended, choices = advisor.alignment_choices(chunk)
+        box = QWidget(parent)
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        why = QLabel(box)
+        why.setWordWrap(True)
+        why.setMinimumWidth(420)
+        buttons: dict[str, QPushButton] = {}
+
+        def apply(choice: advisor.Choice) -> None:
+            values = choice.settings
+            accuracy_box.setCurrentIndex(max(accuracy_box.findData(values["accuracy"]), 0))
+            features_box.setValue(int(values["max_num_features"]))  # type: ignore[call-overload]
+            mapper_box.setCurrentIndex(max(mapper_box.findData(values["mapper"]), 0))
+            for key, button in buttons.items():
+                button.setChecked(key == choice.key)
+            why.setText(f"<small>{choice.why}</small>")
+
+        for choice in choices:
+            settings = replace(current_settings(), **choice.settings)
+            seconds = calibrated_seconds("align", parts_of(settings))
+            title = choice.title + (" (recommended)" if choice.key == recommended else "")
+            button = QPushButton(f"{title} · ~{format_duration(seconds)}", box)
+            button.setCheckable(True)
+            button.clicked.connect(lambda _c=False, c=choice: apply(c))
+            buttons[choice.key] = button
+            row.addWidget(button)
+        row.addStretch(1)
+        layout.addLayout(row)
+        layout.addWidget(why)
+        apply(next(c for c in choices if c.key == recommended))
+        return box
+
     def _ask_alignment_settings(self, chunk) -> sfm.AlignmentSettings | None:
         """Metashape-style accuracy / key-point-limit prompt before aligning.
 
@@ -220,6 +265,19 @@ class AlignmentMixin(WindowPart):
         live.per_item(accuracy_box, pairing_box, mapper_box, photos_box).watch(
             features_box
         ).update()
+        form.insertRow(
+            0,
+            "Guided:",
+            self._alignment_guide(
+                chunk,
+                dialog,
+                accuracy_box,
+                features_box,
+                mapper_box,
+                lambda s: self._align_estimate_parts(chunk, s, photos_box.currentData()),
+                current_settings,
+            ),
+        )
         watch = self._show_while_building_box(
             dialog,
             "cameras and points appear in the 3D view as each photo is added (incremental method)",
