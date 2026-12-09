@@ -9,3 +9,8 @@ build/
 dist/
 *.hyl
 *_data/
+
+# Field photo sets kept next to the code, too big for git
+src/hylomorph/resources/bb/
+src/hylomorph/resources/campo/
+src/hylomorph/resources/fotos1/
