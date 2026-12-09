@@ -4,6 +4,9 @@
 # (src/hylomorph/updates.py).
 #   git tag v0.1.0b1 && git push origin v0.1.0b1
 #
+# First the whole CI (ci.yml) runs: nothing is built if it fails. The
+# release notes are the version's section of CHANGELOG.md.
+#
 # Each release carries:
 #   Hylomorph-Setup-<version>.exe        Windows installer (Inno Setup)
 #   hylomorph-<version>-linux.tar.gz     Linux: the launcher and install.sh
@@ -21,7 +24,13 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: write  # what ci.yml's jobs may ask (its badge job runs only on master)
+
   build:
+    needs: ci
     strategy:
       fail-fast: false
       matrix:
@@ -30,9 +39,9 @@ jobs:
         os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10
 
       - name: Version
         id: version
@@ -78,7 +87,7 @@ jobs:
           chmod +x "dist/$name/install.sh" "dist/$name/hylomorph-launcher-linux"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: hylomorph-${{ runner.os }}
           # The wheel is the same on both: ship the Linux one.
@@ -95,10 +104,32 @@ jobs:
     permissions:
       contents: write  # create the release
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+
+      - name: Release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          {
+            echo "- **Windows:** download \`Hylomorph-Setup-${version}.exe\` and run it."
+            echo "- **Linux:** download \`hylomorph-${version}-linux.tar.gz\`, extract it and run \`install.sh\`."
+            echo "- The first start installs the rest (a few GB, once); later versions update from the application."
+            echo
+            # the version's section of the changelog, without its heading
+            awk -v v="$version" '
+              $0 ~ "^## \\[" v "\\]" { on = 1; next }
+              on && /^## \[/ { exit }
+              on { print }
+            ' CHANGELOG.md
+          } > notes.md
+          cat notes.md
 
       - name: Release
         env:
@@ -107,8 +138,5 @@ jobs:
           prerelease=""
           case "$GITHUB_REF_NAME" in *a[0-9]*|*b[0-9]*|*rc[0-9]*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "Hylomorph Studio ${GITHUB_REF_NAME#v}" $prerelease \
-            --notes "Windows: download Hylomorph-Setup-${GITHUB_REF_NAME#v}.exe and run it.
-          Linux: download hylomorph-${GITHUB_REF_NAME#v}-linux.tar.gz, extract it and run install.sh.
-          The first start installs the rest (a few GB, once); later versions update from the application." \
+            --title "Hylomorph Studio ${GITHUB_REF_NAME#v}" $prerelease --notes-file notes.md \
             dist/Hylomorph-Setup-*.exe dist/hylomorph-*-linux.tar.gz dist/hylomorph-launcher-* dist/hylomorph-*.whl
