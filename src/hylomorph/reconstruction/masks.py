@@ -80,7 +80,9 @@ def save_mask(masks_dir: Path, image_id: str, keep: np.ndarray) -> None:
     from PIL import Image as PILImage
 
     Path(masks_dir).mkdir(parents=True, exist_ok=True)
-    PILImage.fromarray(np.where(keep, 255, 0).astype(np.uint8)).convert("1").save(mask_path(masks_dir, image_id))
+    PILImage.fromarray(np.where(keep, 255, 0).astype(np.uint8)).convert("1").save(
+        mask_path(masks_dir, image_id)
+    )
 
 
 def masked_ids(masks_dir: str | Path | None) -> set[str]:
@@ -102,7 +104,9 @@ def photo_size(chunk: Chunk, image_id: str) -> tuple[int, int]:
 def alignment_names(chunk: Chunk) -> dict[str, str]:
     """COLMAP image name -> image id, as the current alignment named them
     (the photo set's file names, or the staged originals)."""
-    photo_set = chunk.photo_sets.get(chunk.alignment_photo_set) if chunk.alignment_photo_set else None
+    photo_set = (
+        chunk.photo_sets.get(chunk.alignment_photo_set) if chunk.alignment_photo_set else None
+    )
     names = dict(photo_set.files) if photo_set is not None else staged_names(chunk)
     return {name: image_id for image_id, name in names.items()}
 
@@ -117,7 +121,11 @@ def _resize(keep: np.ndarray, size: tuple[int, int]) -> np.ndarray:
 
 
 def write_colmap_masks(
-    chunk: Chunk, masks_dir: str | Path, out_dir: Path, names: dict[str, str], image_dir: Path | None = None
+    chunk: Chunk,
+    masks_dir: str | Path,
+    out_dir: Path,
+    names: dict[str, str],
+    image_dir: Path | None = None,
 ) -> int:
     """Masks for COLMAP feature extraction: `out_dir/<name>.png` for each
     image name -> id in `names`, at the size of the image COLMAP will read
@@ -134,7 +142,9 @@ def write_colmap_masks(
         if image_dir is not None and (image_dir / name).exists():
             with PILImage.open(image_dir / name) as im:
                 size = im.size
-        PILImage.fromarray(np.where(_resize(keep, size), 255, 0).astype(np.uint8)).save(out_dir / f"{name}.png")
+        PILImage.fromarray(np.where(_resize(keep, size), 255, 0).astype(np.uint8)).save(
+            out_dir / f"{name}.png"
+        )
         count += 1
     return count
 
@@ -166,7 +176,11 @@ def undistorted_masks(
         if keep is None:
             continue
         cam_u, cam_o = image.camera, source.camera
-        w, h = sizes.get(image.name, (cam_u.width, cam_u.height)) if sizes else (cam_u.width, cam_u.height)
+        w, h = (
+            sizes.get(image.name, (cam_u.width, cam_u.height))
+            if sizes
+            else (cam_u.width, cam_u.height)
+        )
         if max_side and max(w, h) > max_side:
             f = max_side / max(w, h)
             w, h = max(round(w * f), 1), max(round(h * f), 1)
@@ -198,8 +212,14 @@ def write_png_masks(masks: dict[str, np.ndarray], out_dir: Path) -> int:
 
 
 def _render_coverage(
-    triangles_v: np.ndarray, triangles_f: np.ndarray, chunk: Chunk, model_dir: Path, image_ids: set[str],
-    dilate_px: int, say: Callable[[str], None], cancel_token: CancelToken | None,
+    triangles_v: np.ndarray,
+    triangles_f: np.ndarray,
+    chunk: Chunk,
+    model_dir: Path,
+    image_ids: set[str],
+    dilate_px: int,
+    say: Callable[[str], None],
+    cancel_token: CancelToken | None,
 ) -> dict[str, np.ndarray]:
     """Per aligned photo: True where the given surface covers the photo."""
     import open3d as o3d
@@ -224,7 +244,9 @@ def _render_coverage(
         step = max(max(cam.width, cam.height) / RENDER_CELLS, 1.0)
         gw, gh = max(int(cam.width / step), 1), max(int(cam.height / step), 1)
         ys, xs = np.mgrid[0:gh, 0:gw]
-        pix = np.stack([(xs.ravel() + 0.5) * cam.width / gw, (ys.ravel() + 0.5) * cam.height / gh], axis=1)
+        pix = np.stack(
+            [(xs.ravel() + 0.5) * cam.width / gw, (ys.ravel() + 0.5) * cam.height / gh], axis=1
+        )
         local = np.asarray(cam.cam_from_img(pix), dtype=np.float64)
         local = np.concatenate([local[:, :2], np.ones((len(local), 1))], axis=1)
         pose = image.cam_from_world().matrix()
@@ -246,29 +268,55 @@ def _render_coverage(
 
 def box_mesh(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Triangles of a box from its 8 corners (index bits: x, y, z)."""
-    faces = np.array([
-        [0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5],  # z = 0, z = 1  (corner bits: x=1, y=2, z=4)
-        [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6],
-        [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3],
-    ])
+    faces = np.array(
+        [
+            [0, 1, 3],
+            [0, 3, 2],
+            [4, 6, 7],
+            [4, 7, 5],  # z = 0, z = 1  (corner bits: x=1, y=2, z=4)
+            [0, 4, 5],
+            [0, 5, 1],
+            [2, 3, 7],
+            [2, 7, 6],
+            [0, 2, 6],
+            [0, 6, 4],
+            [1, 5, 7],
+            [1, 7, 3],
+        ]
+    )
     return np.asarray(corners, dtype=np.float64), faces
 
 
-def from_model(chunk, mesh_path, model_dir, image_ids, dilate_px=4, progress=None, cancel_token=None):
+def from_model(
+    chunk, mesh_path, model_dir, image_ids, dilate_px=4, progress=None, cancel_token=None
+):
     import open3d as o3d
 
     mesh = o3d.io.read_triangle_mesh(str(mesh_path))
-    return _render_coverage(np.asarray(mesh.vertices), np.asarray(mesh.triangles), chunk, model_dir, image_ids,
-                            dilate_px, progress or (lambda _m: None), cancel_token)
+    return _render_coverage(
+        np.asarray(mesh.vertices),
+        np.asarray(mesh.triangles),
+        chunk,
+        model_dir,
+        image_ids,
+        dilate_px,
+        progress or (lambda _m: None),
+        cancel_token,
+    )
 
 
-def from_region(chunk, corners, model_dir, image_ids, dilate_px=0, progress=None, cancel_token=None):
+def from_region(
+    chunk, corners, model_dir, image_ids, dilate_px=0, progress=None, cancel_token=None
+):
     v, f = box_mesh(corners)
-    return _render_coverage(v, f, chunk, model_dir, image_ids, dilate_px, progress or (lambda _m: None), cancel_token)
+    return _render_coverage(
+        v, f, chunk, model_dir, image_ids, dilate_px, progress or (lambda _m: None), cancel_token
+    )
 
 
-def from_files(chunk: Chunk, folder: Path, template: str, image_ids: Iterable[str],
-               invert: bool = False) -> dict[str, np.ndarray]:
+def from_files(
+    chunk: Chunk, folder: Path, template: str, image_ids: Iterable[str], invert: bool = False
+) -> dict[str, np.ndarray]:
     """Masks from image files named by `template`: {filename} = photo name
     without extension, {name} = with it. Dark pixels are masked (or light
     ones with `invert`)."""
@@ -378,8 +426,15 @@ def import_masks(
         kept.append(float(merged.mean()))
     total = len(masked_ids(out_dir))
     say(f"{len(new)} masks made ({method}, {operation.lower()}); {total} photos now have a mask")
-    return MaskResult(out_dir, total, len(new), float(np.mean(kept)) if kept else 1.0, method, operation,
-                      missing=len(ids) - len(new))
+    return MaskResult(
+        out_dir,
+        total,
+        len(new),
+        float(np.mean(kept)) if kept else 1.0,
+        method,
+        operation,
+        missing=len(ids) - len(new),
+    )
 
 
 def preview(photo_path: Path, keep: np.ndarray | None, size: int = 320) -> np.ndarray:

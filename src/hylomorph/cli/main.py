@@ -107,27 +107,51 @@ def gui() -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="hylomorph", description="Hylomorph Studio: photogrammetry.")
+    parser = argparse.ArgumentParser(
+        prog="hylomorph", description="Hylomorph Studio: photogrammetry."
+    )
     parser.add_argument("--version", action="version", version=f"Hylomorph Studio {__version__}")
     sub = parser.add_subparsers(dest="command")
 
     process = sub.add_parser("process", help="new project from photos, processed without a window")
-    process.add_argument("photos", nargs="+", type=Path,
-                         help="photo files, folders (searched recursively) or videos (keyframes are taken)")
-    process.add_argument("--video-frames", type=int, default=150, help="keyframes per video (default 150)")
-    process.add_argument("--focal35", type=float, default=0.0, help="the video's focal length in 35 mm terms")
-    process.add_argument("-o", "--output", type=Path, required=True, help="the project file to write (.hyl)")
-    process.add_argument("--steps", default=DEFAULT_STEPS,
-                         help=f"comma-separated, in order: {', '.join(STEPS)} (default: {DEFAULT_STEPS})")
-    process.add_argument("--batch", type=Path, help="a batch file saved from Batch Process (instead of --steps)")
-    process.add_argument("--set", action="append", default=[], metavar="STEP.SETTING=VALUE",
-                         help="a setting, e.g. align.accuracy=Medium or dense.quality=Low (repeatable)")
+    process.add_argument(
+        "photos",
+        nargs="+",
+        type=Path,
+        help="photo files, folders (searched recursively) or videos (keyframes are taken)",
+    )
+    process.add_argument(
+        "--video-frames", type=int, default=150, help="keyframes per video (default 150)"
+    )
+    process.add_argument(
+        "--focal35", type=float, default=0.0, help="the video's focal length in 35 mm terms"
+    )
+    process.add_argument(
+        "-o", "--output", type=Path, required=True, help="the project file to write (.hyl)"
+    )
+    process.add_argument(
+        "--steps",
+        default=DEFAULT_STEPS,
+        help=f"comma-separated, in order: {', '.join(STEPS)} (default: {DEFAULT_STEPS})",
+    )
+    process.add_argument(
+        "--batch", type=Path, help="a batch file saved from Batch Process (instead of --steps)"
+    )
+    process.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="STEP.SETTING=VALUE",
+        help="a setting, e.g. align.accuracy=Medium or dense.quality=Low (repeatable)",
+    )
     _common(process)
 
     run = sub.add_parser("run", help="run a batch on a saved project")
     run.add_argument("project", type=Path)
     run.add_argument("--batch", type=Path)
-    run.add_argument("--steps", help=f"instead of --batch: comma-separated, from {', '.join(STEPS)}")
+    run.add_argument(
+        "--steps", help=f"instead of --batch: comma-separated, from {', '.join(STEPS)}"
+    )
     run.add_argument("--set", action="append", default=[], metavar="STEP.SETTING=VALUE")
     _common(run)
 
@@ -141,18 +165,29 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--native-log", action="store_true", help="also COLMAP's own log lines")
 
 
-def _photos(paths: list[Path], frames_dir: Path | None = None, frames: int = 150, focal35: float = 0.0) -> list[Path]:
+def _photos(
+    paths: list[Path], frames_dir: Path | None = None, frames: int = 150, focal35: float = 0.0
+) -> list[Path]:
     from hylomorph.reconstruction import video
 
     found: list[Path] = []
     for path in paths:
         if path.is_file() and path.suffix.lower() in video.VIDEO_SUFFIXES:
             folder = (frames_dir or path.parent) / f"{path.stem}_frames"
-            found.extend(video.extract_keyframes(path, folder, video.VideoSettings(max_frames=frames,
-                                                                                   focal_35mm=focal35),
-                                                 progress=lambda m: print(m, flush=True)))
+            found.extend(
+                video.extract_keyframes(
+                    path,
+                    folder,
+                    video.VideoSettings(max_frames=frames, focal_35mm=focal35),
+                    progress=lambda m: print(m, flush=True),
+                )
+            )
         elif path.is_dir():
-            found.extend(sorted(p for p in path.rglob("*") if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file()))
+            found.extend(
+                sorted(
+                    p for p in path.rglob("*") if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file()
+                )
+            )
         elif path.is_file():
             found.append(path)
         else:
@@ -170,7 +205,9 @@ def _value(text: str, current):
     return text
 
 
-def jobs_from(steps: str | None, batch_file: Path | None, settings: list[str], save: bool = True) -> list:
+def jobs_from(
+    steps: str | None, batch_file: Path | None, settings: list[str], save: bool = True
+) -> list:
     """The batch jobs for the command line: from a batch file or a list of
     steps, with settings given as STEP.SETTING=VALUE."""
     from hylomorph.core import batch, plugins
@@ -183,7 +220,9 @@ def jobs_from(steps: str | None, batch_file: Path | None, settings: list[str], s
         names = [s.strip().lower() for s in (steps or DEFAULT_STEPS).split(",") if s.strip()]
         unknown = [n for n in names if n not in known]
         if unknown:
-            raise SystemExit(f"hylomorph: unknown step(s): {', '.join(unknown)} (known: {', '.join(known)})")
+            raise SystemExit(
+                f"hylomorph: unknown step(s): {', '.join(unknown)} (known: {', '.join(known)})"
+            )
         jobs = [batch.BatchJob(known[n]) for n in names]
     for item in settings:
         key, sep, text = item.partition("=")
@@ -191,14 +230,20 @@ def jobs_from(steps: str | None, batch_file: Path | None, settings: list[str], s
         kind = known.get(step.lower(), step)
         targets = [j for j in jobs if j.kind == kind]
         if not sep or not dot or not targets:
-            raise SystemExit(f"hylomorph: --set {item}: expected STEP.SETTING=VALUE for a step being run")
+            raise SystemExit(
+                f"hylomorph: --set {item}: expected STEP.SETTING=VALUE for a step being run"
+            )
         for job in targets:
             if name not in job.values:
-                raise SystemExit(f"hylomorph: {kind} has no setting '{name}' (it has: {', '.join(job.values)})")
+                raise SystemExit(
+                    f"hylomorph: {kind} has no setting '{name}' (it has: {', '.join(job.values)})"
+                )
             allowed = batch.JOB_TYPES[kind].choices.get(name)
             value = _value(text, job.values[name])
             if allowed and value not in allowed:
-                raise SystemExit(f"hylomorph: {kind}.{name} must be one of: {', '.join(map(str, allowed))}")
+                raise SystemExit(
+                    f"hylomorph: {kind}.{name} must be one of: {', '.join(map(str, allowed))}"
+                )
             job.values[name] = value
     if save and not any(j.kind == "Save Project" for j in jobs):
         jobs.append(batch.BatchJob("Save Project"))
@@ -224,7 +269,10 @@ def _list_jobs() -> int:
         print(f"{kind}{short}: {job_type.help}")
         for name, value in batch.default_values(kind).items():
             choices = job_type.choices.get(name)
-            print(f"    {name} = {value!r}" + (f"  [{', '.join(map(str, choices))}]" if choices else ""))
+            print(
+                f"    {name} = {value!r}"
+                + (f"  [{', '.join(map(str, choices))}]" if choices else "")
+            )
     return 0
 
 
@@ -252,6 +300,7 @@ def headless(args: argparse.Namespace) -> int:
                 return
             if not args.quiet or kind == "stage" and line.startswith(("✓", "✗", "—")):
                 print(line, flush=True)
+
         return append
 
     window.console_panel._append = echo(window.console_panel._append)
@@ -270,6 +319,7 @@ def headless(args: argparse.Namespace) -> int:
             os.dup2(keep, 1)
             os.close(keep)
             sys.stdout = python_stdout
+
     outcome: dict = {"status": 1, "results": []}
 
     def finished(results: list) -> None:
@@ -281,8 +331,12 @@ def headless(args: argparse.Namespace) -> int:
 
     if args.command == "process":
         output = args.output if args.output.suffix == ".hyl" else args.output.with_suffix(".hyl")
-        photos = _photos(args.photos, output.parent / f"{output.stem}_data" / "video", args.video_frames,
-                         args.focal35)
+        photos = _photos(
+            args.photos,
+            output.parent / f"{output.stem}_data" / "video",
+            args.video_frames,
+            args.focal35,
+        )
         if not photos:
             raise SystemExit("hylomorph: no photos found")
         project = Project.new(output.stem)
@@ -294,6 +348,7 @@ def headless(args: argparse.Namespace) -> int:
         window._refresh_all()
         QTimer.singleShot(0, lambda: window._start_batch(jobs, "Command line"))
     else:
+
         def opened(ok: bool) -> None:
             if not ok:
                 print(f"hylomorph: could not open {args.project}", file=sys.stderr)
@@ -314,8 +369,12 @@ def headless(args: argparse.Namespace) -> int:
     chunk = window.project.active_chunk if window.project else None
     summary = {
         "version": __version__,
-        "project": str(window.project.manifest_path) if window.project and window.project.manifest_path else None,
-        "steps": [{"chunk": c, "job": k, "status": s, "note": n} for c, k, s, n in outcome["results"]],
+        "project": str(window.project.manifest_path)
+        if window.project and window.project.manifest_path
+        else None,
+        "steps": [
+            {"chunk": c, "job": k, "status": s, "note": n} for c, k, s, n in outcome["results"]
+        ],
         "outputs": {
             "sparse_model": chunk.sparse_model_dir if chunk else None,
             "dense_cloud": chunk.dense_cloud_path if chunk else None,

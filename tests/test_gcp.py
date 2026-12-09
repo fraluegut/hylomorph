@@ -32,7 +32,9 @@ def test_fit_recovers_the_similarity_and_reports_checkpoints_apart():
     for k, (c, x) in enumerate(zip(cloud, survey, strict=True)):
         kind = gcp.CONTROL if k < 5 else gcp.CHECK
         position = x + (np.array([0, 0, 0.3]) if k == 7 else 0)  # a checkpoint surveyed 30 cm off
-        markers.append(gcp.Marker(f"m{k}", f"P{k}", kind, position.tolist(), None, True, {"a": [0, 0]}))
+        markers.append(
+            gcp.Marker(f"m{k}", f"P{k}", kind, position.tolist(), None, True, {"a": [0, 0]})
+        )
         located[f"m{k}"] = (c, 0.5)
     markers.append(gcp.Marker("x", "unplaced", gcp.CONTROL, survey[0].tolist(), None, True, {}))
     located["x"] = (None, None)
@@ -51,7 +53,9 @@ def test_fit_recovers_the_similarity_and_reports_checkpoints_apart():
 
 
 def test_fit_needs_three_control_markers():
-    markers = [gcp.Marker(f"m{k}", f"P{k}", gcp.CONTROL, [k, 0, 0], None, True, {}) for k in range(2)]
+    markers = [
+        gcp.Marker(f"m{k}", f"P{k}", gcp.CONTROL, [k, 0, 0], None, True, {}) for k in range(2)
+    ]
     located = {m.id: (np.array([k, 0.0, 0.0]), None) for k, m in enumerate(markers)}
     fit, results = gcp.fit(markers, located, None, "Local", "model")
     assert fit is None and len(results) == 2
@@ -60,7 +64,10 @@ def test_fit_needs_three_control_markers():
 def test_parse_csv_variants():
     comma = "label,x,y,z\n# survey\nGCP1, 431000.12, 4581000.5, 95.2\nGCP2,431010,4581010,96,0.02\n"
     rows = gcp.parse_csv(comma)
-    assert rows == [("GCP1", 431000.12, 4581000.5, 95.2, None), ("GCP2", 431010.0, 4581010.0, 96.0, 0.02)]
+    assert rows == [
+        ("GCP1", 431000.12, 4581000.5, 95.2, None),
+        ("GCP2", 431010.0, 4581010.0, 96.0, 0.02),
+    ]
     semicolon = "nombre;x;y;z\nA;431000,5;4581000,25;95,1\n"
     assert gcp.parse_csv(semicolon) == [("A", 431000.5, 4581000.25, 95.1, None)]
     spaces = "A  1.0  2.0  3.0\nB 4 5 6\n"
@@ -76,8 +83,18 @@ def test_geographic_to_utm():
 
 def test_map_frame_prefers_the_fit_on_the_current_alignment():
     r = _rotation(10)
-    data = gcp.GcpFit(2.0, r.tolist(), [100.0, 200.0, 5.0], 32630, "UTM 30N", "model_a",
-                      [0.01, 0.01, 0.02, 0.025], None, 4, 0).to_json()
+    data = gcp.GcpFit(
+        2.0,
+        r.tolist(),
+        [100.0, 200.0, 5.0],
+        32630,
+        "UTM 30N",
+        "model_a",
+        [0.01, 0.01, 0.02, 0.025],
+        None,
+        4,
+        0,
+    ).to_json()
     chunk = SimpleNamespace(gcp_fit=data, sparse_model_dir="model_a", metres_per_unit=None)
     frame = mapping.map_frame(chunk, None, (np.eye(3), np.zeros(3)))
     assert frame.epsg == 32630 and frame.units == "m"

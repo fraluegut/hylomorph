@@ -29,9 +29,14 @@ def _generator(residual_blocks: int = 3):
             def __init__(self) -> None:
                 super().__init__()
                 self.conv_block = nn.Sequential(
-                    nn.ReflectionPad2d(1), nn.Conv2d(features, features, 3), nn.InstanceNorm2d(features),
-                    nn.ReLU(inplace=True), nn.ReflectionPad2d(1), nn.Conv2d(features, features, 3),
-                    nn.InstanceNorm2d(features))
+                    nn.ReflectionPad2d(1),
+                    nn.Conv2d(features, features, 3),
+                    nn.InstanceNorm2d(features),
+                    nn.ReLU(inplace=True),
+                    nn.ReflectionPad2d(1),
+                    nn.Conv2d(features, features, 3),
+                    nn.InstanceNorm2d(features),
+                )
 
             def forward(self, x):
                 return x + self.conv_block(x)
@@ -41,17 +46,29 @@ def _generator(residual_blocks: int = 3):
     class Generator(nn.Module):
         def __init__(self) -> None:
             super().__init__()
-            self.model0 = nn.Sequential(nn.ReflectionPad2d(3), nn.Conv2d(3, 64, 7), nn.InstanceNorm2d(64),
-                                        nn.ReLU(inplace=True))
+            self.model0 = nn.Sequential(
+                nn.ReflectionPad2d(3),
+                nn.Conv2d(3, 64, 7),
+                nn.InstanceNorm2d(64),
+                nn.ReLU(inplace=True),
+            )
             self.model1 = nn.Sequential(
-                nn.Conv2d(64, 128, 3, stride=2, padding=1), nn.InstanceNorm2d(128), nn.ReLU(inplace=True),
-                nn.Conv2d(128, 256, 3, stride=2, padding=1), nn.InstanceNorm2d(256), nn.ReLU(inplace=True))
+                nn.Conv2d(64, 128, 3, stride=2, padding=1),
+                nn.InstanceNorm2d(128),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(128, 256, 3, stride=2, padding=1),
+                nn.InstanceNorm2d(256),
+                nn.ReLU(inplace=True),
+            )
             self.model2 = nn.Sequential(*[block(256) for _ in range(residual_blocks)])
             self.model3 = nn.Sequential(
-                nn.ConvTranspose2d(256, 128, 3, stride=2, padding=1, output_padding=1), nn.InstanceNorm2d(128),
+                nn.ConvTranspose2d(256, 128, 3, stride=2, padding=1, output_padding=1),
+                nn.InstanceNorm2d(128),
                 nn.ReLU(inplace=True),
-                nn.ConvTranspose2d(128, 64, 3, stride=2, padding=1, output_padding=1), nn.InstanceNorm2d(64),
-                nn.ReLU(inplace=True))
+                nn.ConvTranspose2d(128, 64, 3, stride=2, padding=1, output_padding=1),
+                nn.InstanceNorm2d(64),
+                nn.ReLU(inplace=True),
+            )
             self.model4 = nn.Sequential(nn.ReflectionPad2d(3), nn.Conv2d(64, 1, 7), nn.Sigmoid())
 
         def forward(self, x):
@@ -83,9 +100,13 @@ def line_drawing(rgb: np.ndarray, style: str = "fine", long_side: int = 1536) ->
     h, w = rgb.shape[:2]
     scale = long_side / max(h, w)
     sw, sh = max(8, round(w * scale / 8) * 8), max(8, round(h * scale / 8) * 8)
-    small = cv2.resize(rgb[..., :3], (sw, sh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+    small = cv2.resize(
+        rgb[..., :3], (sw, sh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+    )
     net = model(style)
-    x = torch.from_numpy(small.astype(np.float32).transpose(2, 0, 1)[None] / 255.0).to(next(net.parameters()).device)
+    x = torch.from_numpy(small.astype(np.float32).transpose(2, 0, 1)[None] / 255.0).to(
+        next(net.parameters()).device
+    )
     with torch.no_grad():
         paper = net(x)[0, 0].float().cpu().numpy()
     ink = 1.0 - np.clip(paper, 0.0, 1.0)

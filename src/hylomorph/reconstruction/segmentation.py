@@ -136,10 +136,14 @@ def _grow_regions(
     dst = idx[:, 1:].reshape(-1)
     near = dist[:, 1:].reshape(-1) < voxel * 3.0
     src, dst = src[near], dst[near]
-    parallel = np.abs(np.einsum("ij,ij->i", normals[src], normals[dst])) > np.cos(np.radians(angle_deg))
+    parallel = np.abs(np.einsum("ij,ij->i", normals[src], normals[dst])) > np.cos(
+        np.radians(angle_deg)
+    )
     on_plane = np.abs(np.einsum("ij,ij->i", normals[src], points[dst] - points[src])) < voxel * 0.5
     keep = parallel & on_plane
-    graph = coo_matrix((np.ones(int(keep.sum()), dtype=np.int8), (src[keep], dst[keep])), shape=(len(points),) * 2)
+    graph = coo_matrix(
+        (np.ones(int(keep.sum()), dtype=np.int8), (src[keep], dst[keep])), shape=(len(points),) * 2
+    )
     _, components = connected_components(graph, directed=False)
     return components
 
@@ -217,7 +221,9 @@ def detect_surfaces(
     if tops:
         heights = [float(np.median(points[voxel_labels == s.id] @ up)) for s in tops]
         biggest = max(s.area for s in tops)
-        candidates = [(h, s) for h, s in zip(heights, tops, strict=True) if s.area >= 0.25 * biggest]
+        candidates = [
+            (h, s) for h, s in zip(heights, tops, strict=True) if s.area >= 0.25 * biggest
+        ]
         min(candidates, key=lambda c: c[0])[1].kind = "ground"
 
     if rgb is not None and len(rgb) == n:

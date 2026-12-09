@@ -101,7 +101,10 @@ class ProfileChart(QWidget):
         length = max(self.prof.length, 1e-9)
 
         def at(d: float, h: float) -> QPointF:
-            return QPointF(area.left() + d / length * area.width(), area.bottom() - (h - lo) / (hi - lo) * area.height())
+            return QPointF(
+                area.left() + d / length * area.width(),
+                area.bottom() - (h - lo) / (hi - lo) * area.height(),
+            )
 
         p.setPen(_pen(QColor("#ddd"), 1))
         p.setFont(QFont("DejaVu Sans", 8))
@@ -112,16 +115,25 @@ class ProfileChart(QWidget):
             p.setPen(_pen(QColor("#e4e4e4"), 1))
             p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
             p.setPen(QColor("#555"))
-            p.drawText(QRectF(0, y - 8, 64, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{h:g}")
+            p.drawText(
+                QRectF(0, y - 8, 64, 16),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                f"{h:g}",
+            )
             h += step
         dstep = measure.nice_interval(0, length, 8)
         d = 0.0
         while d <= length + 1e-9:
             x = at(d, lo).x()
-            p.drawText(QRectF(x - 40, area.bottom() + 4, 80, 16), Qt.AlignmentFlag.AlignHCenter, f"{d:g}")
+            p.drawText(
+                QRectF(x - 40, area.bottom() + 4, 80, 16), Qt.AlignmentFlag.AlignHCenter, f"{d:g}"
+            )
             d += dstep
-        p.drawText(QRectF(area.left(), self.height() - 18, area.width(), 16), Qt.AlignmentFlag.AlignHCenter,
-                   f"distance ({self.units})")
+        p.drawText(
+            QRectF(area.left(), self.height() - 18, area.width(), 16),
+            Qt.AlignmentFlag.AlignHCenter,
+            f"distance ({self.units})",
+        )
         for v in self.prof.vertices[1:-1]:
             p.setPen(_pen(QColor("#bbb"), 1, dash=True))
             p.drawLine(at(v, lo), at(v, hi))
@@ -149,26 +161,42 @@ class ProfileChart(QWidget):
             x = at(float(self.prof.distance[i]), lo).x()
             p.setPen(_pen(QColor("#ff2d95"), 1))
             p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
-            text = f"{self.prof.distance[i]:.2f}: " + (f"{z[i]:.3f}" if np.isfinite(z[i]) else "no height")
+            text = f"{self.prof.distance[i]:.2f}: " + (
+                f"{z[i]:.3f}" if np.isfinite(z[i]) else "no height"
+            )
             p.setPen(QColor("black"))
             p.drawText(QPointF(min(x + 6, area.right() - 120), area.top() + 14), text)
 
 
 class ProfileDialog(QDialog):
-    def __init__(self, parent: QWidget, prof: measure.Profile, units: str, save: Callable[[str, str], None]) -> None:
+    def __init__(
+        self, parent: QWidget, prof: measure.Profile, units: str, save: Callable[[str, str], None]
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Profile")
         self.prof = prof
         layout = QVBoxLayout(self)
         layout.addWidget(ProfileChart(prof, units), 1)
         valid = prof.z[np.isfinite(prof.z)]
-        rows = [("Length (flat)", length_text(prof.length, units)),
-                ("Length over the ground", length_text(prof.surface_length, units)),
-                ("Climb / descent", f"{length_text(prof.climb, units)} / {length_text(prof.descent, units)}")]
+        rows = [
+            ("Length (flat)", length_text(prof.length, units)),
+            ("Length over the ground", length_text(prof.surface_length, units)),
+            (
+                "Climb / descent",
+                f"{length_text(prof.climb, units)} / {length_text(prof.descent, units)}",
+            ),
+        ]
         if len(valid):
-            rows += [("Lowest / highest", f"{valid.min():.3f} / {valid.max():.3f}"),
-                     ("Start → end", (f"{valid[0]:.3f} → {valid[-1]:.3f} (slope "
-                                     f"{(valid[-1] - valid[0]) / max(prof.length, 1e-9) * 100:+.1f}%)"))]
+            rows += [
+                ("Lowest / highest", f"{valid.min():.3f} / {valid.max():.3f}"),
+                (
+                    "Start → end",
+                    (
+                        f"{valid[0]:.3f} → {valid[-1]:.3f} (slope "
+                        f"{(valid[-1] - valid[0]) / max(prof.length, 1e-9) * 100:+.1f}%)"
+                    ),
+                ),
+            ]
         form = QFormLayout()
         for k, v in rows:
             form.addRow(k, QLabel(v))
@@ -189,8 +217,15 @@ class ProfileDialog(QDialog):
 
 
 class VolumeDialog(QDialog):
-    def __init__(self, parent: QWidget, z: np.ndarray, info: DemInfo, polygon: np.ndarray, units: str,
-                 save: Callable[[str, str], None]) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        z: np.ndarray,
+        info: DemInfo,
+        polygon: np.ndarray,
+        units: str,
+        save: Callable[[str, str], None],
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Area and Volume")
         self.z, self.info, self.polygon, self.units, self.save = z, info, polygon, units, save
@@ -198,9 +233,11 @@ class VolumeDialog(QDialog):
         form = QFormLayout()
         self.base = QComboBox()
         self.base.addItems(measure.BASES)
-        self.base.setToolTip("The surface the volume is measured from: a plane fitted to the heights along the "
-                             "outline (a stockpile on sloping ground), their mean, the lowest of them, or a typed "
-                             "level")
+        self.base.setToolTip(
+            "The surface the volume is measured from: a plane fitted to the heights along the "
+            "outline (a stockpile on sloping ground), their mean, the lowest of them, or a typed "
+            "level"
+        )
         form.addRow("Base", self.base)
         self.level = QDoubleSpinBox()
         self.level.setRange(-1e6, 1e6)
@@ -229,8 +266,13 @@ class VolumeDialog(QDialog):
         custom = self.base.currentText() == "Custom level"
         self.level.setEnabled(custom)
         try:
-            self.value = measure.volume(self.z, self.info, self.polygon, self.base.currentText(),
-                                        self.level.value() if custom else None)
+            self.value = measure.volume(
+                self.z,
+                self.info,
+                self.polygon,
+                self.base.currentText(),
+                self.level.value() if custom else None,
+            )
         except ValueError as exc:
             self.value = None
             self.result.setText(str(exc))
@@ -248,20 +290,30 @@ class VolumeDialog(QDialog):
             f"<b>Net</b> {volume_text(v.net, u)}",
         ]
         if v.covered < 0.999:
-            lines.append(f"<span style='color:#c0392b'>Only {v.covered * 100:.0f}% of the polygon has heights: the "
-                         "volume misses the rest.</span>")
+            lines.append(
+                f"<span style='color:#c0392b'>Only {v.covered * 100:.0f}% of the polygon has heights: the "
+                "volume misses the rest.</span>"
+            )
         self.result.setText("<br>".join(lines))
 
     def _export(self) -> None:
         if self.value is None:
             return
         v = self.value
-        rows = ["quantity,value,units",
-                f"area,{v.area:.4f},{self.units}2", f"surface_area,{v.surface_area:.4f},{self.units}2",
-                f"perimeter,{v.perimeter:.4f},{self.units}", f"cut,{v.cut:.4f},{self.units}3",
-                f"fill,{v.fill:.4f},{self.units}3", f"net,{v.net:.4f},{self.units}3",
-                f"base,{v.base},", f"base_level,{v.base_level if v.base_level is not None else ''},{self.units}",
-                f"covered,{v.covered:.4f},", "", "vertex,x,y"]
+        rows = [
+            "quantity,value,units",
+            f"area,{v.area:.4f},{self.units}2",
+            f"surface_area,{v.surface_area:.4f},{self.units}2",
+            f"perimeter,{v.perimeter:.4f},{self.units}",
+            f"cut,{v.cut:.4f},{self.units}3",
+            f"fill,{v.fill:.4f},{self.units}3",
+            f"net,{v.net:.4f},{self.units}3",
+            f"base,{v.base},",
+            f"base_level,{v.base_level if v.base_level is not None else ''},{self.units}",
+            f"covered,{v.covered:.4f},",
+            "",
+            "vertex,x,y",
+        ]
         rows += [f"{i},{x:.4f},{y:.4f}" for i, (x, y) in enumerate(self.polygon)]
         self.save("volume.csv", "\n".join(rows) + "\n")
 
@@ -270,12 +322,26 @@ class VolumeDialog(QDialog):
 
 
 class ContoursDialog(QDialog):
-    def __init__(self, parent: QWidget, z: np.ndarray, info: DemInfo, units: str, epsg: int | None,
-                 show: Callable[[list[measure.Contour]], None], export: Callable[[str, Callable[[Path], None]], None]
-                 ) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        z: np.ndarray,
+        info: DemInfo,
+        units: str,
+        epsg: int | None,
+        show: Callable[[list[measure.Contour]], None],
+        export: Callable[[str, Callable[[Path], None]], None],
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Contour Lines")
-        self.z, self.info, self.units, self.epsg, self.show_lines, self.export = z, info, units, epsg, show, export
+        self.z, self.info, self.units, self.epsg, self.show_lines, self.export = (
+            z,
+            info,
+            units,
+            epsg,
+            show,
+            export,
+        )
         self.lines: list[measure.Contour] = []
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -321,15 +387,18 @@ class ContoursDialog(QDialog):
 
     def _build(self) -> None:
         try:
-            self.lines = measure.contours(self.z, self.info, self.interval.value(), self.major.value(),
-                                          self.smoothing.value())
+            self.lines = measure.contours(
+                self.z, self.info, self.interval.value(), self.major.value(), self.smoothing.value()
+            )
         except ValueError as exc:
             QMessageBox.warning(self, "Contour Lines", str(exc))
             return
         levels = sorted({c.level for c in self.lines})
         points = sum(len(c.points) for c in self.lines)
-        self.info_label.setText(f"{len(self.lines):,} lines on {len(levels)} levels, {points:,} points"
-                                + (f" ({levels[0]:g} … {levels[-1]:g})" if levels else ""))
+        self.info_label.setText(
+            f"{len(self.lines):,} lines on {len(levels)} levels, {points:,} points"
+            + (f" ({levels[0]:g} … {levels[-1]:g})" if levels else "")
+        )
         self.show_lines(self.lines)
 
     def _export(self, kind: str) -> None:
@@ -338,7 +407,10 @@ class ContoursDialog(QDialog):
         if kind == "dxf":
             self.export("contours.dxf", lambda path: measure.contours_dxf(self.lines, path))
         else:
-            self.export("contours.geojson", lambda path: measure.contours_geojson(self.lines, path, self.epsg))
+            self.export(
+                "contours.geojson",
+                lambda path: measure.contours_geojson(self.lines, path, self.epsg),
+            )
 
 
 # ------------------------------------------------------------------- drawing
@@ -348,8 +420,13 @@ class Drawing:
     """The shape being drawn and those finished, on the map scene
     (scene y = -north)."""
 
-    def __init__(self, scene: QGraphicsScene, on_finish: Callable[[str, np.ndarray], None],
-                 on_status: Callable[[str], None], units: str) -> None:
+    def __init__(
+        self,
+        scene: QGraphicsScene,
+        on_finish: Callable[[str, np.ndarray], None],
+        on_status: Callable[[str], None],
+        units: str,
+    ) -> None:
         self.scene = scene
         self.on_finish = on_finish
         self.on_status = on_status
@@ -364,7 +441,9 @@ class Drawing:
     def start(self, mode: str) -> None:
         self.cancel()
         self.mode = mode
-        self.on_status("Click to add points; double-click or Enter finishes, right-click undoes, Esc cancels.")
+        self.on_status(
+            "Click to add points; double-click or Enter finishes, right-click undoes, Esc cancels."
+        )
 
     def cancel(self) -> None:
         self.mode = None
@@ -436,8 +515,10 @@ class Drawing:
             if self.mode == "line":
                 self.on_status(f"Length {length_text(measure.polyline_length(flat), self.units)}")
             elif len(flat) >= 3:
-                self.on_status(f"Area {area_text(measure.polygon_area(flat), self.units)}, perimeter "
-                               f"{length_text(measure.polyline_length(flat, closed=True), self.units)}")
+                self.on_status(
+                    f"Area {area_text(measure.polygon_area(flat), self.units)}, perimeter "
+                    f"{length_text(measure.polyline_length(flat, closed=True), self.units)}"
+                )
 
     def show_contours(self, lines: list[measure.Contour]) -> None:
         for item in self.contour_items:

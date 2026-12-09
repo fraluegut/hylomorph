@@ -40,7 +40,9 @@ def typical_size(chunk: Chunk) -> tuple[int, int]:
 def _megapixels(width: int, height: int, max_size: int) -> float:
     if width <= 0 or height <= 0:
         return 0.0
-    scale = 1.0 if max_size <= 0 or max(width, height) <= max_size else max_size / max(width, height)
+    scale = (
+        1.0 if max_size <= 0 or max(width, height) <= max_size else max_size / max(width, height)
+    )
     return width * height * scale * scale / 1e6
 
 
@@ -97,7 +99,9 @@ def align_parts(
             parts["copy from Windows"] = total / WINDOWS_COPY_BYTES_PER_S
     parts["features"] = FEATURES_S_PER_MEGAPIXEL * n * _megapixels(width, height, accuracy_size)
     pairing = planned_pairing(chunk, pairing_choice)
-    parts[f"matching ({pairing.lower()})"] = MATCH_S_PER_PAIR * pair_count(n, pairing) * max_features / 8192
+    parts[f"matching ({pairing.lower()})"] = (
+        MATCH_S_PER_PAIR * pair_count(n, pairing) * max_features / 8192
+    )
     parts["structure-from-motion"] = MAPPING_S.get(mapper, MAPPING_S["Incremental"]) * n**1.5
     return parts
 
@@ -123,7 +127,9 @@ TEXTURE_COLOR_S_PER_VIEW = 0.3
 TEXTURE_PAGE_S = 3.0
 
 
-def texture_pages(views: int, photo_megapixels: float, texture_size: int, requested: int = 0) -> int:
+def texture_pages(
+    views: int, photo_megapixels: float, texture_size: int, requested: int = 0
+) -> int:
     """Pages Build Texture will use: `requested`, or for automatic about
     enough for the photos' full resolution (patches cover ~40% of every
     photo's pixels, once each)."""
@@ -155,7 +161,12 @@ LOAD_S_PER_POINT = 2.5e-7
 
 
 def open_seconds(previews_to_decode: int, previews_cached: int, points: int) -> float:
-    return 0.4 + THUMB_DECODE_S * previews_to_decode + THUMB_DISK_S * previews_cached + LOAD_S_PER_POINT * points
+    return (
+        0.4
+        + THUMB_DECODE_S * previews_to_decode
+        + THUMB_DISK_S * previews_cached
+        + LOAD_S_PER_POINT * points
+    )
 
 
 #: Gaussian splats (gsplat, RTX 4080; 7,000 steps at 1600 px, 31 photos,
@@ -168,13 +179,19 @@ SPLAT_SETUP_S = 15.0
 SPLAT_SETUP_S_PER_PHOTO = 0.15
 
 
-def splat_seconds(steps: int, image_size: int, max_gaussians: int, photos: int, aspect: float = 0.75) -> float:
+def splat_seconds(
+    steps: int, image_size: int, max_gaussians: int, photos: int, aspect: float = 0.75
+) -> float:
     """`image_size`: the training photos' longest side; on average the
     model holds about half its final Gaussians, and grows towards the cap
     on big scenes."""
     megapixels = image_size * image_size * aspect / 1e6
     gaussians = 0.6 * min(max_gaussians, 3_000_000) / 1e6
-    per_step = SPLAT_STEP_S + SPLAT_STEP_S_PER_MEGAPIXEL * megapixels + SPLAT_STEP_S_PER_MILLION_GAUSSIANS * gaussians
+    per_step = (
+        SPLAT_STEP_S
+        + SPLAT_STEP_S_PER_MEGAPIXEL * megapixels
+        + SPLAT_STEP_S_PER_MILLION_GAUSSIANS * gaussians
+    )
     return SPLAT_SETUP_S + SPLAT_SETUP_S_PER_PHOTO * photos + steps * per_step
 
 
@@ -200,7 +217,12 @@ def panorama_seconds(photos: int, megapixels: float) -> float:
 
 
 def photometric_seconds(photos: int, megapixels: float, height_map: bool) -> float:
-    return 2.0 + photos * (0.2 + 0.05 * megapixels) + 0.3 * megapixels + (2.0 * megapixels if height_map else 0.0)
+    return (
+        2.0
+        + photos * (0.2 + 0.05 * megapixels)
+        + 0.3 * megapixels
+        + (2.0 * megapixels if height_map else 0.0)
+    )
 
 
 def video_seconds(total_frames: int, kept: int, megapixels: float) -> float:

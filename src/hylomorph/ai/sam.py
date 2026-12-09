@@ -23,8 +23,16 @@ def generator():
     return pipeline("mask-generation", model=MODEL, device=0 if device() == "cuda" else -1)
 
 
-def generate(image, pred_iou: float = 0.82, stability: float = 0.9) -> list[tuple[np.ndarray, float]]:
+def generate(
+    image, pred_iou: float = 0.82, stability: float = 0.9
+) -> list[tuple[np.ndarray, float]]:
     """(mask (h, w) bool, predicted quality) of each object of a PIL image."""
-    out = generator()(image, points_per_batch=POINTS_PER_BATCH, pred_iou_thresh=pred_iou,
-                      stability_score_thresh=stability)
-    return [(np.asarray(m, bool), float(s)) for m, s in zip(out["masks"], out["scores"], strict=True)]
+    out = generator()(
+        image,
+        points_per_batch=POINTS_PER_BATCH,
+        pred_iou_thresh=pred_iou,
+        stability_score_thresh=stability,
+    )
+    return [
+        (np.asarray(m, bool), float(s)) for m, s in zip(out["masks"], out["scores"], strict=True)
+    ]

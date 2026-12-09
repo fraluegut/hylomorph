@@ -27,7 +27,9 @@ def _dome(size=96):
 def _lights(n=8, elevation=50):
     az = np.linspace(0, 2 * np.pi, n, endpoint=False)
     el = np.radians(elevation)
-    return np.stack([np.cos(az) * np.cos(el), np.sin(az) * np.cos(el), np.full(n, np.sin(el))], axis=1)
+    return np.stack(
+        [np.cos(az) * np.cos(el), np.sin(az) * np.cos(el), np.full(n, np.sin(el))], axis=1
+    )
 
 
 def _render(normals, lights, albedo=0.7):
@@ -90,7 +92,9 @@ def test_light_files(tmp_path):
     lp = tmp_path / "lights.lp"
     lp.write_text("2\nphotos/a.jpg 0 0 2\nb.jpg 1 0 1\n")
     lights = ps.read_lights(lp)
-    assert np.allclose(lights["a.jpg"], (0, 0, 1)) and np.isclose(np.linalg.norm(lights["b.jpg"]), 1)
+    assert np.allclose(lights["a.jpg"], (0, 0, 1)) and np.isclose(
+        np.linalg.norm(lights["b.jpg"]), 1
+    )
     js = tmp_path / "lights.json"
     js.write_text(json.dumps({"c.png": [0, 3, 4]}))
     assert np.allclose(ps.read_lights(js)["c.png"], (0, 0.6, 0.8))
@@ -106,7 +110,9 @@ def test_end_to_end_from_photos(tmp_path):
         path = tmp_path / f"shot_{k}.png"
         Image.fromarray(np.clip(srgb * 255 + 0.5, 0, 255).astype(np.uint8)).save(path)
         photos.append(path)
-    result = ps.photometric_stereo(photos, tmp_path / "out", lights={p.name: v for p, v in zip(photos, lights)})
+    result = ps.photometric_stereo(
+        photos, tmp_path / "out", lights={p.name: v for p, v in zip(photos, lights)}
+    )
     assert result.lights == 6 and result.height_map.exists()
     encoded = np.asarray(Image.open(result.normal_map), dtype=np.float64) / 255 * 2 - 1
     encoded /= np.linalg.norm(encoded, axis=-1, keepdims=True)

@@ -166,13 +166,23 @@ def build_texture(
                 vertices, faces, labels, candidates, views, report, cancel_token
             )
     textured_fraction = float((labels >= 0).mean())
-    vertex_colors = np.asarray(mesh.vertex_colors, dtype=np.float64) if mesh.has_vertex_colors() else None
+    vertex_colors = (
+        np.asarray(mesh.vertex_colors, dtype=np.float64) if mesh.has_vertex_colors() else None
+    )
 
     report("Packing texture atlas…")
     atlas, uvs, face_page, chart_count, scale = _build_atlas(
-        vertices, faces, labels, views, settings.texture_size, report,
-        pages=settings.texture_count, gains=gains, corrections=corrections,
-        vertex_colors=vertex_colors, cancel_token=cancel_token,
+        vertices,
+        faces,
+        labels,
+        views,
+        settings.texture_size,
+        report,
+        pages=settings.texture_count,
+        gains=gains,
+        corrections=corrections,
+        vertex_colors=vertex_colors,
+        cancel_token=cancel_token,
     )
 
     report("Writing OBJ, MTL and textures…")
@@ -187,14 +197,20 @@ def build_texture(
         f"{chart_count:,} patches at {scale:.0%} of photo resolution, "
         f"{textured_fraction:.1%} of faces seen by a photo."
     )
-    return TextureResult(output_dir, settings.texture_size, chart_count, textured_fraction, len(atlas), scale)
+    return TextureResult(
+        output_dir, settings.texture_size, chart_count, textured_fraction, len(atlas), scale
+    )
 
 
 # ----------------------------------------------------------------- cameras
 
 
 def _load_views(
-    model_dir: Path, image_dir: Path, dense_dir: Path, report: ProgressCallback, cancel_token: CancelToken | None
+    model_dir: Path,
+    image_dir: Path,
+    dense_dir: Path,
+    report: ProgressCallback,
+    cancel_token: CancelToken | None,
 ) -> list[_View]:
     import pycolmap
 
@@ -291,8 +307,12 @@ def _select_views(
         keep = view_masks.get(view.name) if view_masks else None
         if keep is not None and len(faces_seen):
             centre = uv[faces_seen].mean(axis=1)
-            col = np.clip((centre[:, 0] * keep.shape[1] / view.width).astype(np.int64), 0, keep.shape[1] - 1)
-            row = np.clip((centre[:, 1] * keep.shape[0] / view.height).astype(np.int64), 0, keep.shape[0] - 1)
+            col = np.clip(
+                (centre[:, 0] * keep.shape[1] / view.width).astype(np.int64), 0, keep.shape[1] - 1
+            )
+            row = np.clip(
+                (centre[:, 1] * keep.shape[0] / view.height).astype(np.int64), 0, keep.shape[0] - 1
+            )
             faces_seen = faces_seen[keep[row, col]]
 
         p = uv[faces_seen]
@@ -395,8 +415,17 @@ def _untextured_block(n: int) -> int:
 
 
 def _build_atlas(
-    vertices, faces, labels, views, atlas_size, report,
-    pages: int = 1, gains=None, corrections=None, vertex_colors=None, cancel_token=None,
+    vertices,
+    faces,
+    labels,
+    views,
+    atlas_size,
+    report,
+    pages: int = 1,
+    gains=None,
+    corrections=None,
+    vertex_colors=None,
+    cancel_token=None,
 ):
     """Returns (list of page images, per-corner UVs (m, 3, 2), page per
     face (m,), chart count, photo scale used). `pages` = 0: as many pages
@@ -417,8 +446,12 @@ def _build_atlas(
     chart_view = labels[order[starts]]
     flat = uv_src[order].reshape(-1, 3 * 2)
     if len(order):
-        lo = np.minimum.reduceat(np.minimum(np.minimum(flat[:, 0:2], flat[:, 2:4]), flat[:, 4:6]), starts)
-        hi = np.maximum.reduceat(np.maximum(np.maximum(flat[:, 0:2], flat[:, 2:4]), flat[:, 4:6]), starts)
+        lo = np.minimum.reduceat(
+            np.minimum(np.minimum(flat[:, 0:2], flat[:, 2:4]), flat[:, 4:6]), starts
+        )
+        hi = np.maximum.reduceat(
+            np.maximum(np.maximum(flat[:, 0:2], flat[:, 2:4]), flat[:, 4:6]), starts
+        )
     else:
         lo = hi = np.zeros((0, 2))
     n_charts = chart_ids.shape[0]
@@ -437,7 +470,9 @@ def _build_atlas(
         x0 = np.clip(np.floor(lo * f) - pad, 0, None)
         x1 = np.minimum(np.ceil(hi * f) + pad, scaled_dims[chart_view] if n_charts else 0)
         block = _untextured_block(int((labels < 0).sum()))
-        sizes = np.vstack([(x1 - x0).astype(np.int64).reshape(-1, 2), [[block, block]]])  # last = untextured
+        sizes = np.vstack(
+            [(x1 - x0).astype(np.int64).reshape(-1, 2), [[block, block]]]
+        )  # last = untextured
         return scaled_dims, factors, x0, sizes, _shelf_pack(sizes, atlas_size, pages)
 
     # Largest photo scale (at most 1: never upsample) whose patches fit.
@@ -478,7 +513,9 @@ def _build_atlas(
                 sel = pair_label == j
                 if sel.any():
                     points = views[j].project(vertices[pair_vertex[sel]])[0] * factors[j]
-                    adjusted += texture_color.correction_image(points, pair_values[sel], width, height)
+                    adjusted += texture_color.correction_image(
+                        points, pair_values[sel], width, height
+                    )
             image = np.clip(adjusted + 0.5, 0, 255).astype(np.uint8)
         for c in np.nonzero(chart_view == j)[0]:
             sx0, sy0 = int(x0[c, 0]), int(x0[c, 1])
@@ -499,7 +536,9 @@ def _build_atlas(
         cx = bx + (cell_id % per_row) * 3 + 1
         cy = by + (cell_id // per_row) * 3 + 1
         if vertex_colors is not None and len(vertex_colors) == len(vertices):
-            colour = np.clip(vertex_colors[faces[untextured]].mean(axis=1) * 255 + 0.5, 0, 255).astype(np.uint8)
+            colour = np.clip(
+                vertex_colors[faces[untextured]].mean(axis=1) * 255 + 0.5, 0, 255
+            ).astype(np.uint8)
         else:
             colour = np.tile(np.array(GREY, dtype=np.uint8), (len(untextured), 1))
         for dy in (-1, 0, 1):
@@ -547,7 +586,9 @@ def page_texture_name(page: int) -> str:
     return TEXTURE_NAME if page == 0 else f"texture_{page}.png"
 
 
-def _write_outputs(output_dir: Path, vertices, faces, uvs, atlas: list[np.ndarray], face_page: np.ndarray) -> None:
+def _write_outputs(
+    output_dir: Path, vertices, faces, uvs, atlas: list[np.ndarray], face_page: np.ndarray
+) -> None:
     from PySide6.QtGui import QImage
 
     for page, image in enumerate(atlas):

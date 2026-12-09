@@ -148,7 +148,9 @@ def fit_planes(xyz: np.ndarray, segmentation: seg.Segmentation) -> dict[int, Pla
         if len(members) < 30:
             continue
         if len(members) > 200_000:
-            members = members[np.random.default_rng(surface.id).choice(len(members), 200_000, replace=False)]
+            members = members[
+                np.random.default_rng(surface.id).choice(len(members), 200_000, replace=False)
+            ]
         normal, centre = surface.normal.astype(float), members.mean(axis=0)
         weights = np.ones(len(members))
         for _ in range(3):
@@ -174,7 +176,9 @@ def fit_planes(xyz: np.ndarray, segmentation: seg.Segmentation) -> dict[int, Pla
 
 
 def _vertex_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    face_n = np.cross(vertices[faces[:, 1]] - vertices[faces[:, 0]], vertices[faces[:, 2]] - vertices[faces[:, 0]])
+    face_n = np.cross(
+        vertices[faces[:, 1]] - vertices[faces[:, 0]], vertices[faces[:, 2]] - vertices[faces[:, 0]]
+    )
     normals = np.zeros_like(vertices)
     for k in range(3):
         np.add.at(normals, faces[:, k], face_n)
@@ -264,18 +268,27 @@ def classify_vertices(
     on3 = (point_distances(j3) < thr[j3][:, None]) & (ranked_votes[sel, 2] >= 2)[:, None]
     share1 = on1.mean(axis=1)
     mesh_d1 = np.abs(np.einsum("sc,sc->s", vertices[sel], pn[j1]) + po[j1])
-    facing1 = np.abs(np.einsum("sc,sc->s", normals[sel], pn[j1])) > np.cos(np.radians(SNAP_ANGLE_DEG))
+    facing1 = np.abs(np.einsum("sc,sc->s", normals[sel], pn[j1])) > np.cos(
+        np.radians(SNAP_ANGLE_DEG)
+    )
 
     edge = np.zeros(len(sel), dtype=bool)
     corner = np.zeros(len(sel), dtype=bool)
     if sharp_edges:
         # Edges and corners: the cloud around the vertex lies on two
         # (three) planes that meet at an angle, each holding a fair share.
-        angle_ok = np.abs(np.einsum("sc,sc->s", pn[j1], pn[j2])) < np.cos(np.radians(EDGE_ANGLE_DEG))
+        angle_ok = np.abs(np.einsum("sc,sc->s", pn[j1], pn[j2])) < np.cos(
+            np.radians(EDGE_ANGLE_DEG)
+        )
         both = (on1 | on2).mean(axis=1)
         edge = angle_ok & (both >= EXPLAINED) & (on2.mean(axis=1) >= 0.2) & (share1 >= 0.2)
         independent = np.abs(np.einsum("sc,sc->s", np.cross(pn[j1], pn[j2]), pn[j3])) > 0.4
-        corner = edge & independent & ((on1 | on2 | on3).mean(axis=1) >= EXPLAINED) & (on3.mean(axis=1) >= 0.15)
+        corner = (
+            edge
+            & independent
+            & ((on1 | on2 | on3).mean(axis=1) >= EXPLAINED)
+            & (on3.mean(axis=1) >= 0.15)
+        )
 
         if corner.any():
             c = np.flatnonzero(corner)
@@ -293,7 +306,9 @@ def classify_vertices(
             direction = np.cross(n1, n2)
             direction /= np.linalg.norm(direction, axis=1, keepdims=True)
             a = np.stack([n1, n2, direction], axis=1)
-            b = np.stack([-po[j1[e]], -po[j2[e]], np.einsum("sc,sc->s", direction, vertices[sel[e]])], axis=1)
+            b = np.stack(
+                [-po[j1[e]], -po[j2[e]], np.einsum("sc,sc->s", direction, vertices[sel[e]])], axis=1
+            )
             point = np.linalg.solve(a, b[..., None])[..., 0]
             ok = np.linalg.norm(point - vertices[sel[e]], axis=1) < max_move
             snapped[sel[e[ok]]] = point[ok]
@@ -303,7 +318,9 @@ def classify_vertices(
     flat = (share1 >= EXPLAINED) & facing1 & (mesh_d1 < max_move) & ~edge & ~corner
     f = sel[flat]
     jf = j1[flat]
-    snapped[f] = vertices[f] - (np.einsum("sc,sc->s", vertices[f], pn[jf]) + po[jf])[:, None] * pn[jf]
+    snapped[f] = (
+        vertices[f] - (np.einsum("sc,sc->s", vertices[f], pn[jf]) + po[jf])[:, None] * pn[jf]
+    )
     classes[f] = FLAT
 
     # Relief: on a surface's reach, facing it, but clearly off its plane
@@ -382,7 +399,10 @@ def _flip_edges(v: np.ndarray, f: np.ndarray, tol: np.ndarray) -> tuple[np.ndarr
     l1 = np.linalg.norm(n1, axis=1) + 1e-30
     l2 = np.linalg.norm(n2, axis=1) + 1e-30
     limit = 0.25 * np.minimum.reduce([tol[ea], tol[eb], tol[ec], tol[ed]])
-    off = np.maximum(np.abs(np.einsum("ij,ij->i", pd - pa, n1)) / l1, np.abs(np.einsum("ij,ij->i", pc - pb, n2)) / l2)
+    off = np.maximum(
+        np.abs(np.einsum("ij,ij->i", pd - pa, n1)) / l1,
+        np.abs(np.einsum("ij,ij->i", pc - pb, n2)) / l2,
+    )
     ok &= off <= limit
     m1 = np.cross(pd - pa, pc - pa)  # new faces (a, d, c) and (d, b, c)
     m2 = np.cross(pb - pd, pc - pd)
@@ -394,7 +414,9 @@ def _flip_edges(v: np.ndarray, f: np.ndarray, tol: np.ndarray) -> tuple[np.ndarr
     cand = np.flatnonzero(ok)
     if len(cand) == 0:
         return f, 0
-    exists = np.isin(np.minimum(ec[cand], ed[cand]).astype(np.int64) * n + np.maximum(ec[cand], ed[cand]), ks)
+    exists = np.isin(
+        np.minimum(ec[cand], ed[cand]).astype(np.int64) * n + np.maximum(ec[cand], ed[cand]), ks
+    )
     cand = cand[~exists]
     if len(cand) == 0:
         return f, 0
@@ -467,7 +489,9 @@ def simplify(
         length = np.linalg.norm(across, axis=1)
         ok = length > 1e-30
         across = across[ok] / length[ok, None]
-        bplanes = np.concatenate([across, -np.einsum("ij,ij->i", across, v[bp[ok, 0]])[:, None]], axis=1)
+        bplanes = np.concatenate(
+            [across, -np.einsum("ij,ij->i", across, v[bp[ok, 0]])[:, None]], axis=1
+        )
         bq = _quadric(bplanes, BOUNDARY_WEIGHT)
         np.add.at(q, bp[ok, 0], bq)
         np.add.at(q, bp[ok, 1], bq)
@@ -493,7 +517,9 @@ def simplify(
         qs = np.empty((len(edges), 4, 4))
         qs[strict_edge] = q[e0[strict_edge]] + q[e1[strict_edge]]
         loose = ~strict_edge
-        qs[loose] = (qa[e0[loose]] + qa[e1[loose]]) / np.maximum(area[e0[loose]] + area[e1[loose]], 1e-30)[:, None, None]
+        qs[loose] = (qa[e0[loose]] + qa[e1[loose]]) / np.maximum(
+            area[e0[loose]] + area[e1[loose]], 1e-30
+        )[:, None, None]
         # Candidate positions: the quadric optimum (when well posed and
         # near the edge), both ends and the midpoint.
         a = qs[:, :3, :3]
@@ -576,7 +602,10 @@ def simplify(
         # Link condition: the two vertices share exactly the neighbours of
         # their faces (two inside, one on a border).
         adjacency = csr_matrix(
-            (np.ones(2 * len(edges), dtype=np.int32), (np.concatenate([e0, e1]), np.concatenate([e1, e0]))),
+            (
+                np.ones(2 * len(edges), dtype=np.int32),
+                (np.concatenate([e0, e1]), np.concatenate([e1, e0])),
+            ),
             shape=(n, n),
         )
         common = np.asarray(adjacency[u].multiply(adjacency[w]).sum(axis=1)).reshape(-1)
@@ -624,7 +653,9 @@ def simplify(
             len_new = np.linalg.norm(n_new, axis=1)
             dot = np.einsum("ij,ij->i", n_old, n_new) / np.maximum(len_old * len_new, 1e-30)
             q_new = _quality(new[:, 0], new[:, 1], new[:, 2])
-            face_ok = ((dot > MIN_NORMAL_DOT) | degenerate) & ((q_new >= MIN_QUALITY) | (q_new >= q_old))
+            face_ok = ((dot > MIN_NORMAL_DOT) | degenerate) & (
+                (q_new >= MIN_QUALITY) | (q_new >= q_old)
+            )
             face_ok &= (len_new > 1e-30) | degenerate
             ok_per = fits.copy()
             np.logical_and.at(ok_per, sc, face_ok)
@@ -698,8 +729,11 @@ def clean_model(
         say("Building a full-detail surface from the dense cloud…")
         mesh = meshing.poisson_surface(
             cloud,
-            meshing.MeshSettings(face_count="High", interpolation=settings.interpolation,
-                                 limited_to_region=settings.limited_to_region),
+            meshing.MeshSettings(
+                face_count="High",
+                interpolation=settings.interpolation,
+                limited_to_region=settings.limited_to_region,
+            ),
             say,
             camera_centers,
             cancel_token,
@@ -720,7 +754,9 @@ def clean_model(
         segmentation = seg.detect_surfaces(xyz, cloud.rgb, up, say, cancel_token)
     check(cancel_token)
     planes = fit_planes(xyz, segmentation)
-    spacing = segmentation.spacing or float(np.median(np.linalg.norm(np.diff(xyz[:2000], axis=0), axis=1)))
+    spacing = segmentation.spacing or float(
+        np.median(np.linalg.norm(np.diff(xyz[:2000], axis=0), axis=1))
+    )
     if planes:
         areas = np.array([s.area for s in segmentation.surfaces if s.id in planes])
         sigmas = np.array([planes[s.id].sigma for s in segmentation.surfaces if s.id in planes])
@@ -747,8 +783,11 @@ def clean_model(
             veg = (segmentation.labels[near] == seg.VEGETATION).sum(axis=1) > NEAREST_POINTS // 2
             classes[veg] = VEGETATION
     share = {name: float((classes == i).mean()) for i, name in enumerate(CLASS_NAMES)}
-    say("Vertices: " + ", ".join(f"{k} {100 * s:.0f}%" for k, s in share.items() if s >= 0.005)
-        + f"; {patches} relief patches")
+    say(
+        "Vertices: "
+        + ", ".join(f"{k} {100 * s:.0f}%" for k, s in share.items() if s >= 0.005)
+        + f"; {patches} relief patches"
+    )
     check(cancel_token)
 
     per_vertex = np.full(len(vertices), tolerance)
@@ -762,7 +801,9 @@ def clean_model(
     )
     classes = classes[origin]
 
-    out = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(vertices), o3d.utility.Vector3iVector(faces.astype(np.int32)))
+    out = o3d.geometry.TriangleMesh(
+        o3d.utility.Vector3dVector(vertices), o3d.utility.Vector3iVector(faces.astype(np.int32))
+    )
     if colors is not None:
         out.vertex_colors = o3d.utility.Vector3dVector(colors)
     out.compute_vertex_normals()

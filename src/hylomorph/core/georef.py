@@ -104,7 +104,9 @@ def gps_fit_for_chunk(chunk, poses) -> GeoFit | None:
 
     photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
     names = dict(photo_set.files) if photo_set is not None else staged_names(chunk)
-    by_name = {name: chunk.images[image_id] for image_id, name in names.items() if image_id in chunk.images}
+    by_name = {
+        name: chunk.images[image_id] for image_id, name in names.items() if image_id in chunk.images
+    }
     centres, gps = [], []
     for pose in poses:
         image = by_name.get(pose.image_name)
@@ -119,8 +121,10 @@ def gps_fit_for_chunk(chunk, poses) -> GeoFit | None:
     # The frame of all the photos' GPS, so maps made later (DEM,
     # orthomosaic) can turn fitted ENU back into latitude/longitude.
     frame = gps_frame_for_chunk(chunk)
-    enu = frame.to_enu(gps_arr[:, 0], gps_arr[:, 1], gps_arr[:, 2]) if frame is not None else to_enu(
-        gps_arr[:, 0], gps_arr[:, 1], gps_arr[:, 2]
+    enu = (
+        frame.to_enu(gps_arr[:, 0], gps_arr[:, 1], gps_arr[:, 2])
+        if frame is not None
+        else to_enu(gps_arr[:, 0], gps_arr[:, 1], gps_arr[:, 2])
     )
     return fit_gps(np.asarray(centres, dtype=np.float64), enu)
 
@@ -200,17 +204,26 @@ def geodetic_to_utm(lat_deg: np.ndarray, lon_deg: np.ndarray, zone: int, north: 
     lat = np.radians(np.asarray(lat_deg, dtype=np.float64))
     lon = np.radians(np.asarray(lon_deg, dtype=np.float64))
     lon0 = np.radians((zone - 1) * 6 - 180 + 3)
-    t = np.sinh(np.arctanh(np.sin(lat)) - 2 * np.sqrt(n) / (1 + n) * np.arctanh(2 * np.sqrt(n) / (1 + n) * np.sin(lat)))
+    t = np.sinh(
+        np.arctanh(np.sin(lat))
+        - 2 * np.sqrt(n) / (1 + n) * np.arctanh(2 * np.sqrt(n) / (1 + n) * np.sin(lat))
+    )
     xi = np.arctan2(t, np.cos(lon - lon0))
     eta = np.arctanh(np.sin(lon - lon0) / np.sqrt(1 + t**2))
-    e = eta + sum(alpha[j] * np.cos(2 * (j + 1) * xi) * np.sinh(2 * (j + 1) * eta) for j in range(3))
-    nn = xi + sum(alpha[j] * np.sin(2 * (j + 1) * xi) * np.cosh(2 * (j + 1) * eta) for j in range(3))
+    e = eta + sum(
+        alpha[j] * np.cos(2 * (j + 1) * xi) * np.sinh(2 * (j + 1) * eta) for j in range(3)
+    )
+    nn = xi + sum(
+        alpha[j] * np.sin(2 * (j + 1) * xi) * np.cosh(2 * (j + 1) * eta) for j in range(3)
+    )
     easting = 500000.0 + k0 * big_a * e
     northing = k0 * big_a * nn + (0.0 if north else 10000000.0)
     return np.c_[easting, northing]
 
 
-def utm_to_geodetic(easting: np.ndarray, northing: np.ndarray, zone: int, north: bool) -> np.ndarray:
+def utm_to_geodetic(
+    easting: np.ndarray, northing: np.ndarray, zone: int, north: bool
+) -> np.ndarray:
     """UTM -> WGS84 (lat°, lon°): the inverse Krüger series."""
     a, f = WGS84_A, 1 / 298.257223563
     k0 = 0.9996
@@ -220,8 +233,12 @@ def utm_to_geodetic(easting: np.ndarray, northing: np.ndarray, zone: int, north:
     delta = (2 * n - 2 * n**2 / 3 - 2 * n**3, 7 * n**2 / 3 - 8 * n**3 / 5, 56 * n**3 / 15)
     xi = (np.asarray(northing, dtype=np.float64) - (0.0 if north else 10000000.0)) / (k0 * big_a)
     eta = (np.asarray(easting, dtype=np.float64) - 500000.0) / (k0 * big_a)
-    xi_p = xi - sum(beta[j] * np.sin(2 * (j + 1) * xi) * np.cosh(2 * (j + 1) * eta) for j in range(3))
-    eta_p = eta - sum(beta[j] * np.cos(2 * (j + 1) * xi) * np.sinh(2 * (j + 1) * eta) for j in range(3))
+    xi_p = xi - sum(
+        beta[j] * np.sin(2 * (j + 1) * xi) * np.cosh(2 * (j + 1) * eta) for j in range(3)
+    )
+    eta_p = eta - sum(
+        beta[j] * np.cos(2 * (j + 1) * xi) * np.sinh(2 * (j + 1) * eta) for j in range(3)
+    )
     chi = np.arcsin(np.sin(xi_p) / np.cosh(eta_p))
     lat = chi + sum(delta[j] * np.sin(2 * (j + 1) * chi) for j in range(3))
     lon0 = np.radians((zone - 1) * 6 - 180 + 3)
@@ -232,16 +249,23 @@ def utm_to_geodetic(easting: np.ndarray, northing: np.ndarray, zone: int, north:
 def geodetic_to_ecef(lat_deg: np.ndarray, lon_deg: np.ndarray, h: np.ndarray) -> np.ndarray:
     lat, lon = np.radians(lat_deg), np.radians(lon_deg)
     n = WGS84_A / np.sqrt(1 - WGS84_E2 * np.sin(lat) ** 2)
-    return np.c_[(n + h) * np.cos(lat) * np.cos(lon), (n + h) * np.cos(lat) * np.sin(lon),
-                 (n * (1 - WGS84_E2) + h) * np.sin(lat)]
+    return np.c_[
+        (n + h) * np.cos(lat) * np.cos(lon),
+        (n + h) * np.cos(lat) * np.sin(lon),
+        (n * (1 - WGS84_E2) + h) * np.sin(lat),
+    ]
 
 
 def enu_axes(lat_deg: float, lon_deg: float) -> np.ndarray:
     """Rows east, north, up (ECEF directions) at a place."""
     lat, lon = np.radians(lat_deg), np.radians(lon_deg)
-    return np.array([[-np.sin(lon), np.cos(lon), 0.0],
-                     [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)],
-                     [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]])
+    return np.array(
+        [
+            [-np.sin(lon), np.cos(lon), 0.0],
+            [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)],
+            [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)],
+        ]
+    )
 
 
 def gps_frame_for_chunk(chunk) -> GeoFrame | None:

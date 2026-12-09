@@ -121,7 +121,9 @@ def _windows_initial_dir() -> str:
     return ""
 
 
-def _windows_pick_files(title: str, label: str, patterns: tuple[str, ...], multiple: bool) -> list[Path] | None:
+def _windows_pick_files(
+    title: str, label: str, patterns: tuple[str, ...], multiple: bool
+) -> list[Path] | None:
     joined = ";".join(patterns)
     initial = _windows_initial_dir()
     script = (
@@ -161,13 +163,17 @@ def _windows_pick_folder(title: str) -> list[Path] | None:
 def _windows_user_profile() -> Path | None:
     exe = shutil.which("cmd.exe") or str(Path(drive_mount_root(), "c/Windows/System32/cmd.exe"))
     try:
-        out = subprocess.run(
-            [exe, "/d", "/c", "echo %USERPROFILE%"],
-            capture_output=True,
-            timeout=5,
-            cwd=str(Path(drive_mount_root(), "c")),
-            check=False,
-        ).stdout.decode("utf-8", "replace").strip()
+        out = (
+            subprocess.run(
+                [exe, "/d", "/c", "echo %USERPROFILE%"],
+                capture_output=True,
+                timeout=5,
+                cwd=str(Path(drive_mount_root(), "c")),
+                check=False,
+            )
+            .stdout.decode("utf-8", "replace")
+            .strip()
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     if not out or "%" in out:
@@ -185,22 +191,36 @@ def _windows_sidebar_urls() -> list[QUrl]:
                 urls.append(QUrl.fromLocalFile(str(profile / sub)))
     root = Path(drive_mount_root())
     if root.is_dir():
-        urls += [QUrl.fromLocalFile(str(d)) for d in sorted(root.iterdir()) if len(d.name) == 1 and d.is_dir()]
+        urls += [
+            QUrl.fromLocalFile(str(d))
+            for d in sorted(root.iterdir())
+            if len(d.name) == 1 and d.is_dir()
+        ]
     return urls
 
 
 # ----------------------------------------------------------------- Qt
 
 
-def _qt_dialog(parent: QWidget | None, title: str, folder: bool, label: str = "Images",
-               patterns: tuple[str, ...] | None = None, multiple: bool = True) -> list[Path] | None:
+def _qt_dialog(
+    parent: QWidget | None,
+    title: str,
+    folder: bool,
+    label: str = "Images",
+    patterns: tuple[str, ...] | None = None,
+    multiple: bool = True,
+) -> list[Path] | None:
     dialog = QFileDialog(parent, title, _last_dir())
     if folder:
         dialog.setFileMode(QFileDialog.FileMode.Directory)
         dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
     else:
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFiles if multiple else QFileDialog.FileMode.ExistingFile)
-        dialog.setNameFilters([f"{label} ({' '.join(patterns or IMAGE_PATTERNS)})", "All files (*)"])
+        dialog.setFileMode(
+            QFileDialog.FileMode.ExistingFiles if multiple else QFileDialog.FileMode.ExistingFile
+        )
+        dialog.setNameFilters(
+            [f"{label} ({' '.join(patterns or IMAGE_PATTERNS)})", "All files (*)"]
+        )
     if is_wsl():
         # The Qt-drawn dialog (not the platform one) is the only kind that
         # takes custom sidebar entries; put the Windows folders there.
@@ -218,18 +238,27 @@ def pick_photos(parent: QWidget | None, title: str = "Add Photos") -> list[Path]
     """Ask for photo (or video) files; [] if cancelled."""
     paths = _windows_pick_photos(title) if _powershell() else None
     if paths is None:
-        paths = _qt_dialog(parent, title, folder=False, label="Photos and videos",
-                           patterns=PHOTO_AND_VIDEO_PATTERNS)
+        paths = _qt_dialog(
+            parent,
+            title,
+            folder=False,
+            label="Photos and videos",
+            patterns=PHOTO_AND_VIDEO_PATTERNS,
+        )
     if paths:
         _remember_dir(paths[0].parent)
     return paths or []
 
 
-def pick_file(parent: QWidget | None, title: str, label: str, patterns: tuple[str, ...]) -> Path | None:
+def pick_file(
+    parent: QWidget | None, title: str, label: str, patterns: tuple[str, ...]
+) -> Path | None:
     """Ask for one file of the given kind ("*.csv", …); None if cancelled."""
     paths = _windows_pick_files(title, label, patterns, False) if _powershell() else None
     if paths is None:
-        paths = _qt_dialog(parent, title, folder=False, label=label, patterns=patterns, multiple=False)
+        paths = _qt_dialog(
+            parent, title, folder=False, label=label, patterns=patterns, multiple=False
+        )
     if not paths:
         return None
     _remember_dir(paths[0].parent)

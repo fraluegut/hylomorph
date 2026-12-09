@@ -56,7 +56,10 @@ def top_candidates(scores: np.ndarray, k: int = TOP_CANDIDATES) -> tuple[np.ndar
 
 
 def choose_photos(
-    candidates: np.ndarray, cand_scores: np.ndarray, neighbours: np.ndarray, penalty: float = SEAM_PENALTY
+    candidates: np.ndarray,
+    cand_scores: np.ndarray,
+    neighbours: np.ndarray,
+    penalty: float = SEAM_PENALTY,
 ) -> np.ndarray:
     """Per-face photo label minimising quality loss + seam penalty (ICM)."""
     m = candidates.shape[0]
@@ -138,7 +141,9 @@ def global_gains(
     # Pair every usable candidate with the face's chosen photo.
     chosen_col = np.argmax(candidates == labels[:, None], axis=1)
     has_chosen = (labels >= 0) & usable[np.arange(m), chosen_col]
-    pair_f, pair_c = np.nonzero(usable & has_chosen[:, None] & (candidates != labels[:, None]) & (candidates >= 0))
+    pair_f, pair_c = np.nonzero(
+        usable & has_chosen[:, None] & (candidates != labels[:, None]) & (candidates >= 0)
+    )
     if len(pair_f) == 0:
         return np.ones((n_views, 3))
     a = labels[pair_f]
@@ -163,7 +168,9 @@ def global_gains(
     gains -= np.median(gains[np.unique(labels[labels >= 0])], axis=0)  # keep overall brightness
     if report is not None:
         spread = np.exp(np.percentile(gains.mean(axis=1), [5, 95]))
-        report(f"Colour adjustment: photo brightness evened out (gains {spread[0]:.2f}–{spread[1]:.2f}×)")
+        report(
+            f"Colour adjustment: photo brightness evened out (gains {spread[0]:.2f}–{spread[1]:.2f}×)"
+        )
     return np.exp(np.clip(gains, -1.0, 1.0))
 
 
@@ -218,7 +225,11 @@ def seam_corrections(
     if n_seam == 0:
         return pair_vertex, pair_label, np.zeros((n, 3))
     w = LOCAL_SMOOTHNESS
-    rows = np.r_[np.repeat(np.arange(n_seam), 2), n_seam + np.repeat(np.arange(n_edge), 2), n_seam + n_edge + np.arange(n)]
+    rows = np.r_[
+        np.repeat(np.arange(n_seam), 2),
+        n_seam + np.repeat(np.arange(n_edge), 2),
+        n_seam + n_edge + np.arange(n),
+    ]
     cols = np.r_[np.c_[s1, s2].ravel(), edges.ravel(), np.arange(n)]
     vals = np.r_[np.tile([1.0, -1.0], n_seam), np.tile([w, -w], n_edge), np.full(n, 1e-3)]
     matrix = coo_matrix((vals, (rows, cols)), shape=(n_seam + n_edge + n, n)).tocsr()
@@ -229,7 +240,9 @@ def seam_corrections(
     return pair_vertex, pair_label, corrections
 
 
-def correction_image(points: np.ndarray, values: np.ndarray, width: int, height: int, step: int = 6) -> np.ndarray:
+def correction_image(
+    points: np.ndarray, values: np.ndarray, width: int, height: int, step: int = 6
+) -> np.ndarray:
     """Interpolate corrections known at pixel `points` over a (height,
     width) image: linear inside their hull, nearest outside; computed on a
     coarse grid and scaled up (the field is smooth)."""
@@ -252,5 +265,7 @@ def correction_image(points: np.ndarray, values: np.ndarray, width: int, height:
     coarse = coarse.reshape(gh, gw, -1).astype(np.float32)
     fine = zoom(coarse, (height / gh, width / gw, 1), order=1)[:height, :width]
     if fine.shape[:2] != (height, width):  # rounding: pad with the edge
-        fine = np.pad(fine, ((0, height - fine.shape[0]), (0, width - fine.shape[1]), (0, 0)), mode="edge")
+        fine = np.pad(
+            fine, ((0, height - fine.shape[0]), (0, width - fine.shape[1]), (0, 0)), mode="edge"
+        )
     return fine

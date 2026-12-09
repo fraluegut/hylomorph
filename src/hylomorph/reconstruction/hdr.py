@@ -67,11 +67,21 @@ def group_brackets(shots: list[Shot]) -> list[list[Shot]]:
     groups: list[list[Shot]] = []
     for shot in ordered:
         current = groups[-1] if groups else None
-        if (current is not None and shot.exposure is not None and len(current) < MAX_BRACKET
-                and all(s.exposure is not None and abs(s.exposure - shot.exposure) > 1e-9 * max(s.exposure, 1e-9)
-                        for s in current)
-                and (shot.taken is None or current[-1].taken is None
-                     or abs((shot.taken - current[-1].taken).total_seconds()) <= MAX_GAP_S)):
+        if (
+            current is not None
+            and shot.exposure is not None
+            and len(current) < MAX_BRACKET
+            and all(
+                s.exposure is not None
+                and abs(s.exposure - shot.exposure) > 1e-9 * max(s.exposure, 1e-9)
+                for s in current
+            )
+            and (
+                shot.taken is None
+                or current[-1].taken is None
+                or abs((shot.taken - current[-1].taken).total_seconds()) <= MAX_GAP_S
+            )
+        ):
             current.append(shot)
         else:
             groups.append([shot])
@@ -113,10 +123,14 @@ def merge_brackets(
     groups = group_brackets(shots)
     brackets = [g for g in groups if len(g) > 1]
     if not brackets:
-        raise ValueError("No exposure brackets found: consecutive photos with different exposure times")
+        raise ValueError(
+            "No exposure brackets found: consecutive photos with different exposure times"
+        )
     sizes = sorted({len(g) for g in brackets})
-    say(f"{len(brackets)} bracket(s) of {'/'.join(map(str, sizes))} exposures, "
-        f"{len(groups) - len(brackets)} single photo(s).")
+    say(
+        f"{len(brackets)} bracket(s) of {'/'.join(map(str, sizes))} exposures, "
+        f"{len(groups) - len(brackets)} single photo(s)."
+    )
     out: list[Path] = []
     for k, group in enumerate(groups, start=1):
         check(cancel_token)
@@ -125,7 +139,9 @@ def merge_brackets(
             output_dir.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(group[0].path, target)
         else:
-            target = fuse([s.path for s in group], output_dir / f"{group[len(group) // 2].path.stem}_hdr.jpg")
+            target = fuse(
+                [s.path for s in group], output_dir / f"{group[len(group) // 2].path.stem}_hdr.jpg"
+            )
         out.append(target)
         say(f"Merging exposures: {k}/{len(groups)}…")
     return out

@@ -173,11 +173,15 @@ def zone_map(
         arch_share = np.bincount(point_zone, weights=is_arch, minlength=m) / count
         floor_share = np.bincount(point_zone, weights=is_floor, minlength=m) / count
         arch = arch_share >= ARCHITECTURE_SHARE
-        walls = arch & (np.bincount(point_zone, weights=classes == sc.CLASS_INDEX["wall"], minlength=m) > 0)
+        walls = arch & (
+            np.bincount(point_zone, weights=classes == sc.CLASS_INDEX["wall"], minlength=m) > 0
+        )
         if walls.any():
             from scipy.spatial import cKDTree
 
-            near, _ = cKDTree(centre[walls, :2]).query(centre[:, :2], k=1, distance_upper_bound=FLOOR_REACH * size)
+            near, _ = cKDTree(centre[walls, :2]).query(
+                centre[:, :2], k=1, distance_upper_bound=FLOOR_REACH * size
+            )
             arch |= np.isfinite(near) & (arch_share + floor_share >= ARCHITECTURE_SHARE)
 
     state = np.full(m, STATE_INDEX["good"], np.int8)
@@ -190,8 +194,21 @@ def zone_map(
     state[~arch | (count < MIN_POINTS)] = STATE_INDEX["ignored"]
     gain_error = np.where(np.isfinite(error), np.maximum(error - refined_error, 0.0), 0.0)
     priority = np.where(state == STATE_INDEX["refine"], gain_error * area, 0.0)
-    return ZoneMap(point_zone, centre, float(size), count, area, error, refined_error, spacing, views, angle,
-                   state, priority, float(target))
+    return ZoneMap(
+        point_zone,
+        centre,
+        float(size),
+        count,
+        area,
+        error,
+        refined_error,
+        spacing,
+        views,
+        angle,
+        state,
+        priority,
+        float(target),
+    )
 
 
 def default_target(zmap_error: np.ndarray, metres_per_unit: float | None) -> float:
@@ -203,9 +220,17 @@ def default_target(zmap_error: np.ndarray, metres_per_unit: float | None) -> flo
     return float(2 * np.median(finite)) if len(finite) else 1.0
 
 
-def for_cloud(xyz: np.ndarray, normals: np.ndarray | None, rgb: np.ndarray | None, pmap: PrecisionMap,
-              metres: bool, target: float | None = None, gain: float = 1.0,
-              labels: np.ndarray | None = None, size: float | None = None) -> ZoneMap:
+def for_cloud(
+    xyz: np.ndarray,
+    normals: np.ndarray | None,
+    rgb: np.ndarray | None,
+    pmap: PrecisionMap,
+    metres: bool,
+    target: float | None = None,
+    gain: float = 1.0,
+    labels: np.ndarray | None = None,
+    size: float | None = None,
+) -> ZoneMap:
     """The zone map of a cloud in the map frame (`xyz`, `normals` already
     transformed; `pmap` lengths in the same units): classes from the
     shape, replaced by `labels` (element per point, -1 unknown) where

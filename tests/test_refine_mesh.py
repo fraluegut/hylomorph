@@ -60,11 +60,19 @@ def test_refine_pulls_the_model_onto_the_photographed_surface(tmp_path: Path):
         for j in range(grid - 1):
             a = i * grid + j
             tris += [[a, a + 1, a + grid], [a + 1, a + grid + 1, a + grid]]
-    mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(verts), o3d.utility.Vector3iVector(np.array(tris)))
+    mesh = o3d.geometry.TriangleMesh(
+        o3d.utility.Vector3dVector(verts), o3d.utility.Vector3iVector(np.array(tris))
+    )
     path = tmp_path / "m.ply"
     o3d.io.write_triangle_mesh(str(path), mesh)
-    result = RM.refine(path, tmp_path, tmp_path, tmp_path / "r.ply", RM.RefineSettings(rounds=3, search=2.0),
-                       views=views)
+    result = RM.refine(
+        path,
+        tmp_path,
+        tmp_path,
+        tmp_path / "r.ply",
+        RM.RefineSettings(rounds=3, search=2.0),
+        views=views,
+    )
     out = np.asarray(o3d.io.read_triangle_mesh(str(tmp_path / "r.ply")).vertices)
     inner = np.abs(out[:, :2]).max(axis=1) < 0.6
     assert np.median(np.abs(out[inner, 2])) < 0.008  # was 0.03

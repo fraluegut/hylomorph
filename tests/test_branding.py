@@ -22,4 +22,7 @@ def test_icon_and_logo_render(qtbot):
     pixmap = branding.logo_pixmap(300, dark=True)
     assert pixmap.width() == 300 and 60 < pixmap.height() < 90
     image = pixmap.toImage()
-    assert not image.isNull() and max(image.pixelColor(x, image.height() // 2).alpha() for x in range(0, 300, 5)) == 255
+    assert (
+        not image.isNull()
+        and max(image.pixelColor(x, image.height() // 2).alpha() for x in range(0, 300, 5)) == 255
+    )

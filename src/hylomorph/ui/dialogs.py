@@ -91,12 +91,19 @@ def format_bytes(count: float) -> str:
 
 @functools.cache
 def gpu_name() -> str | None:
-    exe = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi" if shutil.os.path.exists("/usr/lib/wsl/lib/nvidia-smi") else None)
+    exe = shutil.which("nvidia-smi") or (
+        "/usr/lib/wsl/lib/nvidia-smi"
+        if shutil.os.path.exists("/usr/lib/wsl/lib/nvidia-smi")
+        else None
+    )
     if exe is None:
         return None
     try:
         out = subprocess.run(
-            [exe, "--query-gpu=name", "--format=csv,noheader"], capture_output=True, timeout=5, check=False
+            [exe, "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            timeout=5,
+            check=False,
         ).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return None
@@ -114,7 +121,9 @@ class PhotoInfo:
 
 
 def photo_info(chunk: Chunk, photo_set_id: str) -> PhotoInfo:
-    sizes = Counter((img.width, img.height) for img in chunk.images.values() if img.width and img.height)
+    sizes = Counter(
+        (img.width, img.height) for img in chunk.images.values() if img.width and img.height
+    )
     width, height = sizes.most_common(1)[0][0] if sizes else (0, 0)
     photo_set = chunk.photo_sets.get(photo_set_id)
     if photo_set is not None and photo_set.max_size > 0 and max(width, height) > photo_set.max_size:
@@ -199,8 +208,16 @@ class DenseCloudDialog(QDialog):
 
         # -- quality table
         per_unit, calibrated = seconds_per_unit()
-        headers = ["Quality", "Works at", "Neighbour photos", "Iterations", "Geometric refinement",
-                   "Estimated time", "", "Description"]
+        headers = [
+            "Quality",
+            "Works at",
+            "Neighbour photos",
+            "Iterations",
+            "Geometric refinement",
+            "Estimated time",
+            "",
+            "Description",
+        ]
         presets = list(mvs.QUALITY_PRESETS.values())
         table = _table(headers, len(presets), self)
         for row, preset in enumerate(presets):
@@ -209,8 +226,16 @@ class DenseCloudDialog(QDialog):
                 preset, info.aligned, info.width, info.height, per_unit
             )
             seconds = self.model_seconds[preset.name] * stage_factor("dense")
-            works_at = "original" if preset.max_image_size < 0 else f"{min(preset.max_image_size, max(info.width, info.height))} px"
-            table.setItem(row, 0, _item(preset.name + ("  (recommended)" if recommended else ""), bold=recommended))
+            works_at = (
+                "original"
+                if preset.max_image_size < 0
+                else f"{min(preset.max_image_size, max(info.width, info.height))} px"
+            )
+            table.setItem(
+                row,
+                0,
+                _item(preset.name + ("  (recommended)" if recommended else ""), bold=recommended),
+            )
             table.setItem(row, 1, _item(works_at, align_right=True))
             table.setItem(row, 2, _item(str(preset.neighbours), align_right=True))
             table.setItem(row, 3, _item(str(preset.iterations), align_right=True))
@@ -228,8 +253,11 @@ class DenseCloudDialog(QDialog):
         layout.addWidget(
             QLabel(
                 "<small>Times are estimates "
-                + ("calibrated on this PC from your last runs." if calibrated
-                   else "from a measured RTX 4080 run; they are recalibrated after each dense cloud you build.")
+                + (
+                    "calibrated on this PC from your last runs."
+                    if calibrated
+                    else "from a measured RTX 4080 run; they are recalibrated after each dense cloud you build."
+                )
                 + " Results are kept: building again at another quality never overwrites this one "
                 "(Edit &gt; Undo goes back).</small>"
             )
@@ -244,7 +272,8 @@ class DenseCloudDialog(QDialog):
             "Closes the holes that are surrounded by measured points, from a smooth surface through them, "
             "coloured from the photos; open edges and what the photos see through are left alone. "
             "Adds surface that was not measured: the added points are also saved apart (filled.ply). "
-            "A few minutes more.")
+            "A few minutes more."
+        )
         extras_layout.addWidget(self._fill_box)
         self._highlights_box = QCheckBox("Remove reflections from the photos", extras)
         self._highlights_box.setToolTip(
@@ -253,7 +282,8 @@ class DenseCloudDialog(QDialog):
             "finds the surface; each photo is then compared with the others that see the same spot, and what "
             "it shows clearly brighter is taken out. Dense stereo and the texture then use the cleaned photos "
             "(kept in the dense folder, under highlights, with masks of what was taken). Mirror-like objects "
-            "that shine from every side, such as a chrome knob, stay. A few minutes more.")
+            "that shine from every side, such as a chrome knob, stay. A few minutes more."
+        )
         extras_layout.addWidget(self._highlights_box)
         layout.addWidget(extras)
 
@@ -287,7 +317,9 @@ class DenseCloudDialog(QDialog):
             self._suggestion.setText("Could not read the photos to estimate a reduced copy.")
             return
         if same > 0.85 * info.bytes and small > 0.85 * info.bytes:
-            self._suggestion.setText("The photos are already compact; a reduced copy would save little.")
+            self._suggestion.setText(
+                "The photos are already compact; a reduced copy would save little."
+            )
             return
         self._suggestion.setText(
             f"Your photos take <b>{format_bytes(info.bytes)}</b>. Saved again as JPEG 95 at the same resolution "
@@ -351,7 +383,9 @@ class PhotoCopiesDialog(QDialog):
         headers = ["Photos", "Size on disk", "Saving", "Same result for", "", ""]
         self._table = table = _table(headers, rows, self)
 
-        def add_row(row: int, name: str, size_text: str, saving: str, same: str, bold: bool = False) -> None:
+        def add_row(
+            row: int, name: str, size_text: str, saving: str, same: str, bold: bool = False
+        ) -> None:
             table.setItem(row, 0, _item(name, bold=bold))
             table.setItem(row, 1, _item(size_text, align_right=True))
             table.setItem(row, 2, _item(saving, align_right=True))
@@ -369,16 +403,29 @@ class PhotoCopiesDialog(QDialog):
 
         for row, photo_set in enumerate(existing, start=1):
             saving = f"{100 * (1 - photo_set.total_bytes / original):.0f}%" if original else "—"
-            add_row(row, f"Copy: {photo_set.label}", format_bytes(photo_set.total_bytes), saving,
-                    _SAME_RESULT.get(photo_set.max_size, ""))
+            add_row(
+                row,
+                f"Copy: {photo_set.label}",
+                format_bytes(photo_set.total_bytes),
+                saving,
+                _SAME_RESULT.get(photo_set.max_size, ""),
+            )
             use_button(row, photo_set.id)
             delete = QPushButton("Delete copy", table)
-            delete.clicked.connect(lambda checked=False, sid=photo_set.id: self._finish("delete", sid))
+            delete.clicked.connect(
+                lambda checked=False, sid=photo_set.id: self._finish("delete", sid)
+            )
             table.setCellWidget(row, 5, delete)
 
         self._pending: list[tuple[int, int]] = []
         for row, size in enumerate(candidates, start=1 + len(existing)):
-            add_row(row, f"New copy: {photo_sets.set_label(size)}", "estimating…", "", _SAME_RESULT.get(size, ""))
+            add_row(
+                row,
+                f"New copy: {photo_sets.set_label(size)}",
+                "estimating…",
+                "",
+                _SAME_RESULT.get(size, ""),
+            )
             create = QPushButton("Create", table)
             create.clicked.connect(lambda checked=False, s=size: self._finish("create", s))
             table.setCellWidget(row, 4, create)
@@ -408,7 +455,9 @@ class PhotoCopiesDialog(QDialog):
         if estimate is not None:
             self._table.setItem(row, 1, _item(f"~{format_bytes(estimate)}", align_right=True))
             if original:
-                self._table.setItem(row, 2, _item(f"~{100 * (1 - estimate / original):.0f}%", align_right=True))
+                self._table.setItem(
+                    row, 2, _item(f"~{100 * (1 - estimate / original):.0f}%", align_right=True)
+                )
         QTimer.singleShot(10, self._estimate_next)
 
     def _finish(self, kind: str, value: object) -> None:

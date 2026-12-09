@@ -165,7 +165,9 @@ class MainWindow(
         #: (PBR folder, normal-map atlas, {material name: (layer, repeats per unit)})
         self._detail: tuple[str | None, np.ndarray | None, dict] = (None, None, {})
         self._mat_paths: tuple[str | None, str | None] = (None, None)
-        self._mat_point_site: tuple[int, np.ndarray] | None = None  # (id(cloud), site of each point)
+        self._mat_point_site: tuple[int, np.ndarray] | None = (
+            None  # (id(cloud), site of each point)
+        )
         self._mat_tree = None
         self._mat_stroke = False
         self._mat_target: tuple | None = None
@@ -258,8 +260,13 @@ class MainWindow(
         self.resources_panel = ResourcesPanel()
         self.resources_panel.project_source = lambda: (
             self.project.processing_dir if self.project else None,
-            [img.path for chunk in self.project.manifest.chunks.values() for img in chunk.images.values()]
-            if self.project else [],
+            [
+                img.path
+                for chunk in self.project.manifest.chunks.values()
+                for img in chunk.images.values()
+            ]
+            if self.project
+            else [],
             referenced_paths(self.project.manifest) if self.project else [],
         )
         self.resources_panel.memory_source = self._memory_items
@@ -271,8 +278,13 @@ class MainWindow(
         properties_dock.raise_()
 
         self.bottom_tabs = QTabWidget()
-        self.graph_editor = GraphEditor(None, processing_graph.Graph(), self._graph_state, self._run_graph_jobs,
-                                        get_log=self._node_log)
+        self.graph_editor = GraphEditor(
+            None,
+            processing_graph.Graph(),
+            self._graph_state,
+            self._run_graph_jobs,
+            get_log=self._node_log,
+        )
         self.graph_editor.changed.connect(self._graph_changed)
         self.graph_editor.show_requested.connect(self._set_display_mode)
         self.graph_editor.display_source = lambda: self.viewport.display_mode
@@ -382,7 +394,11 @@ class MainWindow(
             return
         selected = list(self.photos_panel.selected_ids())
         if add:
-            selected = [i for i in selected if i != image_id] if image_id in selected else [*selected, image_id]
+            selected = (
+                [i for i in selected if i != image_id]
+                if image_id in selected
+                else [*selected, image_id]
+            )
         else:
             selected = [image_id]
         self.bottom_tabs.setCurrentWidget(self.photos_panel)
@@ -425,13 +441,21 @@ class MainWindow(
                 if image is not None and image.width:
                     widths[name] = image.width
             try:
-                stats = photo_stats.photo_stats(chunk.sparse_model_dir, widths, chunk.metres_per_unit)
+                stats = photo_stats.photo_stats(
+                    chunk.sparse_model_dir, widths, chunk.metres_per_unit
+                )
             except Exception as exc:  # noqa: BLE001 — a broken model must not break the panel
                 logger.warning("Photo stats: %s", exc)
                 stats = {}
             try:
-                cache.write_text(json.dumps({"metres_per_unit": chunk.metres_per_unit,
-                                             "photos": {k: asdict(v) for k, v in stats.items()}}))
+                cache.write_text(
+                    json.dumps(
+                        {
+                            "metres_per_unit": chunk.metres_per_unit,
+                            "photos": {k: asdict(v) for k, v in stats.items()},
+                        }
+                    )
+                )
             except OSError:
                 pass
             self.statusBar().clearMessage()
@@ -457,8 +481,12 @@ class MainWindow(
         i18n.save_language(code)
         box = QMessageBox(self)
         box.setWindowTitle(i18n.tr("Language"))
-        box.setText(i18n.catalog(code).get("The new language is used from the next start of Hylomorph.",
-                                          "The new language is used from the next start of Hylomorph."))
+        box.setText(
+            i18n.catalog(code).get(
+                "The new language is used from the next start of Hylomorph.",
+                "The new language is used from the next start of Hylomorph.",
+            )
+        )
         restart = box.addButton(i18n.tr("Restart Now"), QMessageBox.ButtonRole.AcceptRole)
         box.addButton(i18n.tr("Later"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
@@ -466,7 +494,9 @@ class MainWindow(
             from hylomorph import updates
 
             launcher = updates.launcher_path()
-            program, args = (str(launcher), []) if launcher else (sys.executable, ["-m", "hylomorph.cli.main"])
+            program, args = (
+                (str(launcher), []) if launcher else (sys.executable, ["-m", "hylomorph.cli.main"])
+            )
             QProcess.startDetached(program, args)
             QApplication.quit()
 
@@ -483,8 +513,13 @@ class MainWindow(
         for panel in (self.materials_panel, self.quality_panel, self.precision_panel):
             for label in panel.findChildren(QLabel):
                 if "color:" in label.styleSheet() and "padding" in label.styleSheet():
-                    label.setStyleSheet(re.sub(r"color: #[0-9A-Fa-f]{6}", f"color: {theme.COLORS['text_secondary']}",
-                                               label.styleSheet()))
+                    label.setStyleSheet(
+                        re.sub(
+                            r"color: #[0-9A-Fa-f]{6}",
+                            f"color: {theme.COLORS['text_secondary']}",
+                            label.styleSheet(),
+                        )
+                    )
 
     def _show_image_properties(self, image_id: str) -> None:
         chunk = self.project.active_chunk if self.project else None
@@ -497,7 +532,9 @@ class MainWindow(
     # -- actions ----------------------------------------------------------
 
     def _build_actions(self) -> None:
-        def make(text, slot=None, icon_name=None, shortcut=None, tip=None, checkable=False, enabled=True):
+        def make(
+            text, slot=None, icon_name=None, shortcut=None, tip=None, checkable=False, enabled=True
+        ):
             action = QAction(text, self)
             if icon_name:
                 action.setIcon(icon(icon_name))
@@ -514,10 +551,18 @@ class MainWindow(
             return action
 
         # File
-        self.act_new = make("New Project", self._new_project, "new_project", QKeySequence.StandardKey.New)
-        self.act_open = make("Open Project…", self._open_project, "open_project", QKeySequence.StandardKey.Open)
-        self.act_save = make("Save Project", self._save_project, "save_project", QKeySequence.StandardKey.Save)
-        self.act_save_as = make("Save Project As…", self._save_project_as, shortcut=QKeySequence.StandardKey.SaveAs)
+        self.act_new = make(
+            "New Project", self._new_project, "new_project", QKeySequence.StandardKey.New
+        )
+        self.act_open = make(
+            "Open Project…", self._open_project, "open_project", QKeySequence.StandardKey.Open
+        )
+        self.act_save = make(
+            "Save Project", self._save_project, "save_project", QKeySequence.StandardKey.Save
+        )
+        self.act_save_as = make(
+            "Save Project As…", self._save_project_as, shortcut=QKeySequence.StandardKey.SaveAs
+        )
         self.act_exit = make("Exit", self.close, shortcut=QKeySequence.StandardKey.Quit)
 
         # Workflow (Metashape order and naming; unbuilt stages visible but disabled — never faked)
@@ -525,158 +570,316 @@ class MainWindow(
         self.act_add_folder = make("Add Folder…", self._import_folder, "add_folder")
         self.act_align = make("Align Photos…", self._align_photos, "align_photos")
         self.act_extend_alignment = make(
-            "Add Photos to Alignment…", self._extend_alignment,
+            "Add Photos to Alignment…",
+            self._extend_alignment,
             tip="Align only the photos added since the last alignment, into it: the cameras already aligned "
-                "stay where they are, so the region, scale and markers stay valid")
+            "stay where they are, so the region, scale and markers stay valid",
+        )
         self.act_enhance = make(
-            "Enhance Photos (AI)…", self._enhance_photos,
+            "Enhance Photos (AI)…",
+            self._enhance_photos,
             tip="A new set of the photos with exposure evened out, noise removed, or (for the texture only) "
-                "deblurred and upscaled; checked against the alignment")
+            "deblurred and upscaled; checked against the alignment",
+        )
         self.act_compare_enhancements = make(
-            "Compare Enhancements…", self._compare_enhancements,
+            "Compare Enhancements…",
+            self._compare_enhancements,
             tip="Reconstruct the photos once per enhancement with the same settings and compare cameras aligned, "
-                "reprojection error, points and distances to the control or a reference")
+            "reprojection error, points and distances to the control or a reference",
+        )
         self.act_build_dense = make("Build Dense Cloud…", self._build_dense_cloud, "point_cloud")
         self.act_build_mesh = make("Build Model…", self._build_mesh, "build_model")
         self.act_build_texture = make("Build Texture…", self._build_texture, "build_texture")
         self.act_build_splats = make(
-            "Build Gaussian Splats…", self._build_splats,
+            "Build Gaussian Splats…",
+            self._build_splats,
             tip="3D Gaussian Splatting on the GPU: a photographic view of the scene to look at and fly through "
-                "(not a surface: measure on the dense cloud or the model)")
-        self.act_export_splats = make("Export Gaussian Splats…", self._export_splats,
-                                      tip="The splats as .ply (SuperSplat, Postshot, Blender…) or .splat (web viewers)")
-        self.act_clean_model = make("Clean Model…", self._clean_model, "clean_model",
-                                    tip="A light model: flat walls, ground and roofs become a few flat "
-                                        "triangles with sharp edges; relief keeps its detail")
-        self.act_build_dem = make("Build DEM…", self._build_dem, tip="Digital elevation model: the height of "
-                                  "ground, roofs and trees on a grid seen from above (GeoTIFF)")
-        self.act_build_ortho = make("Build Orthomosaic…", self._build_orthomosaic,
-                                    tip="An image of the site from the photos with no perspective, true to "
-                                        "scale: from above (a map) or from any side or the current view")
-        self.act_floor_plan = make("Sections…", self._show_sections,
-                                   tip="Plans and sections: a cutting plane moved through the model, the cut "
-                                       "drawn live (walls, doors, windows when recognised); export SVG / DXF")
+            "(not a surface: measure on the dense cloud or the model)",
+        )
+        self.act_export_splats = make(
+            "Export Gaussian Splats…",
+            self._export_splats,
+            tip="The splats as .ply (SuperSplat, Postshot, Blender…) or .splat (web viewers)",
+        )
+        self.act_clean_model = make(
+            "Clean Model…",
+            self._clean_model,
+            "clean_model",
+            tip="A light model: flat walls, ground and roofs become a few flat "
+            "triangles with sharp edges; relief keeps its detail",
+        )
+        self.act_build_dem = make(
+            "Build DEM…",
+            self._build_dem,
+            tip="Digital elevation model: the height of "
+            "ground, roofs and trees on a grid seen from above (GeoTIFF)",
+        )
+        self.act_build_ortho = make(
+            "Build Orthomosaic…",
+            self._build_orthomosaic,
+            tip="An image of the site from the photos with no perspective, true to "
+            "scale: from above (a map) or from any side or the current view",
+        )
+        self.act_floor_plan = make(
+            "Sections…",
+            self._show_sections,
+            tip="Plans and sections: a cutting plane moved through the model, the cut "
+            "drawn live (walls, doors, windows when recognised); export SVG / DXF",
+        )
         self.act_technical_drawing = make(
-            "Technical Drawing…", lambda: self._technical_drawing(),
+            "Technical Drawing…",
+            lambda: self._technical_drawing(),
             tip="An elevation drawn as by hand from an orthomosaic seen from a side: outline, steps and creases "
-                "of the model, and the shadows of the 45° light that explain its relief")
+            "of the model, and the shadows of the 45° light that explain its relief",
+        )
         self.act_drawing_studio = make(
-            "Drawing Studio…", self._drawing_studio,
+            "Drawing Studio…",
+            self._drawing_studio,
             tip="The model drawn as an elevation or in perspective: outline, structure, ornament and surface "
-                "lines, shadows of a light you move, the parts recognised (columns, mouldings, signs…), each "
-                "shown, faded or hidden; PNG, SVG and DXF")
-        self.act_orthomosaics = make("Orthomosaics…", self._show_orthomosaics,
-                                     tip="The chunk's orthomosaics: open, export, rename, delete")
-        self.act_graph = make("Processing Graph…", self._show_graph, shortcut="Ctrl+G",
-                              tip="The processing as linked nodes (as in Meshroom): engines and settings per "
-                                  "stage, what is done or outdated, compute what is needed")
-        self.act_export_flow = make("Export Processing Report…", self._export_flow,
-                                    tip="The photos (with fingerprints) and every step with its settings, "
-                                        "engine and results: a flow file anyone can replay, and an HTML report")
-        self.act_replay_flow = make("Replay Processing Flow…", self._replay_flow,
-                                    tip="Run a recorded flow again on the same original photos")
-        self.act_compare_flows = make("Compare Flows…", self._compare_flows,
-                                      tip="Two flows side by side: settings that differ and results")
-        self.act_show_map = make("Show Map…", self._show_map, tip="The orthomosaic and DEM in a 2D map view")
-        self.act_export_dem = make("Export DEM…", lambda: self._export_map("dem"),
-                                   tip="GeoTIFF with world file (.tfw) and projection (.prj)")
-        self.act_export_ortho = make("Export Orthomosaic…", lambda: self._export_map("ortho"),
-                                     tip="GeoTIFF with world file (.tfw) and projection (.prj)")
-        self.act_report = make("Accuracy Report…", self._export_report,
-                               tip="PDF as Metashape's processing report: survey data, image overlap, camera "
-                                   "calibration, camera and ground control errors, products, processing steps")
-        self.act_export_points = make("Export Points…", self._export_points,
-                                      tip="The dense cloud or tie points in map coordinates: LAS / LAZ (with the "
-                                          "coordinate system), PLY, XYZ")
-        self.act_export_tiles = make("Export Tiled Model…", self._export_tiles,
-                                     tip="The textured model as Cesium 3D Tiles (levels of detail, georeferenced): "
-                                         "for CesiumJS, Cesium ion, QGIS, Unreal / Unity")
+            "lines, shadows of a light you move, the parts recognised (columns, mouldings, signs…), each "
+            "shown, faded or hidden; PNG, SVG and DXF",
+        )
+        self.act_orthomosaics = make(
+            "Orthomosaics…",
+            self._show_orthomosaics,
+            tip="The chunk's orthomosaics: open, export, rename, delete",
+        )
+        self.act_graph = make(
+            "Processing Graph…",
+            self._show_graph,
+            shortcut="Ctrl+G",
+            tip="The processing as linked nodes (as in Meshroom): engines and settings per "
+            "stage, what is done or outdated, compute what is needed",
+        )
+        self.act_export_flow = make(
+            "Export Processing Report…",
+            self._export_flow,
+            tip="The photos (with fingerprints) and every step with its settings, "
+            "engine and results: a flow file anyone can replay, and an HTML report",
+        )
+        self.act_replay_flow = make(
+            "Replay Processing Flow…",
+            self._replay_flow,
+            tip="Run a recorded flow again on the same original photos",
+        )
+        self.act_compare_flows = make(
+            "Compare Flows…",
+            self._compare_flows,
+            tip="Two flows side by side: settings that differ and results",
+        )
+        self.act_show_map = make(
+            "Show Map…", self._show_map, tip="The orthomosaic and DEM in a 2D map view"
+        )
+        self.act_export_dem = make(
+            "Export DEM…",
+            lambda: self._export_map("dem"),
+            tip="GeoTIFF with world file (.tfw) and projection (.prj)",
+        )
+        self.act_export_ortho = make(
+            "Export Orthomosaic…",
+            lambda: self._export_map("ortho"),
+            tip="GeoTIFF with world file (.tfw) and projection (.prj)",
+        )
+        self.act_report = make(
+            "Accuracy Report…",
+            self._export_report,
+            tip="PDF as Metashape's processing report: survey data, image overlap, camera "
+            "calibration, camera and ground control errors, products, processing steps",
+        )
+        self.act_export_points = make(
+            "Export Points…",
+            self._export_points,
+            tip="The dense cloud or tie points in map coordinates: LAS / LAZ (with the "
+            "coordinate system), PLY, XYZ",
+        )
+        self.act_export_tiles = make(
+            "Export Tiled Model…",
+            self._export_tiles,
+            tip="The textured model as Cesium 3D Tiles (levels of detail, georeferenced): "
+            "for CesiumJS, Cesium ion, QGIS, Unreal / Unity",
+        )
         self.act_build_panorama = make(
-            "Build Panorama…", self._build_panorama,
+            "Build Panorama…",
+            self._build_panorama,
             tip="Stitch photos taken turning on the spot into one image (spherical, cylindrical or flat); "
-                "needs no alignment")
+            "needs no alignment",
+        )
         self.act_photometric = make(
-            "Photometric Stereo…", self._photometric_stereo,
+            "Photometric Stereo…",
+            self._photometric_stereo,
             tip="Normal map, albedo and height map from photos taken from one spot under lights from known "
-                "directions (a light file, or a chrome sphere in the photos)")
+            "directions (a light file, or a chrome sphere in the photos)",
+        )
         self.unimplemented_workflow = [self.act_export_tiles, self.act_build_panorama]
         self.act_calibrate_lens = make(
-            "Calibrate Lens (Chessboard)…", self._calibrate_lens,
+            "Calibrate Lens (Chessboard)…",
+            self._calibrate_lens,
             tip="Focal length and distortion from photos of a printed chessboard; used when aligning photos "
-                "from the same camera (held fixed, or as a start)")
+            "from the same camera (held fixed, or as a start)",
+        )
         self.act_detect_targets = make(
-            "Detect Coded Targets…", self._detect_targets,
+            "Detect Coded Targets…",
+            self._detect_targets,
             tip="Find printed AprilTag / ArUco targets in the photos: markers placed automatically; with their "
-                "printed size, the model's real size")
-        self.act_print_targets = make("Save Printable Targets…", self._print_targets,
-                                      tip="PNG targets to print (AprilTag 36h11 by default)")
-        self.act_farm = make("Submit Batch to Render Farm…", self._submit_to_farm,
-                             tip="Run the batch on a render farm (Deadline, SLURM) or another machine: the "
-                                 "command line with the saved project and batch")
+            "printed size, the model's real size",
+        )
+        self.act_print_targets = make(
+            "Save Printable Targets…",
+            self._print_targets,
+            tip="PNG targets to print (AprilTag 36h11 by default)",
+        )
+        self.act_farm = make(
+            "Submit Batch to Render Farm…",
+            self._submit_to_farm,
+            tip="Run the batch on a render farm (Deadline, SLURM) or another machine: the "
+            "command line with the saved project and batch",
+        )
         self.act_import_video = make(
-            "Import Video…", self._import_video,
+            "Import Video…",
+            self._import_video,
             tip="Photos from a video: the sharpest frame of each stretch, skipping where the camera stands still "
-                "(as Meshroom's keyframe selection)")
+            "(as Meshroom's keyframe selection)",
+        )
         self.act_export_cameras = make(
-            "Export Cameras…", self._export_cameras,
+            "Export Cameras…",
+            self._export_cameras,
             tip="The aligned cameras for 3D and compositing programs (matchmoving): USD, a Blender script, a "
-                "Nuke .chan; optionally the photos undistorted")
+            "Nuke .chan; optionally the photos undistorted",
+        )
         self.act_merge_brackets = make(
-            "Merge Exposure Brackets…", self._merge_brackets,
+            "Merge Exposure Brackets…",
+            self._merge_brackets,
             tip="Fuse each bracket of exposures (found from the EXIF) into one photo with detail in shadows "
-                "and highlights: a new chunk with the fused photos")
-        self.act_add_chunk = make("Add Chunk", self._add_chunk, tip="A new, empty chunk (made active)")
-        self.act_align_chunks = make("Align Chunks…", self._align_chunks,
-                                     tip="Put chunks in one frame: by shared photos, markers or georeference")
-        self.act_merge_chunks = make("Merge Chunks…", self._merge_chunks,
-                                     tip="A new chunk from aligned chunks: photos, one alignment, dense clouds, "
-                                         "markers")
-        self.unimplemented_chunks = [self.act_add_chunk, self.act_align_chunks, self.act_merge_chunks]
-        self.act_batch = make("Batch Process…", self._batch_process, icon_name="batch",
-                              tip="Run a list of jobs (align, dense cloud, model, texture, DEM, "
-                                  "orthomosaic, export…) unattended")
-        self.act_optimize = make("Optimize Cameras…", lambda: self._optimize_cameras(),
-                                 tip="Adjust cameras and calibration with the control markers (Control tab)")
-        self.act_refine = make("Refine Mesh…", self._refine_mesh,
-                               tip="Move the model's surface to where the photos agree best (photo-consistency): "
-                                   "sharper edges and detail; the model is subdivided where it is coarse")
+            "and highlights: a new chunk with the fused photos",
+        )
+        self.act_add_chunk = make(
+            "Add Chunk", self._add_chunk, tip="A new, empty chunk (made active)"
+        )
+        self.act_align_chunks = make(
+            "Align Chunks…",
+            self._align_chunks,
+            tip="Put chunks in one frame: by shared photos, markers or georeference",
+        )
+        self.act_merge_chunks = make(
+            "Merge Chunks…",
+            self._merge_chunks,
+            tip="A new chunk from aligned chunks: photos, one alignment, dense clouds, markers",
+        )
+        self.unimplemented_chunks = [
+            self.act_add_chunk,
+            self.act_align_chunks,
+            self.act_merge_chunks,
+        ]
+        self.act_batch = make(
+            "Batch Process…",
+            self._batch_process,
+            icon_name="batch",
+            tip="Run a list of jobs (align, dense cloud, model, texture, DEM, "
+            "orthomosaic, export…) unattended",
+        )
+        self.act_optimize = make(
+            "Optimize Cameras…",
+            lambda: self._optimize_cameras(),
+            tip="Adjust cameras and calibration with the control markers (Control tab)",
+        )
+        self.act_refine = make(
+            "Refine Mesh…",
+            self._refine_mesh,
+            tip="Move the model's surface to where the photos agree best (photo-consistency): "
+            "sharper edges and detail; the model is subdivided where it is coarse",
+        )
 
         # Edit
-        self.act_undo = make("Undo", self._undo, shortcut=QKeySequence.StandardKey.Undo, enabled=False)
+        self.act_undo = make(
+            "Undo", self._undo, shortcut=QKeySequence.StandardKey.Undo, enabled=False
+        )
         self.act_redo = make("Redo", self._redo, shortcut="Ctrl+Y", enabled=False)
         self.act_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
-        self.act_history = make("History…", self._show_history, tip="Every step, to go back or forward")
-        self.act_photo_copies = make("Photo Copies (lighter files)…", self._photo_copies,
-                                     tip="Reduced copies of the photos; the originals are never changed")
-        self.act_free_space = make("Free Disk Space…", self._free_disk_space,
-                                   tip="Delete results no history step uses")
-        self.act_clean = make("Clean Floating Points…", self._clean_floating_points,
-                              tip="Find noise and small blobs floating in the air, show them in red, "
-                                  "and delete them (undoable)")
+        self.act_history = make(
+            "History…", self._show_history, tip="Every step, to go back or forward"
+        )
+        self.act_photo_copies = make(
+            "Photo Copies (lighter files)…",
+            self._photo_copies,
+            tip="Reduced copies of the photos; the originals are never changed",
+        )
+        self.act_free_space = make(
+            "Free Disk Space…", self._free_disk_space, tip="Delete results no history step uses"
+        )
+        self.act_clean = make(
+            "Clean Floating Points…",
+            self._clean_floating_points,
+            tip="Find noise and small blobs floating in the air, show them in red, "
+            "and delete them (undoable)",
+        )
         self.act_delete = make(
-            "Delete Selection", self.viewport.delete_selection, "delete", "Del", "Delete selected points"
+            "Delete Selection",
+            self.viewport.delete_selection,
+            "delete",
+            "Del",
+            "Delete selected points",
         )
 
         # Model: navigation/selection tools (exclusive) and viewport overlays
-        self.act_navigate = make("Navigation", lambda: self.viewport.set_tool_mode("navigate"), "navigate", "V",
-                                 checkable=True)
-        self.act_select_rect = make("Rectangle Selection", lambda: self.viewport.set_tool_mode("select"),
-                                    "select_rect", "M", checkable=True)
-        self.act_move_region = make("Move Region", lambda: self.viewport.set_tool_mode("move_region"),
-                                    "move_region", "G", "Move Region — drag anywhere to move the box",
-                                    checkable=True)
-        self.act_pick_surface = make("Pick Surface", self._activate_pick_surface, "pick_surface", "S",
-                                     "Pick Surface — click a wall, the ground or a tree to highlight it "
-                                     "(detects surfaces the first time)", checkable=True)
-        self.act_measure = make("Measure Distance", self._activate_measure, "measure", "D",
-                                "Measure Distance — click two points", checkable=True)
-        self.act_paint_material = make("Paint Material", self._activate_paint_material, "paint", "P",
-                                       "Paint Material — drag on the cloud to mark examples of the material "
-                                       "selected in the Materials panel", checkable=True)
-        self.act_scale_gps = make("Scale && Orient from GPS…", self._scale_from_gps,
-                                  tip="Real size (metres) and up/north from the photos' GPS positions")
-        self.act_scale_measure = make("Set Scale from Measurement…", self._scale_from_measurement,
-                                      tip="Give the real length of the last measured distance", enabled=False)
+        self.act_navigate = make(
+            "Navigation",
+            lambda: self.viewport.set_tool_mode("navigate"),
+            "navigate",
+            "V",
+            checkable=True,
+        )
+        self.act_select_rect = make(
+            "Rectangle Selection",
+            lambda: self.viewport.set_tool_mode("select"),
+            "select_rect",
+            "M",
+            checkable=True,
+        )
+        self.act_move_region = make(
+            "Move Region",
+            lambda: self.viewport.set_tool_mode("move_region"),
+            "move_region",
+            "G",
+            "Move Region — drag anywhere to move the box",
+            checkable=True,
+        )
+        self.act_pick_surface = make(
+            "Pick Surface",
+            self._activate_pick_surface,
+            "pick_surface",
+            "S",
+            "Pick Surface — click a wall, the ground or a tree to highlight it "
+            "(detects surfaces the first time)",
+            checkable=True,
+        )
+        self.act_measure = make(
+            "Measure Distance",
+            self._activate_measure,
+            "measure",
+            "D",
+            "Measure Distance — click two points",
+            checkable=True,
+        )
+        self.act_paint_material = make(
+            "Paint Material",
+            self._activate_paint_material,
+            "paint",
+            "P",
+            "Paint Material — drag on the cloud to mark examples of the material "
+            "selected in the Materials panel",
+            checkable=True,
+        )
+        self.act_scale_gps = make(
+            "Scale && Orient from GPS…",
+            self._scale_from_gps,
+            tip="Real size (metres) and up/north from the photos' GPS positions",
+        )
+        self.act_scale_measure = make(
+            "Set Scale from Measurement…",
+            self._scale_from_measurement,
+            tip="Give the real length of the last measured distance",
+            enabled=False,
+        )
         self.act_navigate.setChecked(True)
         tool_group = QActionGroup(self)
         tool_group.setExclusive(True)
@@ -686,90 +889,184 @@ class MainWindow(
         tool_group.addAction(self.act_pick_surface)
         tool_group.addAction(self.act_measure)
         tool_group.addAction(self.act_paint_material)
-        self.act_detect_surfaces = make("Detect Surfaces && Vegetation", self._detect_surfaces, "surfaces",
-                                        tip="Find walls, ground, roofs and trees in the point cloud "
-                                            "and colour the cloud by them")
-        self.act_show_surfaces = make("Colour by Surface", self._toggle_surface_colours, checkable=True,
-                                      tip="Show the detected surfaces instead of the photo colours")
-        self.act_refine_surface = make("Refine Picked Surface…", self._refine_surface, "refine_surface",
-                                       tip="Rebuild the dense cloud of the picked wall/roof at full detail, "
-                                           "from the photos that see it best")
-        self.act_select_vegetation = make("Select Vegetation", self._select_vegetation,
-                                          tip="Highlight the points detected as trees and bushes "
-                                              "(Delete removes them)")
+        self.act_detect_surfaces = make(
+            "Detect Surfaces && Vegetation",
+            self._detect_surfaces,
+            "surfaces",
+            tip="Find walls, ground, roofs and trees in the point cloud "
+            "and colour the cloud by them",
+        )
+        self.act_show_surfaces = make(
+            "Colour by Surface",
+            self._toggle_surface_colours,
+            checkable=True,
+            tip="Show the detected surfaces instead of the photo colours",
+        )
+        self.act_refine_surface = make(
+            "Refine Picked Surface…",
+            self._refine_surface,
+            "refine_surface",
+            tip="Rebuild the dense cloud of the picked wall/roof at full detail, "
+            "from the photos that see it best",
+        )
+        self.act_select_vegetation = make(
+            "Select Vegetation",
+            self._select_vegetation,
+            tip="Highlight the points detected as trees and bushes (Delete removes them)",
+        )
 
         def overlay(text, icon_name, key, kwarg, tip):
             action = make(text, icon_name=icon_name, shortcut=key, tip=tip, checkable=True)
             action.setChecked(True)
-            action.toggled.connect(lambda checked: self.viewport.set_overlay_visibility(**{kwarg: checked}))
+            action.toggled.connect(
+                lambda checked: self.viewport.set_overlay_visibility(**{kwarg: checked})
+            )
             return action
 
-        self.act_show_gimbal = overlay("Rotate Object", "rotate_object", "T", "trackball",
-                                       "Rotate Object — drag a gimbal ring")
-        self.act_show_region = overlay("Resize Region", "region", "R", "region",
-                                       "Show/resize region — drag a corner, or the orange center to move")
-        self.act_show_cameras = overlay("Show Cameras", "show_cameras", "C", "cameras", "Show Cameras")
-        self.act_show_colors = make("Colour", icon_name="colors", shortcut="K", checkable=True,
-                                    tip="Colour (K) — off shows points, model and texture in grey, "
-                                        "to judge the shape alone")
+        self.act_show_gimbal = overlay(
+            "Rotate Object", "rotate_object", "T", "trackball", "Rotate Object — drag a gimbal ring"
+        )
+        self.act_show_region = overlay(
+            "Resize Region",
+            "region",
+            "R",
+            "region",
+            "Show/resize region — drag a corner, or the orange center to move",
+        )
+        self.act_show_cameras = overlay(
+            "Show Cameras", "show_cameras", "C", "cameras", "Show Cameras"
+        )
+        self.act_show_colors = make(
+            "Colour",
+            icon_name="colors",
+            shortcut="K",
+            checkable=True,
+            tip="Colour (K) — off shows points, model and texture in grey, "
+            "to judge the shape alone",
+        )
         self.act_show_colors.setChecked(True)
         self.act_show_colors.toggled.connect(self.viewport.set_show_colors)
         self.act_material_shading = make(
-            "Material Shading", checkable=True,
+            "Material Shading",
+            checkable=True,
             tip="Light the textured model as materials, like Blender's Eevee: gloss and metal respond to "
-                "the angle of view under a sky and a sun. Off: the photos' own lighting, unlit")
+            "the angle of view under a sky and a sun. Off: the photos' own lighting, unlit",
+        )
         self.act_material_shading.toggled.connect(self.viewport.set_material_shading)
         self._update_material_source()
         self.act_adaptive_points = make(
-            "Adaptive Point Size", checkable=True,
+            "Adaptive Point Size",
+            checkable=True,
             tip="Points as wide as the gaps between them, so thin parts of a cloud read as surface at any "
-                "zoom; off: a fixed size on screen")
-        adaptive = QSettings("Hylomorph", "Hylomorph Studio").value("view/adaptive_point_size", True, type=bool)
+            "zoom; off: a fixed size on screen",
+        )
+        adaptive = QSettings("Hylomorph", "Hylomorph Studio").value(
+            "view/adaptive_point_size", True, type=bool
+        )
         self.act_adaptive_points.setChecked(adaptive)
         self.viewport.set_adaptive_point_size(adaptive)
         self.act_adaptive_points.toggled.connect(self.viewport.set_adaptive_point_size)
-        self.act_adaptive_points.toggled.connect(lambda on: QSettings("Hylomorph", "Hylomorph Studio").setValue(
-            "view/adaptive_point_size", bool(on)))
-        self.act_fly = make("Fly Mode", shortcut="F", checkable=True,
-                            tip="Fly through the scene: W/S forward and back, A/D sideways, Q/E down and up, "
-                                "Shift faster, wheel sets the speed, left-drag looks around; Esc leaves")
+        self.act_adaptive_points.toggled.connect(
+            lambda on: QSettings("Hylomorph", "Hylomorph Studio").setValue(
+                "view/adaptive_point_size", bool(on)
+            )
+        )
+        self.act_fly = make(
+            "Fly Mode",
+            shortcut="F",
+            checkable=True,
+            tip="Fly through the scene: W/S forward and back, A/D sideways, Q/E down and up, "
+            "Shift faster, wheel sets the speed, left-drag looks around; Esc leaves",
+        )
         self.act_fly.toggled.connect(self.viewport.set_fly_mode)
         self.viewport.fly_mode_changed.connect(self.act_fly.setChecked)
-        self.act_wireframe = make("Wireframe", shortcut="W", checkable=True,
-                                  tip="Wireframe (W) — draw the model's triangles")
+        self.act_wireframe = make(
+            "Wireframe",
+            shortcut="W",
+            checkable=True,
+            tip="Wireframe (W) — draw the model's triangles",
+        )
         self.act_wireframe.toggled.connect(self.viewport.set_wireframe)
-        self.act_show_detail = make("Colour by Detail", checkable=True, enabled=False,
-                                    tip="Show what Clean Model kept: flat (blue), edges (yellow), corners "
-                                        "(orange), relief (red), free shapes (grey), vegetation (green)")
+        self.act_show_detail = make(
+            "Colour by Detail",
+            checkable=True,
+            enabled=False,
+            tip="Show what Clean Model kept: flat (blue), edges (yellow), corners "
+            "(orange), relief (red), free shapes (grey), vegetation (green)",
+        )
         self.act_show_detail.toggled.connect(self._toggle_detail_colours)
-        self.act_import_masks = make("Import Masks…", self._import_masks,
-                                     tip="Mask parts of the photos (background, sky, people): from the model, "
-                                         "the region, mask files or the photos' alpha")
-        self.act_show_masks = make("Show Masks…", self._show_masks, tip="The photos with their masked parts shaded")
-        self.act_use_masks = make("Apply Masks in Processing", checkable=True,
-                                  tip="Masked areas give no tie points (Align), no dense points and no texture")
+        self.act_import_masks = make(
+            "Import Masks…",
+            self._import_masks,
+            tip="Mask parts of the photos (background, sky, people): from the model, "
+            "the region, mask files or the photos' alpha",
+        )
+        self.act_show_masks = make(
+            "Show Masks…", self._show_masks, tip="The photos with their masked parts shaded"
+        )
+        self.act_use_masks = make(
+            "Apply Masks in Processing",
+            checkable=True,
+            tip="Masked areas give no tie points (Align), no dense points and no texture",
+        )
         self.act_use_masks.setChecked(True)
         self.act_use_masks.toggled.connect(self._set_masks_enabled)
-        self.act_clear_masks = make("Clear Masks", self._clear_masks, tip="Remove all masks (Undo brings them back)")
-        self.act_analyse_precision = make("Analyse Precision", self._analyse_precision,
-                                          tip="Which zones are measured well and which poorly: photos per point, "
-                                              "pixel size, view angles, noise and estimated precision")
+        self.act_clear_masks = make(
+            "Clear Masks", self._clear_masks, tip="Remove all masks (Undo brings them back)"
+        )
+        self.act_analyse_precision = make(
+            "Analyse Precision",
+            self._analyse_precision,
+            tip="Which zones are measured well and which poorly: photos per point, "
+            "pixel size, view angles, noise and estimated precision",
+        )
         self.precision_panel.analyse_requested.connect(self._analyse_precision)
         self.precision_panel.measure_changed.connect(lambda _m: self._update_precision_view())
         self.precision_panel.colour_toggled.connect(self._toggle_precision_colours)
         self.precision_panel.select_requested.connect(self._select_imprecise)
         self.precision_panel.threshold.editingFinished.connect(
-            lambda: self._zone_target_changed(self.precision_panel.threshold.value()))
+            lambda: self._zone_target_changed(self.precision_panel.threshold.value())
+        )
         # What the viewport shows (Metashape's view buttons); exclusive.
         self.display_actions = {
-            mode: make(label, lambda checked=False, m=mode: self._set_display_mode(m), icon_name,
-                       shortcut, tip, checkable=True)
+            mode: make(
+                label,
+                lambda checked=False, m=mode: self._set_display_mode(m),
+                icon_name,
+                shortcut,
+                tip,
+                checkable=True,
+            )
             for mode, label, icon_name, shortcut, tip in (
-                ("tie_points", "Tie Points", "view_tie_points", None, "Show tie points (sparse cloud)"),
-                ("dense_cloud", "Dense Cloud", "view_dense_cloud", None, "Show the dense point cloud"),
+                (
+                    "tie_points",
+                    "Tie Points",
+                    "view_tie_points",
+                    None,
+                    "Show tie points (sparse cloud)",
+                ),
+                (
+                    "dense_cloud",
+                    "Dense Cloud",
+                    "view_dense_cloud",
+                    None,
+                    "Show the dense point cloud",
+                ),
                 ("solid", "Model Solid", "view_solid", None, "Show the 3D model, shaded"),
-                ("textured", "Model Textured", "textured", "X", "Show the 3D model with its texture"),
-                ("splats", "Gaussian Splats", None, None, "Show the Gaussian splats (fly through with F)"),
+                (
+                    "textured",
+                    "Model Textured",
+                    "textured",
+                    "X",
+                    "Show the 3D model with its texture",
+                ),
+                (
+                    "splats",
+                    "Gaussian Splats",
+                    None,
+                    None,
+                    "Show the Gaussian splats (fly through with F)",
+                ),
             )
         }
         display_group = QActionGroup(self)
@@ -777,28 +1074,47 @@ class MainWindow(
         for action in self.display_actions.values():
             display_group.addAction(action)
         self.display_actions["tie_points"].setChecked(True)
-        self.act_reset_region = make("Fit Region to Main Body", self.viewport.reset_region,
-                                     tip="Fit the region to the bulk of the reconstruction, "
-                                         "leaving far-off stray points out")
-        self.act_fit_region_all = make("Fit Region to Everything", lambda: self.viewport.reset_region(everything=True),
-                                       tip="Fit the region around every point and the model: nothing left out")
-        self.act_remove_region = make("Remove Region", self._remove_region,
-                                      tip="No region: everything is shown and nothing is clipped "
-                                          "(Resize Region or a Fit brings one back)")
+        self.act_reset_region = make(
+            "Fit Region to Main Body",
+            self.viewport.reset_region,
+            tip="Fit the region to the bulk of the reconstruction, "
+            "leaving far-off stray points out",
+        )
+        self.act_fit_region_all = make(
+            "Fit Region to Everything",
+            lambda: self.viewport.reset_region(everything=True),
+            tip="Fit the region around every point and the model: nothing left out",
+        )
+        self.act_remove_region = make(
+            "Remove Region",
+            self._remove_region,
+            tip="No region: everything is shown and nothing is clipped "
+            "(Resize Region or a Fit brings one back)",
+        )
 
         self.act_zoom_in = make("Zoom In", lambda: self.viewport.zoom(0.8), "zoom_in", "+")
         self.act_zoom_out = make("Zoom Out", lambda: self.viewport.zoom(1.25), "zoom_out", "-")
         self.act_reset_view = make("Reset View", self.viewport.reset_view, "reset_view", "0")
-        self.act_center_view = make("Center View", lambda: self.viewport.center_view(None),
-                                    tip="Orbit around the middle of the region (right-click a point: around it)")
-        self.act_orthographic = make("Orthographic", lambda: self.viewport.set_orthographic(
-            not self.viewport.orthographic), shortcut="5",
-            tip="Perspective / orthographic projection (no perspective: parallel lines stay parallel)")
+        self.act_center_view = make(
+            "Center View",
+            lambda: self.viewport.center_view(None),
+            tip="Orbit around the middle of the region (right-click a point: around it)",
+        )
+        self.act_orthographic = make(
+            "Orthographic",
+            lambda: self.viewport.set_orthographic(not self.viewport.orthographic),
+            shortcut="5",
+            tip="Perspective / orthographic projection (no perspective: parallel lines stay parallel)",
+        )
         self.act_orthographic.setCheckable(True)
         self.viewport.projection_changed.connect(self.act_orthographic.setChecked)
         self.view_actions = {
-            name: make(i18n.tr(label, "view"), lambda checked=False, n=name: self.viewport.set_view(n), icon_name,
-                       tip=i18n.tr(label, "view"))
+            name: make(
+                i18n.tr(label, "view"),
+                lambda checked=False, n=name: self.viewport.set_view(n),
+                icon_name,
+                tip=i18n.tr(label, "view"),
+            )
             for name, label, icon_name in (
                 ("top", "Top", "view_top"),
                 ("bottom", "Bottom", None),
@@ -810,28 +1126,48 @@ class MainWindow(
         }
 
         self.act_ground_plane = make("Define Ground Plane…", self._define_ground_plane)
-        self.act_ground_lowest = make("Ground to Lowest Points", self._ground_to_lowest,
-                                      tip="Move the ground grid down (or up) to just under the model. "
-                                          "You can also drag the orange handles on the grid's edges.")
+        self.act_ground_lowest = make(
+            "Ground to Lowest Points",
+            self._ground_to_lowest,
+            tip="Move the ground grid down (or up) to just under the model. "
+            "You can also drag the orange handles on the grid's edges.",
+        )
         self.act_ground_reset = make("Reset Ground Height", lambda: self._set_ground_level(0.0))
         self.act_roi = make("Set Region of Interest…", self._set_region_of_interest)
 
-        self.act_detect_materials = make("Detect Materials", self._detect_materials, "materials",
-                                         tip="Recognise metal, wood, sand, plaster, tiles… on the dense cloud "
-                                             "from the photos (DINOv2 + SigLIP, on the GPU)")
-        self.act_show_materials = make("Colour by Material", self._toggle_material_colours, checkable=True,
-                                       tip="Show the materials instead of the photo colours "
-                                           "(darker = less sure)")
-        self.act_reclassify_materials = make("Reclassify Materials", self._reclassify_materials,
-                                             tip="Learn from the painted examples and label the model again")
-        self.act_build_pbr = make("Build PBR Textures…", self._build_pbr,
-                                  tip="A tileable texture set per material (colour, normal, roughness, height) "
-                                      "at real scale, from the photos — for Blender")
-        self.act_show_pbr = make("Show PBR Textures", self._show_pbr_results,
-                                 tip="Preview the last PBR texture sets")
-        self.act_export_blender = make("Export Model for Blender…", self._export_for_blender,
-                                       tip="glTF model in metres with one PBR material per material found, "
-                                           "plus a Blender script that sets the materials up")
+        self.act_detect_materials = make(
+            "Detect Materials",
+            self._detect_materials,
+            "materials",
+            tip="Recognise metal, wood, sand, plaster, tiles… on the dense cloud "
+            "from the photos (DINOv2 + SigLIP, on the GPU)",
+        )
+        self.act_show_materials = make(
+            "Colour by Material",
+            self._toggle_material_colours,
+            checkable=True,
+            tip="Show the materials instead of the photo colours (darker = less sure)",
+        )
+        self.act_reclassify_materials = make(
+            "Reclassify Materials",
+            self._reclassify_materials,
+            tip="Learn from the painted examples and label the model again",
+        )
+        self.act_build_pbr = make(
+            "Build PBR Textures…",
+            self._build_pbr,
+            tip="A tileable texture set per material (colour, normal, roughness, height) "
+            "at real scale, from the photos — for Blender",
+        )
+        self.act_show_pbr = make(
+            "Show PBR Textures", self._show_pbr_results, tip="Preview the last PBR texture sets"
+        )
+        self.act_export_blender = make(
+            "Export Model for Blender…",
+            self._export_for_blender,
+            tip="glTF model in metres with one PBR material per material found, "
+            "plus a Blender script that sets the materials up",
+        )
         self.experimental_menus = [
             make(label, tip="Experimental — not implemented yet", enabled=False)
             for label in ("Image Segmentation", "Semantic Segmentation", "Depth Estimation")
@@ -845,9 +1181,18 @@ class MainWindow(
         file_menu.addSeparator()
         file_menu.addActions([self.act_import_photos, self.act_add_folder, self.act_import_video])
         file_menu.addSeparator()
-        file_menu.addActions([self.act_export_blender, self.act_export_cameras, self.act_export_splats])
-        file_menu.addActions([self.act_export_points, self.act_export_tiles, self.act_export_dem,
-                              self.act_export_ortho, self.act_report])
+        file_menu.addActions(
+            [self.act_export_blender, self.act_export_cameras, self.act_export_splats]
+        )
+        file_menu.addActions(
+            [
+                self.act_export_points,
+                self.act_export_tiles,
+                self.act_export_dem,
+                self.act_export_ortho,
+                self.act_report,
+            ]
+        )
         file_menu.addSeparator()
         file_menu.addActions([self.act_export_flow, self.act_replay_flow])
         file_menu.addSeparator()
@@ -864,14 +1209,29 @@ class MainWindow(
         edit_menu.addAction(self.act_delete)
 
         view_menu = menubar.addMenu("&View")
-        view_menu.addActions([self.act_zoom_in, self.act_zoom_out, self.act_reset_view, self.act_center_view,
-                              self.act_orthographic, self.act_fly])
+        view_menu.addActions(
+            [
+                self.act_zoom_in,
+                self.act_zoom_out,
+                self.act_reset_view,
+                self.act_center_view,
+                self.act_orthographic,
+                self.act_fly,
+            ]
+        )
         predefined = view_menu.addMenu("Predefined Views")
         predefined.addActions(list(self.view_actions.values()))
         view_menu.addSeparator()
         view_menu.addActions(list(self.display_actions.values()))
-        view_menu.addActions([self.act_show_colors, self.act_adaptive_points, self.act_material_shading,
-                              self.act_wireframe, self.act_show_detail])
+        view_menu.addActions(
+            [
+                self.act_show_colors,
+                self.act_adaptive_points,
+                self.act_material_shading,
+                self.act_wireframe,
+                self.act_show_detail,
+            ]
+        )
         view_menu.addSeparator()
         view_menu.addActions([self.act_show_cameras, self.act_show_gimbal, self.act_show_region])
         view_menu.addAction(self.act_show_map)
@@ -896,13 +1256,17 @@ class MainWindow(
             language_group.addAction(action)
         light_menu = view_menu.addMenu("Lighting")
         light_group = QActionGroup(self)
-        saved = QSettings("Hylomorph", "Hylomorph Studio").value("view/lighting", lighting.DEFAULT_LEVEL)
+        saved = QSettings("Hylomorph", "Hylomorph Studio").value(
+            "view/lighting", lighting.DEFAULT_LEVEL
+        )
         if saved not in lighting.LEVELS:
             saved = lighting.DEFAULT_LEVEL
         for name, value in lighting.LEVELS.items():
             action = QAction(name, self, checkable=True)
             action.setChecked(name == saved)
-            action.triggered.connect(lambda _checked=False, n=name, v=value: self._set_lighting(n, v))
+            action.triggered.connect(
+                lambda _checked=False, n=name, v=value: self._set_lighting(n, v)
+            )
             light_group.addAction(action)
             light_menu.addAction(action)
         self.viewport.set_light_strength(lighting.LEVELS[saved])
@@ -912,13 +1276,23 @@ class MainWindow(
             panes.addAction(dock.toggleViewAction())
 
         workflow_menu = menubar.addMenu("&Workflow")
-        workflow_menu.addActions([self.act_import_photos, self.act_add_folder, self.act_import_video])
+        workflow_menu.addActions(
+            [self.act_import_photos, self.act_add_folder, self.act_import_video]
+        )
         workflow_menu.addSeparator()
         workflow_menu.addAction(self.act_enhance)
         # Processing order: tie points -> dense cloud -> model -> texture.
-        workflow_menu.addActions([self.act_align, self.act_extend_alignment, self.act_build_dense,
-                                  self.act_build_mesh, self.act_clean_model, self.act_build_texture,
-                                  self.act_build_splats])
+        workflow_menu.addActions(
+            [
+                self.act_align,
+                self.act_extend_alignment,
+                self.act_build_dense,
+                self.act_build_mesh,
+                self.act_clean_model,
+                self.act_build_texture,
+                self.act_build_splats,
+            ]
+        )
         workflow_menu.addAction(self.unimplemented_workflow[0])  # Tiled Model
         workflow_menu.addActions([self.act_build_dem, self.act_build_ortho, self.act_orthomosaics])
         workflow_menu.addAction(self.unimplemented_workflow[1])  # Panorama
@@ -932,17 +1306,30 @@ class MainWindow(
 
         model_menu = menubar.addMenu("&Model")
         model_menu.addActions(
-            [self.act_navigate, self.act_select_rect, self.act_move_region, self.act_pick_surface, self.act_measure]
+            [
+                self.act_navigate,
+                self.act_select_rect,
+                self.act_move_region,
+                self.act_pick_surface,
+                self.act_measure,
+            ]
         )
         model_menu.addSeparator()
         model_menu.addActions([self.act_show_gimbal, self.act_show_region])
         region_menu = model_menu.addMenu("Region")
-        region_menu.addActions([self.act_reset_region, self.act_fit_region_all, self.act_remove_region])
+        region_menu.addActions(
+            [self.act_reset_region, self.act_fit_region_all, self.act_remove_region]
+        )
         model_menu.addSeparator()
         model_menu.addActions([self.act_clean, self.act_delete])
         model_menu.addSeparator()
         model_menu.addActions(
-            [self.act_detect_surfaces, self.act_show_surfaces, self.act_select_vegetation, self.act_refine_surface]
+            [
+                self.act_detect_surfaces,
+                self.act_show_surfaces,
+                self.act_select_vegetation,
+                self.act_refine_surface,
+            ]
         )
         model_menu.addSeparator()
         model_menu.addActions([self.act_clean_model, self.act_show_detail, self.act_wireframe])
@@ -950,27 +1337,57 @@ class MainWindow(
         model_menu.addAction(self.act_analyse_precision)
 
         tools_menu = menubar.addMenu("&Tools")
-        tools_menu.addActions([self.act_ground_plane, self.act_ground_lowest, self.act_ground_reset, self.act_roi])
+        tools_menu.addActions(
+            [self.act_ground_plane, self.act_ground_lowest, self.act_ground_reset, self.act_roi]
+        )
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_measure, self.act_scale_gps, self.act_scale_measure])
         tools_menu.addSeparator()
-        tools_menu.addActions([self.act_clean, self.act_detect_surfaces, self.act_analyse_precision,
-                               self.act_floor_plan, self.act_technical_drawing, self.act_drawing_studio])
+        tools_menu.addActions(
+            [
+                self.act_clean,
+                self.act_detect_surfaces,
+                self.act_analyse_precision,
+                self.act_floor_plan,
+                self.act_technical_drawing,
+                self.act_drawing_studio,
+            ]
+        )
         tools_menu.addSeparator()
         masks_menu = tools_menu.addMenu("Masks")
-        masks_menu.addActions([self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks])
+        masks_menu.addActions(
+            [self.act_import_masks, self.act_show_masks, self.act_use_masks, self.act_clear_masks]
+        )
         tools_menu.addSeparator()
-        tools_menu.addActions([self.act_photo_copies, self.act_enhance, self.act_compare_enhancements, self.act_merge_brackets, self.act_free_space])
+        tools_menu.addActions(
+            [
+                self.act_photo_copies,
+                self.act_enhance,
+                self.act_compare_enhancements,
+                self.act_merge_brackets,
+                self.act_free_space,
+            ]
+        )
         tools_menu.addSeparator()
-        tools_menu.addActions([self.act_calibrate_lens, self.act_detect_targets, self.act_print_targets])
+        tools_menu.addActions(
+            [self.act_calibrate_lens, self.act_detect_targets, self.act_print_targets]
+        )
         tools_menu.addSeparator()
         tools_menu.addAction(self.act_compare_flows)
         tools_menu.addSeparator()
         tools_menu.addActions([self.act_optimize, self.act_refine])
 
         ai_menu = menubar.addMenu("&AI")
-        ai_menu.addActions([self.act_detect_materials, self.act_show_materials, self.act_paint_material,
-                            self.act_reclassify_materials, self.act_build_pbr, self.act_show_pbr])
+        ai_menu.addActions(
+            [
+                self.act_detect_materials,
+                self.act_show_materials,
+                self.act_paint_material,
+                self.act_reclassify_materials,
+                self.act_build_pbr,
+                self.act_show_pbr,
+            ]
+        )
         ai_menu.addSeparator()
         ai_menu.addActions(self.experimental_menus)
 
@@ -980,7 +1397,8 @@ class MainWindow(
         help_menu.addAction(self.act_check_updates)
         self.act_updates_at_start = QAction("Check for Updates at Start", self, checkable=True)
         self.act_updates_at_start.setToolTip(
-            "Look for a newer version each time Hylomorph opens (a small request to GitHub)")
+            "Look for a newer version each time Hylomorph opens (a small request to GitHub)"
+        )
         self.act_updates_at_start.setChecked(first_run.check_at_start())
         self.act_updates_at_start.toggled.connect(first_run.set_check_at_start)
         help_menu.addAction(self.act_updates_at_start)
@@ -1091,8 +1509,16 @@ class MainWindow(
         if self.project is None:
             return
         for chunk in self.project.manifest.chunks.values():
-            model_dir = chunk.sparse_model_dir if chunk.sparse_cloud_status == ReconstructionStatus.BUILT else None
-            loaded = self._cached(("sparse", model_dir), lambda d=model_dir: sfm.load_alignment(Path(d))) if model_dir else None
+            model_dir = (
+                chunk.sparse_model_dir
+                if chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+                else None
+            )
+            loaded = (
+                self._cached(("sparse", model_dir), lambda d=model_dir: sfm.load_alignment(Path(d)))
+                if model_dir
+                else None
+            )
             if loaded is None:
                 if model_dir:
                     logger.warning("%s: the alignment %s is missing on disk", chunk.name, model_dir)
@@ -1102,11 +1528,23 @@ class MainWindow(
             else:
                 self._sparse_clouds[chunk.id], self._camera_poses[chunk.id] = loaded
 
-            dense_path = chunk.dense_cloud_path if chunk.dense_cloud_status == ReconstructionStatus.BUILT else None
-            dense = self._cached(("dense", dense_path), lambda d=dense_path: mvs.load_dense_cloud(Path(d))) if dense_path else None
+            dense_path = (
+                chunk.dense_cloud_path
+                if chunk.dense_cloud_status == ReconstructionStatus.BUILT
+                else None
+            )
+            dense = (
+                self._cached(
+                    ("dense", dense_path), lambda d=dense_path: mvs.load_dense_cloud(Path(d))
+                )
+                if dense_path
+                else None
+            )
             if dense is None:
                 if dense_path:
-                    logger.warning("%s: the dense cloud %s is missing on disk", chunk.name, dense_path)
+                    logger.warning(
+                        "%s: the dense cloud %s is missing on disk", chunk.name, dense_path
+                    )
                     chunk.dense_cloud_status = ReconstructionStatus.NOT_BUILT
                 self._dense_clouds.pop(chunk.id, None)
             else:
@@ -1130,12 +1568,26 @@ class MainWindow(
         if chunk is None:
             return
         if label in ("Set Scale", "Scale from GPS") and chunk.metres_per_unit:
-            step = provenance.make_step("Set Scale", {"metres_per_unit": chunk.metres_per_unit}, None, time.time(),
-                                        0.0, None, {"from": label})
+            step = provenance.make_step(
+                "Set Scale",
+                {"metres_per_unit": chunk.metres_per_unit},
+                None,
+                time.time(),
+                0.0,
+                None,
+                {"from": label},
+            )
         elif label == "Choose photos for alignment":
             photo_set = chunk.photo_sets.get(chunk.active_photo_set)
-            step = provenance.make_step("Photo Copy", {"max_size": photo_set.max_size if photo_set else -1}, None,
-                                        time.time(), 0.0, None, {"photos": photo_set.label if photo_set else "originals"})
+            step = provenance.make_step(
+                "Photo Copy",
+                {"max_size": photo_set.max_size if photo_set else -1},
+                None,
+                time.time(),
+                0.0,
+                None,
+                {"photos": photo_set.label if photo_set else "originals"},
+            )
         elif label.startswith("Add ") and label.endswith("photo(s)"):
             step = provenance.manual_step(label)
             step["input"] = True
@@ -1153,7 +1605,9 @@ class MainWindow(
         if step is None:
             return
         if self._stage_thread is not None:
-            QMessageBox.information(self, "Undo", "Wait for the running stage to finish (or cancel it).")
+            QMessageBox.information(
+                self, "Undo", "Wait for the running stage to finish (or cancel it)."
+            )
             return
         state = step()
         if state is None:
@@ -1185,7 +1639,9 @@ class MainWindow(
         layout = QFormLayout(dialog)
         listing = QListWidget(dialog)
         for label, timestamp, current in self.project.history.entries():
-            item = QListWidgetItem(f"{time.strftime('%d/%m %H:%M:%S', time.localtime(timestamp))}   {label}")
+            item = QListWidgetItem(
+                f"{time.strftime('%d/%m %H:%M:%S', time.localtime(timestamp))}   {label}"
+            )
             if current:
                 font = item.font()
                 font.setBold(True)
@@ -1193,7 +1649,11 @@ class MainWindow(
                 item.setText(item.text() + "   ← current")
             listing.addItem(item)
         listing.scrollToBottom()
-        layout.addRow(QLabel("Double-click a step to return to it. Nothing is lost: you can move forward again."))
+        layout.addRow(
+            QLabel(
+                "Double-click a step to return to it. Nothing is lost: you can move forward again."
+            )
+        )
         layout.addRow(listing)
 
         def jump(item: QListWidgetItem) -> None:
@@ -1212,16 +1672,26 @@ class MainWindow(
         if chunk is None:
             return set()
         modes = set()
-        if chunk.sparse_cloud_status == ReconstructionStatus.BUILT and chunk.id in self._sparse_clouds:
+        if (
+            chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+            and chunk.id in self._sparse_clouds
+        ):
             modes.add("tie_points")
-        if chunk.dense_cloud_status == ReconstructionStatus.BUILT and chunk.id in self._dense_clouds:
+        if (
+            chunk.dense_cloud_status == ReconstructionStatus.BUILT
+            and chunk.id in self._dense_clouds
+        ):
             modes.add("dense_cloud")
         if chunk.mesh_status == ReconstructionStatus.BUILT and chunk.mesh_path:
             modes.add("solid")
             if chunk.texture_status == ReconstructionStatus.BUILT:
                 modes.add("textured")
-        if (chunk.splats_status == ReconstructionStatus.BUILT and chunk.splats_path
-                and Path(chunk.splats_path).exists() and modes & {"tie_points", "dense_cloud"}):
+        if (
+            chunk.splats_status == ReconstructionStatus.BUILT
+            and chunk.splats_path
+            and Path(chunk.splats_path).exists()
+            and modes & {"tie_points", "dense_cloud"}
+        ):
             modes.add("splats")
         return modes
 
@@ -1272,7 +1742,9 @@ class MainWindow(
         self.statusBar().showMessage(f"New project: {self.project.name}")
 
     def _open_project(self) -> None:
-        path_str, _ = QFileDialog.getOpenFileName(self, "Open Project", "", "Hylomorph Project (*.hyl)")
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, "Open Project", "", "Hylomorph Project (*.hyl)"
+        )
         if path_str:
             self._open_project_path(Path(path_str))
 
@@ -1339,7 +1811,9 @@ class MainWindow(
     def _save_project_as(self) -> None:
         if self.project is None:
             return
-        path_str, _ = QFileDialog.getSaveFileName(self, "Save Project As", "", "Hylomorph Project (*.hyl)")
+        path_str, _ = QFileDialog.getSaveFileName(
+            self, "Save Project As", "", "Hylomorph Project (*.hyl)"
+        )
         if not path_str:
             return
         path = Path(path_str)
@@ -1371,11 +1845,15 @@ class MainWindow(
         if not paths:
             # Cameras and drones often nest photos (DCIM/100MEDIA, 101MEDIA…).
             nested = self._images_in(folder, recursive=True)
-            if nested and QMessageBox.question(
-                self,
-                "Add Folder",
-                f"No photos directly in {folder.name}, but {len(nested)} in its subfolders. Add those?",
-            ) == QMessageBox.StandardButton.Yes:
+            if (
+                nested
+                and QMessageBox.question(
+                    self,
+                    "Add Folder",
+                    f"No photos directly in {folder.name}, but {len(nested)} in its subfolders. Add those?",
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
                 paths = nested
         if not paths:
             self.statusBar().showMessage(f"No images found in {folder}", 5000)
@@ -1385,7 +1863,9 @@ class MainWindow(
     def _images_in(self, folder: Path, recursive: bool) -> list[Path]:
         candidates = folder.rglob("*") if recursive else folder.iterdir()
         try:
-            return sorted(p for p in candidates if p.suffix.lower() in self.IMAGE_SUFFIXES and p.is_file())
+            return sorted(
+                p for p in candidates if p.suffix.lower() in self.IMAGE_SUFFIXES and p.is_file()
+            )
         except OSError as exc:
             logger.warning("Could not list %s: %s", folder, exc)
             return []
@@ -1435,92 +1915,29 @@ class MainWindow(
         if other:
             self.statusBar().showMessage(
                 f"Not a photo or video, left out: {', '.join(p.name for p in other[:3])}"
-                + (f" and {len(other) - 3} more" if len(other) > 3 else ""), 8000)
+                + (f" and {len(other) - 3} more" if len(other) > 3 else ""),
+                8000,
+            )
         if photos:
             self._import_photo_paths(photos)
         if videos:
             if len(videos) > 1:
-                QMessageBox.information(self, "Import Video", f"One video at a time: importing {videos[0].name}; "
-                                        "add the others afterwards.")
+                QMessageBox.information(
+                    self,
+                    "Import Video",
+                    f"One video at a time: importing {videos[0].name}; add the others afterwards.",
+                )
             self._import_video(videos[0])
-
-
 
     _PROGRESS_RE = re.compile(r"(\d+)/(\d+) (?:photos|blocks|iterations)")
 
-
-
-
-
-
-
-
-
-
-
-
-
-
     # -- photo copies & disk ------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     # ------------------------------------------------------------------ masks
 
-
-
-
-
-
-
-
     # -------------------------------------------------------------- precision
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     # ------------------------------------------------------------ clean model
-
-
-
-
-
-
-
-
-
-
 
     def _set_workflow_actions_enabled(self, enabled: bool) -> None:
         for action in (
@@ -1552,8 +1969,13 @@ class MainWindow(
         self.act_compare_enhancements.setEnabled(has_photos and sfm.is_available())
         sparse_built = chunk is not None and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
         self.act_extend_alignment.setEnabled(
-            sfm.is_available() and sparse_built and bool(chunk.alignment_dir)
-            and any(img.alignment_status == AlignmentStatus.PENDING for img in chunk.images.values()))
+            sfm.is_available()
+            and sparse_built
+            and bool(chunk.alignment_dir)
+            and any(
+                img.alignment_status == AlignmentStatus.PENDING for img in chunk.images.values()
+            )
+        )
         self.act_build_dense.setEnabled(mvs.is_available() and sparse_built)
         if not mvs.is_available():
             self.act_build_dense.setToolTip(
@@ -1568,7 +1990,9 @@ class MainWindow(
         has_cloud = chunk is not None and chunk.id in (self._dense_clouds | self._sparse_clouds)
         self.act_build_mesh.setEnabled(meshing.is_available() and has_cloud)
         if not meshing.is_available():
-            self.act_build_mesh.setToolTip("Requires Open3D — install with: pip install hylomorph[mesh]")
+            self.act_build_mesh.setToolTip(
+                "Requires Open3D — install with: pip install hylomorph[mesh]"
+            )
         elif not has_cloud:
             self.act_build_mesh.setToolTip("Build a dense cloud first")
         else:
@@ -1582,8 +2006,14 @@ class MainWindow(
             vision = True
         except ImportError:
             vision = False
-        for action in (self.act_calibrate_lens, self.act_detect_targets, self.act_print_targets,
-                       self.act_merge_brackets, self.act_build_panorama, self.act_import_video):
+        for action in (
+            self.act_calibrate_lens,
+            self.act_detect_targets,
+            self.act_print_targets,
+            self.act_merge_brackets,
+            self.act_build_panorama,
+            self.act_import_video,
+        ):
             action.setEnabled(vision and chunk is not None)
             if not vision:
                 action.setToolTip("Needs the vision extra: uv sync --extra vision")
@@ -1595,12 +2025,21 @@ class MainWindow(
         self.act_build_splats.setEnabled(splats_ok and aligned)
         if not splats_ok:
             self.act_build_splats.setToolTip(f"Gaussian splatting {splats_why}")
-        self.act_export_splats.setEnabled(chunk is not None and chunk.splats_status == ReconstructionStatus.BUILT
-                                          and bool(chunk.splats_path))
-        self.act_refine.setEnabled(meshing.is_available() and chunk is not None and bool(chunk.mesh_path)
-                                   and chunk.sparse_cloud_status == ReconstructionStatus.BUILT)
+        self.act_export_splats.setEnabled(
+            chunk is not None
+            and chunk.splats_status == ReconstructionStatus.BUILT
+            and bool(chunk.splats_path)
+        )
+        self.act_refine.setEnabled(
+            meshing.is_available()
+            and chunk is not None
+            and bool(chunk.mesh_path)
+            and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+        )
         if not meshing.is_available():
-            self.act_clean_model.setToolTip("Requires Open3D — install with: pip install hylomorph[mesh]")
+            self.act_clean_model.setToolTip(
+                "Requires Open3D — install with: pip install hylomorph[mesh]"
+            )
         elif not dense_ready:
             self.act_clean_model.setToolTip("Build the dense cloud first")
         else:
@@ -1613,7 +2052,9 @@ class MainWindow(
         self.precision_panel.analyse_button.setEnabled(can_analyse)
         self.act_analyse_precision.setToolTip(
             "Which zones are measured well and which poorly: photos per point, pixel size, view angles, noise "
-            "and estimated precision" if can_analyse else "Build the dense cloud first"
+            "and estimated precision"
+            if can_analyse
+            else "Build the dense cloud first"
         )
         has_photos = chunk is not None and chunk.photo_count > 0
         has_masks = has_photos and bool(chunk.masks_dir)
@@ -1628,10 +2069,14 @@ class MainWindow(
         if not self.act_show_detail.isEnabled() and self.act_show_detail.isChecked():
             self.act_show_detail.setChecked(False)
 
-        mesh_built = chunk is not None and chunk.mesh_status == ReconstructionStatus.BUILT and sparse_built
+        mesh_built = (
+            chunk is not None and chunk.mesh_status == ReconstructionStatus.BUILT and sparse_built
+        )
         self.act_build_texture.setEnabled(texturing.is_available() and mesh_built)
         if not texturing.is_available():
-            self.act_build_texture.setToolTip("Requires Open3D and pycolmap — pip install hylomorph[mesh,colmap]")
+            self.act_build_texture.setToolTip(
+                "Requires Open3D and pycolmap — pip install hylomorph[mesh,colmap]"
+            )
         elif not mesh_built:
             self.act_build_texture.setToolTip("Build Model first")
         else:
@@ -1650,33 +2095,57 @@ class MainWindow(
                 "(DINOv2 + SigLIP 2, on the GPU)"
             )
         has_materials = self._mat_map is not None
-        for action in (self.act_show_materials, self.act_paint_material, self.act_reclassify_materials,
-                       self.act_build_pbr):
+        for action in (
+            self.act_show_materials,
+            self.act_paint_material,
+            self.act_reclassify_materials,
+            self.act_build_pbr,
+        ):
             action.setEnabled(has_materials)
-        self.act_export_blender.setEnabled(meshing.is_available() and chunk is not None
-                                           and chunk.mesh_status == ReconstructionStatus.BUILT
-                                           and bool(chunk.mesh_path))
+        self.act_export_blender.setEnabled(
+            meshing.is_available()
+            and chunk is not None
+            and chunk.mesh_status == ReconstructionStatus.BUILT
+            and bool(chunk.mesh_path)
+        )
         self.act_show_pbr.setEnabled(
-            chunk is not None and bool(chunk.materials_pbr_dir) and Path(chunk.materials_pbr_dir or "").is_dir()
+            chunk is not None
+            and bool(chunk.materials_pbr_dir)
+            and Path(chunk.materials_pbr_dir or "").is_dir()
         )
         has_dense = chunk is not None and chunk.id in self._dense_clouds
-        has_mesh = chunk is not None and chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
+        has_mesh = (
+            chunk is not None
+            and chunk.mesh_status == ReconstructionStatus.BUILT
+            and bool(chunk.mesh_path)
+        )
         self.act_build_dem.setEnabled(has_dense or has_mesh)
-        self.act_build_dem.setToolTip(self.act_build_dem.toolTip() if has_dense or has_mesh
-                                      else "Build the dense cloud (or a model) first")
+        self.act_build_dem.setToolTip(
+            self.act_build_dem.toolTip()
+            if has_dense or has_mesh
+            else "Build the dense cloud (or a model) first"
+        )
         has_dem = self._map_dir(chunk, "dem") is not None
         has_ortho = self._map_dir(chunk, "ortho") is not None
-        self.act_build_ortho.setEnabled(chunk is not None and bool(chunk.sparse_model_dir)
-                                        and chunk.sparse_cloud_status == ReconstructionStatus.BUILT)
+        self.act_build_ortho.setEnabled(
+            chunk is not None
+            and bool(chunk.sparse_model_dir)
+            and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+        )
         self.act_show_map.setEnabled(has_dem or has_ortho)
         self.act_export_dem.setEnabled(has_dem)
         self.act_export_ortho.setEnabled(has_ortho)
         self.act_report.setEnabled(self._gcp_model(chunk) is not None)
-        self.act_export_points.setEnabled(chunk is not None and (chunk.id in self._dense_clouds
-                                                                 or chunk.id in self._sparse_clouds))
-        self.act_export_tiles.setEnabled(chunk is not None and chunk.texture_status == ReconstructionStatus.BUILT
-                                         and bool(chunk.texture_dir)
-                                         and (Path(chunk.texture_dir or "") / "viewport.npz").is_file())
+        self.act_export_points.setEnabled(
+            chunk is not None
+            and (chunk.id in self._dense_clouds or chunk.id in self._sparse_clouds)
+        )
+        self.act_export_tiles.setEnabled(
+            chunk is not None
+            and chunk.texture_status == ReconstructionStatus.BUILT
+            and bool(chunk.texture_dir)
+            and (Path(chunk.texture_dir or "") / "viewport.npz").is_file()
+        )
         self.act_optimize.setEnabled(self._gcp_model(chunk) is not None and bool(chunk.markers))
         several = self.project is not None and len(self.project.manifest.chunks) > 1
         self.act_add_chunk.setEnabled(self.project is not None)
@@ -1702,150 +2171,23 @@ class MainWindow(
         else:
             QMessageBox.information(self, title, text)
 
-
-
-
-
-
-
-
-
-
     # -- processing graph ---------------------------------------------------
-
-
-
-
-
-
-
-
-
-
 
     # -- processing flow: record, report, replay, compare -------------------
 
-
-
-
-
-
-
-
-
-
-
-
     # -- maps: DEM and orthomosaic ----------------------------------------
-
-
-
-
-
-
-
-
-
 
     # -- chunks ------------------------------------------------------------------
 
-
     # -- video, cameras, brackets, panoramas ---------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
 
     # -- custom nodes and render farm -------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     # -- ground control --------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     # -- sections -------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     # ------------------------------------------------------------ drawings kept
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     def _open_repository(self) -> None:
         from PySide6.QtCore import QUrl
@@ -1862,7 +2204,9 @@ class MainWindow(
         dialog = QDialog(self)
         dialog.setWindowTitle("About Hylomorph")
         logo = QLabel()
-        logo.setPixmap(logo_pixmap(360, dark=theme.current == "Dark", ratio=self.devicePixelRatioF()))
+        logo.setPixmap(
+            logo_pixmap(360, dark=theme.current == "Dark", ratio=self.devicePixelRatioF())
+        )
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         accent = theme.COLORS["accent"]
         text = QLabel(
@@ -1887,81 +2231,18 @@ class MainWindow(
         dialog.setFixedWidth(440)
         dialog.exec()
 
-
-
-
-
-
-
     # -- clean floating points ------------------------------------------------
 
-
-
-
-
     # -- surfaces -------------------------------------------------------------
-
-
-
-
-
-
-
-
 
     _PICK_COLOR = (1.0, 0.85, 0.1, 1.0)
     _REFINED_COLOR = (0.2, 0.9, 1.0, 1.0)
 
-
     # -- refine a surface ------------------------------------------------------
-
-
-
-
-
-
-
 
     # -- materials -------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     # -- scale ---------------------------------------------------------------
-
-
-
-
 
     def _refresh_all(self) -> None:
         self._refreshing = True
@@ -1972,14 +2253,18 @@ class MainWindow(
         self._sync_graph()  # another chunk, undo, a finished stage: graph and states follow
         self._sync_markers()
         if self._orthos_dialog is not None:
-            self._orthos_dialog.set_entries(self._ortho_entries(self.project.active_chunk if self.project else None))
+            self._orthos_dialog.set_entries(
+                self._ortho_entries(self.project.active_chunk if self.project else None)
+            )
 
     def _refresh_all_inner(self) -> None:
         self._load_saved_results()
         chunk = self.project.active_chunk if self.project else None
         self.workspace_panel.refresh(self.project)
         self.photos_panel.refresh(chunk)
-        self.photos_panel.set_masked(masks.masked_ids(chunk.masks_dir) if chunk is not None else set())
+        self.photos_panel.set_masked(
+            masks.masked_ids(chunk.masks_dir) if chunk is not None else set()
+        )
         if self.photos_panel.mode == "details":
             self._fill_photo_stats()
         self._on_photos_selected(self.photos_panel.selected_ids())
@@ -1988,7 +2273,9 @@ class MainWindow(
         self._sync_materials(chunk)
         self._sync_precision(chunk)
         classes = self._detail_classes(chunk) if self.act_show_detail.isChecked() else None
-        self.viewport.set_mesh_colors(retopology.class_colors(classes) if classes is not None else None, redraw=False)
+        self.viewport.set_mesh_colors(
+            retopology.class_colors(classes) if classes is not None else None, redraw=False
+        )
         self.viewport.refresh(
             chunk,
             self._sparse_clouds.get(chunk.id) if chunk else None,

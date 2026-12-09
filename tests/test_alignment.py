@@ -12,11 +12,15 @@ from hylomorph.core.chunk import Chunk
 from hylomorph.core.image import ExifData, Image
 from hylomorph.engines.colmap import sfm
 
-SAMPLES = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+SAMPLES = sorted(
+    (Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG")
+)
 
 
 def _image(width=4000, height=3000, f35=None):
-    return Image(id="x", path=Path("x.jpg"), width=width, height=height, exif=ExifData(focal_length_35mm=f35))
+    return Image(
+        id="x", path=Path("x.jpg"), width=width, height=height, exif=ExifData(focal_length_35mm=f35)
+    )
 
 
 def test_lens_model_from_the_photos():
@@ -36,7 +40,9 @@ def test_auto_uses_the_vocabulary_tree_for_big_sets(tmp_path: Path):
     assert sfm._choose_pairing(chunk, sfm.AlignmentSettings(), tmp_path / "db") == "Vocabulary tree"
 
 
-@pytest.mark.skipif(not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos")
+@pytest.mark.skipif(
+    not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos"
+)
 def test_add_photos_to_an_alignment(tmp_path: Path):
     chunk = Chunk(name="c")
     chunk.add_photos(SAMPLES[::3])
@@ -51,8 +57,14 @@ def test_add_photos_to_an_alignment(tmp_path: Path):
     added = [p for k, p in enumerate(SAMPLES) if k % 3 == 1]
     chunk.add_photos(added)
     messages: list[str] = []
-    second = sfm.align_photos(chunk, tmp_path / "a2", staging, settings=settings, extend=tmp_path / "a1",
-                              progress=messages.append)
+    second = sfm.align_photos(
+        chunk,
+        tmp_path / "a2",
+        staging,
+        settings=settings,
+        extend=tmp_path / "a1",
+        progress=messages.append,
+    )
     assert any(f"Adding {len(added)} photo(s)" in m for m in messages)
     assert second.cameras_aligned > first.cameras_aligned
     after = {p.image_name: np.array(p.center) for p in second.camera_poses}
@@ -66,7 +78,9 @@ def test_add_photos_to_an_alignment(tmp_path: Path):
         sfm.align_photos(chunk, tmp_path / "a3", staging, settings=settings, extend=tmp_path / "a2")
 
 
-@pytest.mark.skipif(not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos")
+@pytest.mark.skipif(
+    not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos"
+)
 def test_a_fixed_lens_calibration_is_kept(tmp_path: Path):
     import pycolmap
 
@@ -76,11 +90,25 @@ def test_a_fixed_lens_calibration_is_kept(tmp_path: Path):
     chunk.add_photos(SAMPLES[::3])
     first = next(iter(chunk.images.values()))
     params = [1350.0, 1350.0, first.width / 2, first.height / 2, -0.02, 0.01, 0.0, 0.0]
-    chunk.lens_calibrations.append(LensCalibration(first.width, first.height, params, 0.2, 12,
-                                                   first.exif.camera_make, first.exif.camera_model).to_json())
+    chunk.lens_calibrations.append(
+        LensCalibration(
+            first.width,
+            first.height,
+            params,
+            0.2,
+            12,
+            first.exif.camera_make,
+            first.exif.camera_model,
+        ).to_json()
+    )
     messages: list[str] = []
-    result = sfm.align_photos(chunk, tmp_path / "a", tmp_path / "s", progress=messages.append,
-                              settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096))
+    result = sfm.align_photos(
+        chunk,
+        tmp_path / "a",
+        tmp_path / "s",
+        progress=messages.append,
+        settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096),
+    )
     assert any("chessboard calibration" in m for m in messages)
     cameras = pycolmap.Reconstruction(result.model_dir).cameras
     assert len(cameras) == 1
@@ -92,15 +120,24 @@ def test_a_fixed_lens_calibration_is_kept(tmp_path: Path):
     assert np.allclose(list(camera.params), expected, rtol=1e-6, atol=1e-9)
 
 
-@pytest.mark.skipif(not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos")
+@pytest.mark.skipif(
+    not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos"
+)
 def test_the_alignment_is_shown_while_it_forms(tmp_path: Path):
     chunk = Chunk(name="c")
     chunk.add_photos(SAMPLES[::3])
     seen: list[sfm.LiveAlignment] = []
-    result = sfm.align_photos(chunk, tmp_path / "a", tmp_path / "s", preview=seen.append,
-                              settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096))
+    result = sfm.align_photos(
+        chunk,
+        tmp_path / "a",
+        tmp_path / "s",
+        preview=seen.append,
+        settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096),
+    )
     assert len(seen) >= 2
-    assert all(live.total == len(chunk.images) and len(live.poses) == live.registered for live in seen)
+    assert all(
+        live.total == len(chunk.images) and len(live.poses) == live.registered for live in seen
+    )
     assert all(len(live.cloud) > 0 for live in seen)
     # the model grows; leftover models far smaller than it are not shown
     biggest = 0
@@ -121,9 +158,20 @@ def test_viewport_draws_an_alignment_live_then_lets_it_go(qtbot):
     rng = np.random.default_rng(0)
 
     def live(scale: float, cameras: int) -> sfm.LiveAlignment:
-        cloud = sfm.SparsePointCloud(xyz=rng.normal(size=(200, 3)) * scale, rgb=np.full((200, 3), 128, np.uint8))
-        poses = [sfm.CameraPose(f"{k}.jpg", (float(k) * scale / 10, 0.0, -scale), np.eye(3).tolist(), 400, 300, 300.0)
-                 for k in range(cameras)]
+        cloud = sfm.SparsePointCloud(
+            xyz=rng.normal(size=(200, 3)) * scale, rgb=np.full((200, 3), 128, np.uint8)
+        )
+        poses = [
+            sfm.CameraPose(
+                f"{k}.jpg",
+                (float(k) * scale / 10, 0.0, -scale),
+                np.eye(3).tolist(),
+                400,
+                300,
+                300.0,
+            )
+            for k in range(cameras)
+        ]
         return sfm.LiveAlignment(cloud, poses, cameras, 20)
 
     view = Viewport()
@@ -138,7 +186,11 @@ def test_viewport_draws_an_alignment_live_then_lets_it_go(qtbot):
 
     first = live(1, 3)
     view.show_live_alignment(first)
-    assert view._live == "alignment" and view._source_cloud is first.cloud and len(view._camera_poses) == 3
+    assert (
+        view._live == "alignment"
+        and view._source_cloud is first.cloud
+        and len(view._camera_poses) == 3
+    )
     fits = view._live_fits
     view.show_live_alignment(live(1.2, 4))  # about as big: the view stays put
     assert view._live_fits == fits

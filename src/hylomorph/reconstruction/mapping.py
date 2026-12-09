@@ -102,13 +102,25 @@ class MapFrame:
         return (np.asarray(plane, dtype=np.float64) - self.offset) @ np.linalg.inv(self.linear).T
 
     def to_json(self) -> dict:
-        return {"linear": self.linear.tolist(), "offset": self.offset.tolist(), "units": self.units,
-                "epsg": self.epsg, "crs_name": self.crs_name, "fit_rms": self.fit_rms}
+        return {
+            "linear": self.linear.tolist(),
+            "offset": self.offset.tolist(),
+            "units": self.units,
+            "epsg": self.epsg,
+            "crs_name": self.crs_name,
+            "fit_rms": self.fit_rms,
+        }
 
     @classmethod
     def from_json(cls, d: dict) -> MapFrame:
-        return cls(np.array(d["linear"]), np.array(d["offset"]), d["units"], d.get("epsg"),
-                   d.get("crs_name", "Local coordinates"), d.get("fit_rms", 0.0))
+        return cls(
+            np.array(d["linear"]),
+            np.array(d["offset"]),
+            d["units"],
+            d.get("epsg"),
+            d.get("crs_name", "Local coordinates"),
+            d.get("fit_rms", 0.0),
+        )
 
 
 def map_frame(chunk, poses, display: tuple[np.ndarray, np.ndarray]) -> MapFrame:
@@ -140,12 +152,21 @@ def map_frame(chunk, poses, display: tuple[np.ndarray, np.ndarray]) -> MapFrame:
         b = np.array([coef[2, 0], coef[2, 1], frame.altitude])
         linear = a @ (fit.scale * fit.rotation)
         offset = a @ fit.translation + b
-        return MapFrame(linear, offset, "m", georef.utm_epsg(zone, north),
-                        f"WGS 84 / UTM zone {zone}{'N' if north else 'S'}", rms)
+        return MapFrame(
+            linear,
+            offset,
+            "m",
+            georef.utm_epsg(zone, north),
+            f"WGS 84 / UTM zone {zone}{'N' if north else 'S'}",
+            rms,
+        )
     rotation, translation = display
     scale = chunk.metres_per_unit or 1.0
-    return MapFrame(scale * np.asarray(rotation, dtype=np.float64), scale * np.asarray(translation, dtype=np.float64),
-                    "m" if chunk.metres_per_unit else "units")
+    return MapFrame(
+        scale * np.asarray(rotation, dtype=np.float64),
+        scale * np.asarray(translation, dtype=np.float64),
+        "m" if chunk.metres_per_unit else "units",
+    )
 
 
 def gcp_frame(chunk) -> MapFrame | None:
@@ -156,8 +177,14 @@ def gcp_frame(chunk) -> MapFrame | None:
         return None
     rotation = np.asarray(data["rotation"], dtype=np.float64)
     rms = (data.get("control_rmse") or [0, 0, 0, 0])[3]
-    return MapFrame(data["scale"] * rotation, np.asarray(data["translation"], dtype=np.float64), "m",
-                    data.get("epsg"), data.get("crs_name") or "Local coordinates (m)", float(rms))
+    return MapFrame(
+        data["scale"] * rotation,
+        np.asarray(data["translation"], dtype=np.float64),
+        "m",
+        data.get("epsg"),
+        data.get("crs_name") or "Local coordinates (m)",
+        float(rms),
+    )
 
 
 def view_axes(elevation: float, azimuth: float) -> np.ndarray:
@@ -202,8 +229,14 @@ def view_frame(base: MapFrame, rows: np.ndarray, name: str = "") -> MapFrame:
     rows = orthonormal_rows(rows)
     if np.allclose(rows, np.eye(3), atol=1e-9):
         return base
-    return MapFrame(rows @ base.linear, rows @ base.offset, base.units, None,
-                    f"View{': ' + name if name else ''}, axes of {base.crs_name}", base.fit_rms)
+    return MapFrame(
+        rows @ base.linear,
+        rows @ base.offset,
+        base.units,
+        None,
+        f"View{': ' + name if name else ''}, axes of {base.crs_name}",
+        base.fit_rms,
+    )
 
 
 # ------------------------------------------------------------------ geotiff
@@ -238,8 +271,18 @@ def _geotags(x0: float, y0: float, pixel: float, epsg: int | None, nodata: float
     return tags
 
 
-def write_georeferenced(path: Path, data, shape: tuple, dtype, x0: float, y0: float, pixel: float,
-                        epsg: int | None, nodata: float | None = None, georeference: bool = True) -> None:
+def write_georeferenced(
+    path: Path,
+    data,
+    shape: tuple,
+    dtype,
+    x0: float,
+    y0: float,
+    pixel: float,
+    epsg: int | None,
+    nodata: float | None = None,
+    georeference: bool = True,
+) -> None:
     """A tiled, deflate-compressed GeoTIFF (BigTIFF when large), plus a
     world file (.tfw) and, in UTM, a .prj; a plain TIFF without
     `georeference`. `data` is an array or an iterator of TILE x TILE
@@ -250,15 +293,25 @@ def write_georeferenced(path: Path, data, shape: tuple, dtype, x0: float, y0: fl
     photometric = "rgb" if len(shape) == 3 and shape[2] in (3, 4) else "minisblack"
     extrasamples = ("unassalpha",) if len(shape) == 3 and shape[2] == 4 else None
     tifffile.imwrite(
-        path, data, shape=shape, dtype=dtype, tile=(TILE, TILE), compression="zlib", bigtiff=big,
-        photometric=photometric, extrasamples=extrasamples,
-        extratags=_geotags(x0, y0, pixel, epsg, nodata) if georeference else [], metadata=None,
+        path,
+        data,
+        shape=shape,
+        dtype=dtype,
+        tile=(TILE, TILE),
+        compression="zlib",
+        bigtiff=big,
+        photometric=photometric,
+        extrasamples=extrasamples,
+        extratags=_geotags(x0, y0, pixel, epsg, nodata) if georeference else [],
+        metadata=None,
     )
     if georeference:
         write_world_file(path, ".tfw", x0, y0, pixel, epsg)
 
 
-def write_world_file(path: Path, suffix: str, x0: float, y0: float, pixel: float, epsg: int | None) -> None:
+def write_world_file(
+    path: Path, suffix: str, x0: float, y0: float, pixel: float, epsg: int | None
+) -> None:
     """World file (pixel centres) and, in UTM, a .prj next to an image."""
     path.with_suffix(suffix).write_text(
         f"{pixel:.10f}\n0\n0\n{-pixel:.10f}\n{x0 + pixel / 2:.6f}\n{y0 - pixel / 2:.6f}\n"
@@ -268,23 +321,41 @@ def write_world_file(path: Path, suffix: str, x0: float, y0: float, pixel: float
         path.with_suffix(".prj").write_text(prj)
 
 
-def write_image(path: Path, tiles: Iterator[np.ndarray], shape: tuple, fmt: str, x0: float, y0: float,
-                pixel: float, epsg: int | None, georeference: bool, jpeg_quality: int = 90) -> None:
+def write_image(
+    path: Path,
+    tiles: Iterator[np.ndarray],
+    shape: tuple,
+    fmt: str,
+    x0: float,
+    y0: float,
+    pixel: float,
+    epsg: int | None,
+    georeference: bool,
+    jpeg_quality: int = 90,
+) -> None:
     """An RGBA uint8 raster given as TILE x TILE tiles (row-major) in a
     format: TIFF streams (GeoTIFF when georeferenced), PNG keeps the
     transparency, JPEG has none (no-data turns white). PNG and JPEG get
     a world file (.pgw / .jgw) when georeferenced."""
     if fmt == "TIFF":
-        write_georeferenced(path, tiles, shape, np.uint8, x0, y0, pixel, epsg, georeference=georeference)
+        write_georeferenced(
+            path, tiles, shape, np.uint8, x0, y0, pixel, epsg, georeference=georeference
+        )
         return
     from PIL import Image as PILImage
 
     height, width = shape[:2]
     if width * height > IMAGE_MAX_PIXELS:
-        raise ValueError(f"{width:,} × {height:,} pixels is too large for {fmt}: choose TIFF or a coarser pixel")
+        raise ValueError(
+            f"{width:,} × {height:,} pixels is too large for {fmt}: choose TIFF or a coarser pixel"
+        )
     if fmt == "JPEG" and max(width, height) > 65_500:
-        raise ValueError("JPEG images are at most 65,500 pixels a side: choose TIFF or a coarser pixel")
-    image = np.zeros((int(np.ceil(height / TILE)) * TILE, int(np.ceil(width / TILE)) * TILE, shape[2]), np.uint8)
+        raise ValueError(
+            "JPEG images are at most 65,500 pixels a side: choose TIFF or a coarser pixel"
+        )
+    image = np.zeros(
+        (int(np.ceil(height / TILE)) * TILE, int(np.ceil(width / TILE)) * TILE, shape[2]), np.uint8
+    )
     cols = image.shape[1] // TILE
     for k, tile in enumerate(tiles):
         r, c = divmod(k, cols)
@@ -295,7 +366,9 @@ def write_image(path: Path, tiles: Iterator[np.ndarray], shape: tuple, fmt: str,
     else:
         rgb = image[..., :3].copy()
         rgb[image[..., 3] == 0] = 255
-        PILImage.fromarray(rgb).save(path, quality=int(jpeg_quality), subsampling=0 if jpeg_quality >= 90 else 2)
+        PILImage.fromarray(rgb).save(
+            path, quality=int(jpeg_quality), subsampling=0 if jpeg_quality >= 90 else 2
+        )
     if georeference:
         write_world_file(path, WORLD_SUFFIX[fmt], x0, y0, pixel, epsg)
 
@@ -346,7 +419,12 @@ class DemInfo:
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
-        return self.x0, self.y0 - self.height * self.resolution, self.x0 + self.width * self.resolution, self.y0
+        return (
+            self.x0,
+            self.y0 - self.height * self.resolution,
+            self.x0 + self.width * self.resolution,
+            self.y0,
+        )
 
 
 @dataclass
@@ -446,14 +524,18 @@ def build_dem(
     width = max(int(np.ceil((xmax - x0) / resolution)), 1)
     height = max(int(np.ceil((y0 - ymin) / resolution)), 1)
     if width * height > 400_000_000:
-        raise ValueError(f"The DEM would be {width:,} × {height:,} pixels: choose a coarser resolution")
+        raise ValueError(
+            f"The DEM would be {width:,} × {height:,} pixels: choose a coarser resolution"
+        )
     say(f"DEM grid {width:,} × {height:,} at {resolution:g} {frame.units}/pixel")
 
     if settings.source == "Mesh":
         import open3d as o3d
 
         scene = o3d.t.geometry.RaycastingScene()
-        scene.add_triangles(o3d.core.Tensor(points.astype(np.float32)), o3d.core.Tensor(triangles.astype(np.uint32)))
+        scene.add_triangles(
+            o3d.core.Tensor(points.astype(np.float32)), o3d.core.Tensor(triangles.astype(np.uint32))
+        )
         top = float(points[:, 2].max()) + 10 * resolution
         z = np.full((height, width), NODATA)
         for r0 in range(0, height, 512):
@@ -462,10 +544,18 @@ def build_dem(
             yy = y0 - (rows + 0.5) * resolution
             xx = x0 + (np.arange(width) + 0.5) * resolution
             gx, gy = np.meshgrid(xx, yy)
-            rays = np.c_[gx.ravel(), gy.ravel(), np.full(gx.size, top), np.zeros(gx.size), np.zeros(gx.size),
-                         -np.ones(gx.size)].astype(np.float32)
+            rays = np.c_[
+                gx.ravel(),
+                gy.ravel(),
+                np.full(gx.size, top),
+                np.zeros(gx.size),
+                np.zeros(gx.size),
+                -np.ones(gx.size),
+            ].astype(np.float32)
             t = scene.cast_rays(o3d.core.Tensor(rays))["t_hit"].numpy()
-            z[rows[0] : rows[-1] + 1] = np.where(np.isfinite(t), top - t, NODATA).reshape(len(rows), width)
+            z[rows[0] : rows[-1] + 1] = np.where(np.isfinite(t), top - t, NODATA).reshape(
+                len(rows), width
+            )
         valid = z != NODATA
     else:
         col = np.floor((points[:, 0] - x0) / resolution).astype(np.int64)
@@ -491,16 +581,30 @@ def build_dem(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     say("Writing dem.tif…")
-    write_georeferenced(out_dir / "dem.tif", _tiles(z), z.shape, np.float32, x0, y0, resolution, frame.epsg, NODATA)
+    write_georeferenced(
+        out_dir / "dem.tif", _tiles(z), z.shape, np.float32, x0, y0, resolution, frame.epsg, NODATA
+    )
     zs = z[valid]
-    info = DemInfo(width, height, float(resolution), float(x0), float(y0),
-                   float(zs.min()) if len(zs) else 0.0, float(zs.max()) if len(zs) else 0.0,
-                   float(valid.mean()), settings.source, settings.interpolation, frame.to_json(),
-                   time.monotonic() - started)
+    info = DemInfo(
+        width,
+        height,
+        float(resolution),
+        float(x0),
+        float(y0),
+        float(zs.min()) if len(zs) else 0.0,
+        float(zs.max()) if len(zs) else 0.0,
+        float(valid.mean()),
+        settings.source,
+        settings.interpolation,
+        frame.to_json(),
+        time.monotonic() - started,
+    )
     (out_dir / "dem.json").write_text(json.dumps(asdict(info), indent=1))
     _save_preview(out_dir / "dem_preview.png", dem_colours(z, resolution))
-    say(f"DEM done: {width:,} × {height:,}, heights {info.zmin:.2f}–{info.zmax:.2f} {frame.units}, "
-        f"{100 * info.coverage:.0f}% covered")
+    say(
+        f"DEM done: {width:,} × {height:,}, heights {info.zmin:.2f}–{info.zmax:.2f} {frame.units}, "
+        f"{100 * info.coverage:.0f}% covered"
+    )
     return DemResult(out_dir, info)
 
 
@@ -543,8 +647,12 @@ def _dense_bounds(xy: np.ndarray) -> tuple[tuple[float, float, float, float], fl
     ys, xs = np.divmod(np.flatnonzero(dense), shape[0])
     capped = np.minimum(counts[dense], 4 * typical).sum()
     spacing = float(np.sqrt(dense.sum() * cell**2 / max(capped, 1)))
-    bounds = (float(lo[0] + xs.min() * cell), float(lo[1] + ys.min() * cell),
-              float(lo[0] + (xs.max() + 1) * cell), float(lo[1] + (ys.max() + 1) * cell))
+    bounds = (
+        float(lo[0] + xs.min() * cell),
+        float(lo[1] + ys.min() * cell),
+        float(lo[0] + (xs.max() + 1) * cell),
+        float(lo[1] + (ys.max() + 1) * cell),
+    )
     return bounds, max(spacing, 1e-6)
 
 
@@ -570,9 +678,19 @@ def dem_colours(z: np.ndarray, resolution: float, max_px: int = PREVIEW_PX) -> n
     slope = np.arctan(np.hypot(gx, gy))
     aspect = np.arctan2(-gx, gy)
     az, alt = np.radians(315), np.radians(45)
-    shade = np.clip(np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect), 0, 1)
+    shade = np.clip(
+        np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect), 0, 1
+    )
     t = np.clip((filled - lo) / max(hi - lo, 1e-9), 0, 1)
-    stops = np.array([[0.16, 0.36, 0.60], [0.25, 0.62, 0.38], [0.86, 0.82, 0.45], [0.70, 0.45, 0.30], [0.96, 0.96, 0.96]])
+    stops = np.array(
+        [
+            [0.16, 0.36, 0.60],
+            [0.25, 0.62, 0.38],
+            [0.86, 0.82, 0.45],
+            [0.70, 0.45, 0.30],
+            [0.96, 0.96, 0.96],
+        ]
+    )
     pos = t * (len(stops) - 1)
     i = np.minimum(pos.astype(int), len(stops) - 2)
     f = (pos - i)[..., None]
@@ -707,9 +825,21 @@ def _photos(chunk, model_dir: Path, frame: MapFrame) -> list[_Photo]:
             continue
         w, h = photo_size(chunk, image_id)
         pose = image.cam_from_world().matrix()
-        out.append(_Photo(image.name, image_id, path, image.camera, pose[:, :3], pose[:, 3],
-                          frame.to_plane(np.asarray(image.projection_center())[None])[0],
-                          w / image.camera.width, w, h, rec))
+        out.append(
+            _Photo(
+                image.name,
+                image_id,
+                path,
+                image.camera,
+                pose[:, :3],
+                pose[:, 3],
+                frame.to_plane(np.asarray(image.projection_center())[None])[0],
+                w / image.camera.width,
+                w,
+                h,
+                rec,
+            )
+        )
     return out
 
 
@@ -732,7 +862,9 @@ class _PhotoCache:
         return rgb
 
 
-def _project(photo: _Photo, frame: MapFrame, plane_pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _project(
+    photo: _Photo, frame: MapFrame, plane_pts: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     """Plane points -> original photo pixel coordinates, and depth."""
     cloud = frame.to_cloud(plane_pts)
     cam = cloud @ photo.rot.T + photo.trans
@@ -740,7 +872,9 @@ def _project(photo: _Photo, frame: MapFrame, plane_pts: np.ndarray) -> tuple[np.
     px = np.full((len(cloud), 2), -1e9)
     front = depth > 1e-9
     if front.any():
-        px[front] = np.asarray(photo.camera.img_from_cam(cam[front]), dtype=np.float64) * photo.scale
+        px[front] = (
+            np.asarray(photo.camera.img_from_cam(cam[front]), dtype=np.float64) * photo.scale
+        )
     return px, depth
 
 
@@ -800,7 +934,12 @@ def plane_surface(
         xmin, ymin = max(xmin, lo[0] - margin), max(ymin, lo[1] - margin)
         xmax, ymax = min(xmax, hi[0] + margin), min(ymax, hi[1] + margin)
     else:
-        inside = (points[:, 0] >= xmin) & (points[:, 0] <= xmax) & (points[:, 1] >= ymin) & (points[:, 1] <= ymax)
+        inside = (
+            (points[:, 0] >= xmin)
+            & (points[:, 0] <= xmax)
+            & (points[:, 1] >= ymin)
+            & (points[:, 1] <= ymax)
+        )
         heights = np.sort(points[inside, 2])
         ground = float(np.median(heights[: max(len(heights) // 2, 1)]))
     resolution = _nice(max(xmax - xmin, ymax - ymin) / 500)
@@ -810,12 +949,27 @@ def plane_surface(
     height = max(int(np.ceil((y0 - ymin) / resolution)), 1)
     z = np.full((height, width), ground, np.float32)
     out_dir.mkdir(parents=True, exist_ok=True)
-    write_georeferenced(out_dir / "dem.tif", _tiles(z), z.shape, np.float32, x0, y0, resolution, frame.epsg, NODATA)
-    info = DemInfo(width, height, float(resolution), float(x0), float(y0), ground, ground, 1.0, "Plane",
-                   "Extrapolated", frame.to_json())
+    write_georeferenced(
+        out_dir / "dem.tif", _tiles(z), z.shape, np.float32, x0, y0, resolution, frame.epsg, NODATA
+    )
+    info = DemInfo(
+        width,
+        height,
+        float(resolution),
+        float(x0),
+        float(y0),
+        ground,
+        ground,
+        1.0,
+        "Plane",
+        "Extrapolated",
+        frame.to_json(),
+    )
     (out_dir / "dem.json").write_text(json.dumps(asdict(info), indent=1))
-    say(f"Flat surface at height {ground:.2f} {frame.units} over {width * resolution:.0f} × "
-        f"{height * resolution:.0f} {frame.units}")
+    say(
+        f"Flat surface at height {ground:.2f} {frame.units} over {width * resolution:.0f} × "
+        f"{height * resolution:.0f} {frame.units}"
+    )
     return DemResult(out_dir, info)
 
 
@@ -846,19 +1000,35 @@ def orthomosaic(
         frame = view_frame(frame, rows, view_title(settings.view))
     box = region if settings.region else None
     if not top and settings.surface not in VIEW_SURFACES:
-        raise ValueError("A side view is projected onto the model or the dense cloud: choose one of them")
+        raise ValueError(
+            "A side view is projected onto the model or the dense cloud: choose one of them"
+        )
     if settings.surface == "Mesh":
         if mesh_path is None or frame is None:
             raise ValueError("Build the model first")
-        surface = build_dem(None, mesh_path, frame, out_dir / "surface",
-                            DemSettings(source="Mesh", interpolation="Enabled"), progress, cancel_token,
-                            region=box).out_dir
+        surface = build_dem(
+            None,
+            mesh_path,
+            frame,
+            out_dir / "surface",
+            DemSettings(source="Mesh", interpolation="Enabled"),
+            progress,
+            cancel_token,
+            region=box,
+        ).out_dir
     elif settings.surface == "Dense cloud":
         if dense_points is None or frame is None:
             raise ValueError("Build the dense cloud first")
-        surface = build_dem(dense_points, None, frame, out_dir / "surface",
-                            DemSettings(interpolation="Enabled", aggregate="Mean" if top else "Front"),
-                            progress, cancel_token, region=box).out_dir
+        surface = build_dem(
+            dense_points,
+            None,
+            frame,
+            out_dir / "surface",
+            DemSettings(interpolation="Enabled", aggregate="Mean" if top else "Front"),
+            progress,
+            cancel_token,
+            region=box,
+        ).out_dir
     elif settings.surface == "Plane":
         if tie_points is None or frame is None:
             raise ValueError("Align the photos first")
@@ -870,7 +1040,9 @@ def orthomosaic(
         surface = plane_surface(points, frame, out_dir / "surface", centres, progress).out_dir
     else:
         if dem_dir is None:
-            raise ValueError("Build the DEM first, or choose the model, the dense cloud or a plane as the surface")
+            raise ValueError(
+                "Build the DEM first, or choose the model, the dense cloud or a plane as the surface"
+            )
         surface = dem_dir
     result = build_orthomosaic(chunk, model_dir, surface, out_dir, settings, progress, cancel_token)
     if settings.materials and materials is not None:
@@ -922,18 +1094,28 @@ def build_orthomosaic(
         if k % 10 == 0:
             say(f"Choosing photos per area: {k + 1}/{len(photos)}")
         px, depth = _project(photo, frame, pts)
-        inside = ground & (depth > 0) & (px[:, 0] >= 0) & (px[:, 0] < photo.width) & (px[:, 1] >= 0) & (
-            px[:, 1] < photo.height)
+        inside = (
+            ground
+            & (depth > 0)
+            & (px[:, 0] >= 0)
+            & (px[:, 0] < photo.width)
+            & (px[:, 1] >= 0)
+            & (px[:, 1] < photo.height)
+        )
         idx = np.flatnonzero(inside)
         if len(idx) == 0:
             continue
         # Hidden by higher ground: a z-buffer of the coarse DEM in this photo.
         zb_scale = 400 / max(photo.width, photo.height)
         zw, zh = int(photo.width * zb_scale) + 1, int(photo.height * zb_scale) + 1
-        zcell = (px[idx, 1] * zb_scale).astype(np.int64) * zw + (px[idx, 0] * zb_scale).astype(np.int64)
+        zcell = (px[idx, 1] * zb_scale).astype(np.int64) * zw + (px[idx, 0] * zb_scale).astype(
+            np.int64
+        )
         zbuf = np.full(zw * zh, np.inf)
         np.minimum.at(zbuf, zcell, depth[idx])
-        seen = depth[idx] <= zbuf[zcell] * 1.01 + 2 * cell / max(np.cbrt(abs(np.linalg.det(frame.linear))), 1e-12)
+        seen = depth[idx] <= zbuf[zcell] * 1.01 + 2 * cell / max(
+            np.cbrt(abs(np.linalg.det(frame.linear))), 1e-12
+        )
         idx = idx[seen]
         ray = photo.centre - pts[idx]
         dist = np.linalg.norm(ray, axis=1)
@@ -946,8 +1128,16 @@ def build_orthomosaic(
         if masks_on:
             keep = photo_masks.load_mask(chunk.masks_dir, photo.image_id)
             if keep is not None:
-                mr = np.clip((px[idx, 1] * keep.shape[0] / photo.height).astype(np.int64), 0, keep.shape[0] - 1)
-                mc = np.clip((px[idx, 0] * keep.shape[1] / photo.width).astype(np.int64), 0, keep.shape[1] - 1)
+                mr = np.clip(
+                    (px[idx, 1] * keep.shape[0] / photo.height).astype(np.int64),
+                    0,
+                    keep.shape[0] - 1,
+                )
+                mc = np.clip(
+                    (px[idx, 0] * keep.shape[1] / photo.width).astype(np.int64),
+                    0,
+                    keep.shape[1] - 1,
+                )
                 s = np.where(keep[mr, mc], s, 0.0)
         scores[k, idx] = s
         better = s > best_score[idx]
@@ -966,9 +1156,13 @@ def build_orthomosaic(
     width = max(int(np.ceil(span_x / resolution)), 1)
     height = max(int(np.ceil(span_y / resolution)), 1)
     if width * height > 2_000_000_000:
-        raise ValueError(f"The orthomosaic would be {width:,} × {height:,} pixels: choose a coarser resolution")
-    say(f"Orthomosaic {width:,} × {height:,} at {resolution:g} {frame.units}/pixel; "
-        f"{int((best > 0).sum()):,} of {gw * gh:,} areas seen, smoothing the photo choice…")
+        raise ValueError(
+            f"The orthomosaic would be {width:,} × {height:,} pixels: choose a coarser resolution"
+        )
+    say(
+        f"Orthomosaic {width:,} × {height:,} at {resolution:g} {frame.units}/pixel; "
+        f"{int((best > 0).sum()):,} of {gw * gh:,} areas seen, smoothing the photo choice…"
+    )
     # Mode filter: fewer, larger patches (seams cross fewer features).
     for _ in range(2):
         present = np.unique(labels[labels >= 0])
@@ -997,7 +1191,9 @@ def build_orthomosaic(
         elif settings.blending == "Disabled":
             w = (labels == lab).astype(np.float32)
         else:
-            w = np.where(visible, ndimage.gaussian_filter((labels == lab).astype(np.float32), 1.2), 0.0)
+            w = np.where(
+                visible, ndimage.gaussian_filter((labels == lab).astype(np.float32), 1.2), 0.0
+            )
         if w.max() > 1e-4:
             weights[int(lab)] = w.astype(np.float32)
     say(f"{len(weights)} photos contribute; colouring the map…")
@@ -1060,15 +1256,29 @@ def build_orthomosaic(
                 continue
             photo = photos[lab]
             px, depth = _project(photo, frame, pts_ok[sel])
-            inside = (depth > 0) & (px[:, 0] >= 0) & (px[:, 0] < photo.width - 1) & (px[:, 1] >= 0) & (
-                px[:, 1] < photo.height - 1)
+            inside = (
+                (depth > 0)
+                & (px[:, 0] >= 0)
+                & (px[:, 0] < photo.width - 1)
+                & (px[:, 1] >= 0)
+                & (px[:, 1] < photo.height - 1)
+            )
             sel, px = sel[inside], px[inside]
             if len(sel) == 0:
                 continue
             rgb = cache.get(photo)
-            colour = np.stack([ndimage.map_coordinates(rgb[..., ch], [px[:, 1] - 0.5, px[:, 0] - 0.5], order=1,
-                                                       mode="nearest")
-                               for ch in range(3)], axis=1).astype(np.float32) * gains[lab]
+            colour = (
+                np.stack(
+                    [
+                        ndimage.map_coordinates(
+                            rgb[..., ch], [px[:, 1] - 0.5, px[:, 0] - 0.5], order=1, mode="nearest"
+                        )
+                        for ch in range(3)
+                    ],
+                    axis=1,
+                ).astype(np.float32)
+                * gains[lab]
+            )
             acc[sel] += colour * w[sel, None]
             wsum[sel] += w[sel]
         have = wsum > 0
@@ -1079,27 +1289,63 @@ def build_orthomosaic(
 
     fmt = settings.format if settings.format in FORMATS else "TIFF"
     if fmt != "TIFF" and width * height > IMAGE_MAX_PIXELS:
-        raise ValueError(f"{width:,} × {height:,} pixels is too large for {fmt}: choose TIFF or a coarser pixel")
+        raise ValueError(
+            f"{width:,} × {height:,} pixels is too large for {fmt}: choose TIFF or a coarser pixel"
+        )
     image_path = out_dir / f"orthomosaic{SUFFIX[fmt]}"
-    write_image(image_path, bands(), (height, width, 4), fmt, x0, y0, resolution, frame.epsg,
-                settings.georeference, settings.jpeg_quality)
+    write_image(
+        image_path,
+        bands(),
+        (height, width, 4),
+        fmt,
+        x0,
+        y0,
+        resolution,
+        frame.epsg,
+        settings.georeference,
+        settings.jpeg_quality,
+    )
     PILImage.fromarray(preview).save(out_dir / "ortho_preview.png")
     if settings.georeference:
-        write_georef_json(out_dir / "georef.json", frame, settings.rows(), x0, y0, resolution, dem_dir)
-    info = OrthoInfo(width, height, float(resolution), float(x0), float(y0), len(weights),
-                     covered / max(width * height, 1), settings.blending, frame.to_json(),
-                     time.monotonic() - started, settings.surface, settings.view,
-                     settings.name or f"Orthomosaic {view_title(settings.view)}", image_path.name, fmt,
-                     settings.georeference, "", folder_bytes(out_dir))
+        write_georef_json(
+            out_dir / "georef.json", frame, settings.rows(), x0, y0, resolution, dem_dir
+        )
+    info = OrthoInfo(
+        width,
+        height,
+        float(resolution),
+        float(x0),
+        float(y0),
+        len(weights),
+        covered / max(width * height, 1),
+        settings.blending,
+        frame.to_json(),
+        time.monotonic() - started,
+        settings.surface,
+        settings.view,
+        settings.name or f"Orthomosaic {view_title(settings.view)}",
+        image_path.name,
+        fmt,
+        settings.georeference,
+        "",
+        folder_bytes(out_dir),
+    )
     (out_dir / "ortho.json").write_text(json.dumps(asdict(info), indent=1))
-    say(f"Orthomosaic done: {width:,} × {height:,} px at {resolution:g} {frame.units}, "
-        f"{len(weights)} photos, in {info.seconds:.0f}s")
+    say(
+        f"Orthomosaic done: {width:,} × {height:,} px at {resolution:g} {frame.units}, "
+        f"{len(weights)} photos, in {info.seconds:.0f}s"
+    )
     return OrthoResult(out_dir, info)
 
 
-def material_layer(surface_dir: Path, result: OrthoResult, sites, material_map,
-                   progress: Callable[[str], None] | None = None,
-                   cancel_token: CancelToken | None = None) -> Path:
+def material_layer(
+    surface_dir: Path,
+    result: OrthoResult,
+    sites,
+    material_map,
+    progress: Callable[[str], None] | None = None,
+    cancel_token: CancelToken | None = None,
+) -> Path:
     """materials.tif next to the orthomosaic, over the same area: per
     cell the material of the nearest site (the value is the index in
     materials.json's legend; 255 = unknown or no surface), at the
@@ -1140,16 +1386,44 @@ def material_layer(surface_dir: Path, result: OrthoResult, sites, material_map,
         out[rows[0] : rows[-1] + 1] = block.reshape(len(rows), width)
     out_dir = result.out_dir
     path = out_dir / "materials.tif"
-    write_georeferenced(path, _tiles_u8(out), out.shape, np.uint8, info.x0, info.y0, res, frame.epsg, 255,
-                        georeference=info.georeferenced)
-    legend = [{"value": i, "name": m.name, "kind": m.kind, "color": [round(c * 255) for c in m.color]}
-              for i, m in enumerate(material_map.materials)]
-    counts = np.bincount(out[out != 255], minlength=len(legend)) if (out != 255).any() else np.zeros(len(legend))
+    write_georeferenced(
+        path,
+        _tiles_u8(out),
+        out.shape,
+        np.uint8,
+        info.x0,
+        info.y0,
+        res,
+        frame.epsg,
+        255,
+        georeference=info.georeferenced,
+    )
+    legend = [
+        {"value": i, "name": m.name, "kind": m.kind, "color": [round(c * 255) for c in m.color]}
+        for i, m in enumerate(material_map.materials)
+    ]
+    counts = (
+        np.bincount(out[out != 255], minlength=len(legend))
+        if (out != 255).any()
+        else np.zeros(len(legend))
+    )
     for item in legend:
         item["share"] = round(float(counts[item["value"]]) / max(int((out != 255).sum()), 1), 4)
-    (out_dir / "materials.json").write_text(json.dumps(
-        {"pixel": res, "x0": info.x0, "y0": info.y0, "width": width, "height": height, "nodata": 255,
-         "units": frame.units, "legend": legend}, indent=1))
+    (out_dir / "materials.json").write_text(
+        json.dumps(
+            {
+                "pixel": res,
+                "x0": info.x0,
+                "y0": info.y0,
+                "width": width,
+                "height": height,
+                "nodata": 255,
+                "units": frame.units,
+                "legend": legend,
+            },
+            indent=1,
+        )
+    )
     palette = np.zeros((256, 4), np.uint8)
     for item in legend:
         palette[item["value"]] = [*item["color"], 255]
@@ -1220,9 +1494,15 @@ class EstimateCamera:
     scale: float = 1.0  # original photo pixels per camera pixel
 
 
-def estimate_orthomosaic(points: np.ndarray, frame: MapFrame, cameras: list[EstimateCamera],
-                         settings: OrthoSettings, region: np.ndarray | None = None,
-                         surface_points: int = 0, material_voxel: float | None = None) -> OrthoEstimate:
+def estimate_orthomosaic(
+    points: np.ndarray,
+    frame: MapFrame,
+    cameras: list[EstimateCamera],
+    settings: OrthoSettings,
+    region: np.ndarray | None = None,
+    surface_points: int = 0,
+    material_voxel: float | None = None,
+) -> OrthoEstimate:
     """Size, pixel, time and file size of an orthomosaic seen from the
     settings' view, from a sample of the surface (cloud coordinates: dense
     points, mesh vertices or tie points) and the cameras. The photo choice
@@ -1238,11 +1518,27 @@ def estimate_orthomosaic(points: np.ndarray, frame: MapFrame, cameras: list[Esti
     if settings.region and region is not None:
         pts = pts[inside_box(region, pts)]
     if len(pts) < 10:
-        return OrthoEstimate(0, 0, 0.0, 0.0, 0.0, 0, 0.0, 0, frame.units, "Nothing to see",
-                             "No surface inside: build the surface or widen the region")
+        return OrthoEstimate(
+            0,
+            0,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0.0,
+            0,
+            frame.units,
+            "Nothing to see",
+            "No surface inside: build the surface or widen the region",
+        )
     plane = vf.to_plane(pts)
     (xmin, ymin, xmax, ymax), spacing = _dense_bounds(plane[:, :2])
-    keep = (plane[:, 0] >= xmin) & (plane[:, 0] <= xmax) & (plane[:, 1] >= ymin) & (plane[:, 1] <= ymax)
+    keep = (
+        (plane[:, 0] >= xmin)
+        & (plane[:, 0] <= xmax)
+        & (plane[:, 1] >= ymin)
+        & (plane[:, 1] <= ymax)
+    )
     plane = plane[keep]
     span_x, span_y = max(xmax - xmin, 1e-9), max(ymax - ymin, 1e-9)
     # the surface as the build makes it: the DEM cell (coarsened to at
@@ -1251,7 +1547,8 @@ def estimate_orthomosaic(points: np.ndarray, frame: MapFrame, cameras: list[Esti
     cell = max(_nice(spacing, nearest=True), float(np.sqrt(span_x * span_y / 1_000_000)))
     gw, gh = max(int(np.ceil(span_x / cell)), 1), max(int(np.ceil(span_y / cell)), 1)
     key = np.minimum(((ymax - plane[:, 1]) / cell).astype(int), gh - 1) * gw + np.minimum(
-        ((plane[:, 0] - xmin) / cell).astype(int), gw - 1)
+        ((plane[:, 0] - xmin) / cell).astype(int), gw - 1
+    )
     heights = plane[:, 2]
     if not top:
         front = np.full(gw * gh, -np.inf)
@@ -1259,7 +1556,11 @@ def estimate_orthomosaic(points: np.ndarray, frame: MapFrame, cameras: list[Esti
         near = heights >= front[key] - 3 * cell
         key, heights = key[near], heights[near]
     count = np.bincount(key, minlength=gw * gh)
-    z = np.where(count > 0, np.bincount(key, weights=heights, minlength=gw * gh) / np.maximum(count, 1), NODATA)
+    z = np.where(
+        count > 0,
+        np.bincount(key, weights=heights, minlength=gw * gh) / np.maximum(count, 1),
+        NODATA,
+    )
     if settings.surface != "Plane":
         z, valid = _fill(z.reshape(gh, gw), (count > 0).reshape(gh, gw), "Enabled")
         z, occupied = z.ravel(), valid.ravel()
@@ -1281,11 +1582,15 @@ def estimate_orthomosaic(points: np.ndarray, frame: MapFrame, cameras: list[Esti
         ray = cam_plane - centres
         dist = np.linalg.norm(ray, axis=1)
         nadir = ray[:, 2] / np.maximum(dist, 1e-12)
-        local = (cloud - np.asarray(cam.centre)) @ np.asarray(cam.world_from_cam)  # camera coordinates
+        local = (cloud - np.asarray(cam.centre)) @ np.asarray(
+            cam.world_from_cam
+        )  # camera coordinates
         front = local[:, 2] > 1e-9
         u = cam.focal * local[:, 0] / np.where(front, local[:, 2], 1) + cam.width / 2
         v = cam.focal * local[:, 1] / np.where(front, local[:, 2], 1) + cam.height / 2
-        seen = front & (u >= 0) & (u < cam.width) & (v >= 0) & (v < cam.height) & (nadir > MIN_NADIR)
+        seen = (
+            front & (u >= 0) & (u < cam.width) & (v >= 0) & (v < cam.height) & (nadir > MIN_NADIR)
+        )
         rr = np.hypot(u / cam.width - 0.5, v / cam.height - 0.5) / 0.7071
         score = np.where(seen, nadir**2 * (1 - 0.6 * rr**2) / np.maximum(dist, 1e-12), 0.0)
         better = score > best
@@ -1304,11 +1609,16 @@ def estimate_orthomosaic(points: np.ndarray, frame: MapFrame, cameras: list[Esti
             resolution = _nice(resolution * 1.01)
     else:
         resolution = _nice(max(span_x, span_y) / 4000)
-    width, height = max(int(np.ceil(span_x / resolution)), 1), max(int(np.ceil(span_y / resolution)), 1)
+    width, height = (
+        max(int(np.ceil(span_x / resolution)), 1),
+        max(int(np.ceil(span_y / resolution)), 1),
+    )
     covered = width * height * coverage
     seconds = ortho_estimate_seconds(covered / 1e6, max(used, 1))
     if settings.surface in ("Mesh", "Dense cloud"):
-        seconds += dem_estimate_seconds(surface_points) + (5.0 if settings.surface == "Mesh" else 0.0)
+        seconds += dem_estimate_seconds(surface_points) + (
+            5.0 if settings.surface == "Mesh" else 0.0
+        )
     per_covered, per_empty = _bytes_per_pixel(settings.format, settings.jpeg_quality)
     size = covered * per_covered + (width * height - covered) * per_empty
     note = ""
@@ -1326,21 +1636,45 @@ def estimate_orthomosaic(points: np.ndarray, frame: MapFrame, cameras: list[Esti
         quality = "Unknown"
     else:
         ratio = resolution / photo_pixel
-        quality = ("Full detail (the photos' own pixel)" if ratio <= 1.05 else
-                   "High (slightly coarser than the photos)" if ratio <= 2.05 else
-                   "Medium (details lost)" if ratio <= 4.05 else "Low (overview)")
+        quality = (
+            "Full detail (the photos' own pixel)"
+            if ratio <= 1.05
+            else "High (slightly coarser than the photos)"
+            if ratio <= 2.05
+            else "Medium (details lost)"
+            if ratio <= 4.05
+            else "Low (overview)"
+        )
         if ratio < 0.7:
             quality = "Finer than the photos: larger file, no extra detail"
-    return OrthoEstimate(width, height, float(resolution), photo_pixel, coverage, used, float(seconds), int(size),
-                         frame.units, quality, note)
+    return OrthoEstimate(
+        width,
+        height,
+        float(resolution),
+        photo_pixel,
+        coverage,
+        used,
+        float(seconds),
+        int(size),
+        frame.units,
+        quality,
+        note,
+    )
 
 
 def folder_bytes(folder: Path) -> int:
     return sum(f.stat().st_size for f in Path(folder).rglob("*") if f.is_file())
 
 
-def write_georef_json(path: Path, frame: MapFrame, rows: np.ndarray, x0: float, y0: float, pixel: float,
-                      surface_dir: Path) -> None:
+def write_georef_json(
+    path: Path,
+    frame: MapFrame,
+    rows: np.ndarray,
+    x0: float,
+    y0: float,
+    pixel: float,
+    surface_dir: Path,
+) -> None:
     """Where every pixel is in 3D, for any view: `pixel_to_crs` maps
     (column, row, depth, 1) — column/row from the image's top-left
     corner, depth the surface raster's value (surface/dem.tif, same
@@ -1349,20 +1683,35 @@ def write_georef_json(path: Path, frame: MapFrame, rows: np.ndarray, x0: float, 
     there too. `rows`: the view's axes in that system."""
     rows = orthonormal_rows(rows)
     to_base = rows.T  # base = rows.T @ view
-    matrix = np.c_[to_base[:, 0] * pixel, -to_base[:, 1] * pixel, to_base[:, 2], to_base @ np.array([x0, y0, 0.0])]
+    matrix = np.c_[
+        to_base[:, 0] * pixel,
+        -to_base[:, 1] * pixel,
+        to_base[:, 2],
+        to_base @ np.array([x0, y0, 0.0]),
+    ]
     surface_dir = Path(surface_dir)
-    info = json.loads((surface_dir / "dem.json").read_text()) if (surface_dir / "dem.json").is_file() else {}
+    info = (
+        json.loads((surface_dir / "dem.json").read_text())
+        if (surface_dir / "dem.json").is_file()
+        else {}
+    )
     data = {
         "crs": frame.crs_name.split("axes of ", 1)[-1],
         "epsg": frame.epsg,
         "units": frame.units,
-        "view_axes_in_crs": {"right": rows[0].tolist(), "up": rows[1].tolist(), "toward_viewer": rows[2].tolist()},
+        "view_axes_in_crs": {
+            "right": rows[0].tolist(),
+            "up": rows[1].tolist(),
+            "toward_viewer": rows[2].tolist(),
+        },
         "pixel": pixel,
         "x0": x0,
         "y0": y0,
         "pixel_to_crs": matrix.tolist(),
         "crs_from_cloud": np.c_[to_base @ frame.linear, to_base @ frame.offset].tolist(),
-        "surface": "surface/dem.tif" if surface_dir.parent == path.parent else str(surface_dir / "dem.tif"),
+        "surface": "surface/dem.tif"
+        if surface_dir.parent == path.parent
+        else str(surface_dir / "dem.tif"),
         "surface_pixel": info.get("resolution"),
     }
     path.write_text(json.dumps(data, indent=1))
@@ -1406,7 +1755,14 @@ def _colour_gains(photos, frame, pts, scores, say, cancel_token) -> np.ndarray:
         for i in range(len(labs)):
             for j in range(i + 1, len(labs)):
                 ca, cb = samples[labs[i]].get(int(c)), samples[labs[j]].get(int(c))
-                if ca is None or cb is None or ca.min() < 8 or cb.min() < 8 or ca.max() > 250 or cb.max() > 250:
+                if (
+                    ca is None
+                    or cb is None
+                    or ca.min() < 8
+                    or cb.min() < 8
+                    or ca.max() > 250
+                    or cb.max() > 250
+                ):
                     continue
                 a_idx.append(labs[i])
                 b_idx.append(labs[j])
@@ -1419,9 +1775,16 @@ def _colour_gains(photos, frame, pts, scores, say, cancel_token) -> np.ndarray:
     n = len(photos)
     for ch in range(3):
         # log g_a - log g_b = log c_b - log c_a ; plus a weak pull to 0.
-        a = sparse.coo_matrix((np.r_[np.ones(m), -np.ones(m), np.full(n, 0.1)],
-                               (np.r_[np.arange(m), np.arange(m), m + np.arange(n)],
-                                np.r_[a_idx, b_idx, np.arange(n)])), shape=(m + n, n)).tocsr()
+        a = sparse.coo_matrix(
+            (
+                np.r_[np.ones(m), -np.ones(m), np.full(n, 0.1)],
+                (
+                    np.r_[np.arange(m), np.arange(m), m + np.arange(n)],
+                    np.r_[a_idx, b_idx, np.arange(n)],
+                ),
+            ),
+            shape=(m + n, n),
+        ).tocsr()
         rhs = np.r_[diffs[:, ch], np.zeros(n)]
         sol = lsqr(a, rhs)[0]
         resid = np.abs(a[:m] @ sol - diffs[:, ch])

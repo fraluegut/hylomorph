@@ -11,7 +11,9 @@ import pytest
 from hylomorph.reconstruction import splats
 
 AVAILABLE, WHY = splats.is_available()
-SAMPLES = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+SAMPLES = sorted(
+    (Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG")
+)
 
 
 def _few(n=3, degree=1) -> splats.Splats:
@@ -66,16 +68,24 @@ def test_short_training_on_aligned_photos(tmp_path, monkeypatch):
 
     chunk = Chunk(name="c")
     chunk.add_photos(SAMPLES[::3])
-    result = sfm.align_photos(chunk, tmp_path / "a", tmp_path / "s",
-                              settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096))
+    result = sfm.align_photos(
+        chunk,
+        tmp_path / "a",
+        tmp_path / "s",
+        settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096),
+    )
     assert result.model_dir is not None
     chunk.sparse_model_dir, chunk.alignment_image_dir = str(result.model_dir), str(result.image_dir)
     messages: list[str] = []
     live: list[splats.LiveSplats] = []
     monkeypatch.setattr(splats, "PREVIEW_EVERY", 0.0)
-    out = splats.train_chunk(chunk, tmp_path / "splats",
-                             splats.SplatSettings(iterations=600, max_gaussians=60_000, max_image_size=400),
-                             progress=messages.append, preview=live.append)
+    out = splats.train_chunk(
+        chunk,
+        tmp_path / "splats",
+        splats.SplatSettings(iterations=600, max_gaussians=60_000, max_image_size=400),
+        progress=messages.append,
+        preview=live.append,
+    )
     assert out.ply_path.exists() and out.gaussian_count > 100
     assert out.psnr > 12
     assert any("600/600 iterations" in m for m in messages)
@@ -107,7 +117,10 @@ def test_fly_mode_moves_and_turns(qtbot):
     start = view.gl_view.opts["center"]
     start = np.array([start.x(), start.y(), start.z()])
     _eye, forward, _right = view._camera_vectors()
-    view._fly_event(QEvent.Type.KeyPress, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_W, Qt.KeyboardModifier.NoModifier))
+    view._fly_event(
+        QEvent.Type.KeyPress,
+        QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_W, Qt.KeyboardModifier.NoModifier),
+    )
     view._fly_last = 0.0
     view._fly_step()
     moved = view.gl_view.opts["center"]
@@ -118,8 +131,10 @@ def test_fly_mode_moves_and_turns(qtbot):
     eye_after, forward_after, _r = view._camera_vectors()
     assert np.allclose(eye_before, eye_after, atol=1e-6)  # looks around, does not orbit
     assert not np.allclose(forward, forward_after)
-    view._fly_event(QEvent.Type.KeyPress, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape,
-                                                    Qt.KeyboardModifier.NoModifier))
+    view._fly_event(
+        QEvent.Type.KeyPress,
+        QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier),
+    )
     assert not view.fly_mode
 
 
@@ -144,7 +159,9 @@ def test_viewport_draws_a_training_live_then_lets_it_go(qtbot):
     chunk = Chunk(name="c")
     chunk.add_photos(SAMPLES[:2] or [Path("a.jpg"), Path("b.jpg")])
     chunk.sparse_cloud_status = ReconstructionStatus.BUILT
-    cloud = SparsePointCloud(xyz=np.random.default_rng(0).normal(size=(50, 3)), rgb=np.full((50, 3), 128, np.uint8))
+    cloud = SparsePointCloud(
+        xyz=np.random.default_rng(0).normal(size=(50, 3)), rgb=np.full((50, 3), 128, np.uint8)
+    )
     view.refresh(chunk, cloud, None, [])
     view.show_live_splats(Fake(1))
     item = view._splat_item

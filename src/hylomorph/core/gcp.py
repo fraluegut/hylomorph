@@ -95,8 +95,9 @@ class GcpFit:
     results: list[dict] = field(default_factory=list)
 
     def apply(self, xyz: np.ndarray) -> np.ndarray:
-        return self.scale * np.asarray(xyz, dtype=np.float64) @ np.asarray(self.rotation).T + np.asarray(
-            self.translation)
+        return self.scale * np.asarray(xyz, dtype=np.float64) @ np.asarray(
+            self.rotation
+        ).T + np.asarray(self.translation)
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -154,7 +155,9 @@ class Cameras:
         if entry is None:
             return None
         image, scale, _w, _h = entry
-        cam_xy = np.asarray(image.camera.cam_from_img(np.array([[xy[0] / scale, xy[1] / scale]]))).reshape(-1)[:2]
+        cam_xy = np.asarray(
+            image.camera.cam_from_img(np.array([[xy[0] / scale, xy[1] / scale]]))
+        ).reshape(-1)[:2]
         direction_cam = np.array([cam_xy[0], cam_xy[1], 1.0])
         pose = image.cam_from_world().matrix()
         rotation = pose[:, :3]
@@ -180,7 +183,9 @@ class Cameras:
     def locate(self, marker: Marker) -> tuple[np.ndarray | None, float | None]:
         """Triangulated cloud point of a marker and its mean reprojection
         error in photo pixels (None with fewer than two placements)."""
-        rays = [r for r in (self.ray(i, xy) for i, xy in marker.projections.items()) if r is not None]
+        rays = [
+            r for r in (self.ray(i, xy) for i, xy in marker.projections.items()) if r is not None
+        ]
         if len(rays) < 2:
             return None, None
         point, _dist = triangulate(np.array([r[0] for r in rays]), np.array([r[1] for r in rays]))
@@ -209,16 +214,32 @@ def _rmse(errors: list[np.ndarray]) -> list[float] | None:
         return None
     e = np.asarray(errors)
     per_axis = np.sqrt((e**2).mean(axis=0))
-    return [float(per_axis[0]), float(per_axis[1]), float(per_axis[2]), float(np.sqrt((e**2).sum(axis=1).mean()))]
+    return [
+        float(per_axis[0]),
+        float(per_axis[1]),
+        float(per_axis[2]),
+        float(np.sqrt((e**2).sum(axis=1).mean())),
+    ]
 
 
-def fit(markers: list[Marker], located: dict[str, tuple[np.ndarray | None, float | None]], epsg: int | None,
-        crs_name: str, model_dir: str) -> tuple[GcpFit | None, list[MarkerResult]]:
+def fit(
+    markers: list[Marker],
+    located: dict[str, tuple[np.ndarray | None, float | None]],
+    epsg: int | None,
+    crs_name: str,
+    model_dir: str,
+) -> tuple[GcpFit | None, list[MarkerResult]]:
     """Similarity from the control markers; errors of every marker."""
     from hylomorph.core.georef import umeyama
 
-    control = [m for m in markers if m.enabled and m.kind == CONTROL and m.position is not None
-               and located.get(m.id, (None,))[0] is not None]
+    control = [
+        m
+        for m in markers
+        if m.enabled
+        and m.kind == CONTROL
+        and m.position is not None
+        and located.get(m.id, (None,))[0] is not None
+    ]
     gcp_fit = None
     if len(control) >= MIN_CONTROL:
         src = np.array([located[m.id][0] for m in control])
@@ -227,7 +248,9 @@ def fit(markers: list[Marker], located: dict[str, tuple[np.ndarray | None, float
         s, r, t = umeyama(src, dst - origin)
         t = t + origin
         if s > 0 and np.isfinite(s):
-            gcp_fit = GcpFit(float(s), r.tolist(), t.tolist(), epsg, crs_name, str(model_dir), [], None, 0, 0)
+            gcp_fit = GcpFit(
+                float(s), r.tolist(), t.tolist(), epsg, crs_name, str(model_dir), [], None, 0, 0
+            )
     results: list[MarkerResult] = []
     control_err, check_err = [], []
     for m in markers:
@@ -239,10 +262,18 @@ def fit(markers: list[Marker], located: dict[str, tuple[np.ndarray | None, float
                 error = estimated - np.asarray(m.position, dtype=np.float64)
                 if m.enabled:
                     (control_err if m.kind == CONTROL else check_err).append(error)
-        results.append(MarkerResult(
-            m.id, m.label, m.kind, point.tolist() if point is not None else None,
-            estimated.tolist() if estimated is not None else None,
-            error.tolist() if error is not None else None, err_px, len(m.projections)))
+        results.append(
+            MarkerResult(
+                m.id,
+                m.label,
+                m.kind,
+                point.tolist() if point is not None else None,
+                estimated.tolist() if estimated is not None else None,
+                error.tolist() if error is not None else None,
+                err_px,
+                len(m.projections),
+            )
+        )
     if gcp_fit is not None:
         gcp_fit.control_rmse = _rmse(control_err) or [0.0, 0.0, 0.0, 0.0]
         gcp_fit.check_rmse = _rmse(check_err)
@@ -258,13 +289,17 @@ def solve(chunk, model_dir: str | Path) -> tuple[GcpFit | None, list[MarkerResul
     cams = Cameras(chunk, model_dir)
     located = {m.id: cams.locate(m) for m in markers}
     crs = chunk.marker_crs or {}
-    return fit(markers, located, crs.get("epsg"), crs.get("name", "Local coordinates (m)"), str(model_dir))
+    return fit(
+        markers, located, crs.get("epsg"), crs.get("name", "Local coordinates (m)"), str(model_dir)
+    )
 
 
 # ------------------------------------------------------------------ import
 
 
-def parse_csv(text: str, geographic: bool = False) -> list[tuple[str, float, float, float, float | None]]:
+def parse_csv(
+    text: str, geographic: bool = False
+) -> list[tuple[str, float, float, float, float | None]]:
     """Rows of label, X, Y, Z[, accuracy] (or label, lat, lon, h[, acc]):
     comma, semicolon, tab or space separated; header lines and comments
     (#) skipped; decimal commas accepted with ; or tab separators."""
@@ -278,12 +313,16 @@ def parse_csv(text: str, geographic: bool = False) -> list[tuple[str, float, flo
         if not cells or cells[0].startswith("#"):
             continue
         try:
-            values = [float(c.replace(",", ".")) if delimiter != "," else float(c) for c in cells[1:5]]
+            values = [
+                float(c.replace(",", ".")) if delimiter != "," else float(c) for c in cells[1:5]
+            ]
         except ValueError:
             continue  # a header
         if len(values) < 3:
             continue
-        rows.append((cells[0], values[0], values[1], values[2], values[3] if len(values) > 3 else None))
+        rows.append(
+            (cells[0], values[0], values[1], values[2], values[3] if len(values) > 3 else None)
+        )
     return rows
 
 
@@ -306,8 +345,21 @@ def crs_label(epsg: int | None) -> str:
 def export_errors_csv(results: list[MarkerResult], path: Path) -> Path:
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["label", "type", "projections", "X_error_m", "Y_error_m", "Z_error_m", "total_m", "error_px",
-                    "X_est", "Y_est", "Z_est"])
+        w.writerow(
+            [
+                "label",
+                "type",
+                "projections",
+                "X_error_m",
+                "Y_error_m",
+                "Z_error_m",
+                "total_m",
+                "error_px",
+                "X_est",
+                "Y_est",
+                "Z_est",
+            ]
+        )
         for r in results:
             e = r.error or [None, None, None]
             est = r.estimated or [None, None, None]
@@ -318,9 +370,15 @@ def export_errors_csv(results: list[MarkerResult], path: Path) -> Path:
 # ---------------------------------------------------------- optimization
 
 
-def optimize_cameras(chunk, model_dir: str | Path, out_dir: Path, gcp_fit: GcpFit,
-                     progress=None, marker_accuracy_px: float = MARKER_ACCURACY_PX,
-                     tie_accuracy_px: float = TIE_ACCURACY_PX) -> tuple[Path, dict]:
+def optimize_cameras(
+    chunk,
+    model_dir: str | Path,
+    out_dir: Path,
+    gcp_fit: GcpFit,
+    progress=None,
+    marker_accuracy_px: float = MARKER_ACCURACY_PX,
+    tie_accuracy_px: float = TIE_ACCURACY_PX,
+) -> tuple[Path, dict]:
     """Bundle adjustment with the control markers held at their surveyed
     positions: camera poses and calibration (focal length, principal
     point, distortion) move so the photos agree with the survey, which
@@ -336,8 +394,11 @@ def optimize_cameras(chunk, model_dir: str | Path, out_dir: Path, gcp_fit: GcpFi
 
     say = progress or (lambda _m: None)
     markers = [Marker.from_json(m) for m in chunk.markers]
-    control = [m for m in markers if m.enabled and m.kind == CONTROL and m.position is not None
-               and len(m.projections) >= 2]
+    control = [
+        m
+        for m in markers
+        if m.enabled and m.kind == CONTROL and m.position is not None and len(m.projections) >= 2
+    ]
     if len(control) < MIN_CONTROL:
         raise ValueError(f"Place at least {MIN_CONTROL} control markers on two photos or more each")
     from hylomorph.reconstruction.masks import alignment_names, photo_size
@@ -345,8 +406,9 @@ def optimize_cameras(chunk, model_dir: str | Path, out_dir: Path, gcp_fit: GcpFi
     rec = pycolmap.Reconstruction(str(model_dir))
     origin = np.mean([m.position for m in control], axis=0)
     rotation = np.asarray(gcp_fit.rotation)
-    forward = pycolmap.Sim3d(gcp_fit.scale, pycolmap.Rotation3d(rotation),
-                             np.asarray(gcp_fit.translation) - origin)
+    forward = pycolmap.Sim3d(
+        gcp_fit.scale, pycolmap.Rotation3d(rotation), np.asarray(gcp_fit.translation) - origin
+    )
     rec.transform(forward)
     by_name = {image.name: image_id for image_id, image in rec.images.items()}
     colmap_names = {image_id: name for name, image_id in alignment_names(chunk).items()}
@@ -369,8 +431,10 @@ def optimize_cameras(chunk, model_dir: str | Path, out_dir: Path, gcp_fit: GcpFi
         if track.length() >= 2 * weight:
             pid = rec.add_point3D(np.asarray(m.position, dtype=np.float64) - origin, track)
             marker_points.append(pid)
-    say(f"Adjusting {rec.num_reg_images()} cameras with {len(marker_points)} control markers "
-        f"({observations} placements)…")
+    say(
+        f"Adjusting {rec.num_reg_images()} cameras with {len(marker_points)} control markers "
+        f"({observations} placements)…"
+    )
     config = pycolmap.BundleAdjustmentConfig()
     for image_id, image in rec.images.items():
         if image.has_pose:
@@ -382,7 +446,9 @@ def optimize_cameras(chunk, model_dir: str | Path, out_dir: Path, gcp_fit: GcpFi
     def errors() -> tuple[float, float]:
         rec.update_point_3d_errors()
         on_markers = [rec.points3D[pid].error for pid in marker_points]
-        return rec.compute_mean_reprojection_error(), float(np.mean(on_markers)) if on_markers else 0.0
+        return rec.compute_mean_reprojection_error(), float(
+            np.mean(on_markers)
+        ) if on_markers else 0.0
 
     before, markers_before = errors()
     adjuster = pycolmap.create_default_bundle_adjuster(options, config, rec)
@@ -393,8 +459,14 @@ def optimize_cameras(chunk, model_dir: str | Path, out_dir: Path, gcp_fit: GcpFi
     rec.transform(forward.inverse())
     out_dir.mkdir(parents=True, exist_ok=True)
     rec.write(str(out_dir))
-    info = {"markers": len(marker_points), "placements": observations, "error_before_px": float(before),
-            "error_after_px": float(after), "marker_error_before_px": markers_before,
-            "marker_error_after_px": markers_after, "summary": str(getattr(summary, "termination_type", ""))}
+    info = {
+        "markers": len(marker_points),
+        "placements": observations,
+        "error_before_px": float(before),
+        "error_after_px": float(after),
+        "marker_error_before_px": markers_before,
+        "marker_error_after_px": markers_after,
+        "summary": str(getattr(summary, "termination_type", "")),
+    }
     say(f"Cameras optimized: reprojection error {before:.3f} → {after:.3f} px")
     return out_dir, info

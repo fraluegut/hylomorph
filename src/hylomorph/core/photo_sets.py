@@ -121,7 +121,9 @@ def create_photo_set(
     names = _file_names(chunk)
     images = list(chunk.images.values())
     label = set_label(max_size, quality)
-    report(f"Creating a reduced copy of {len(images)} photos ({label}); the originals are not touched…")
+    report(
+        f"Creating a reduced copy of {len(images)} photos ({label}); the originals are not touched…"
+    )
 
     def work(image) -> int:
         if cancel_token is not None and cancel_token.cancelled:
@@ -137,8 +139,14 @@ def create_photo_set(
             for i, size in enumerate(pool.map(work, images), start=1):
                 total += size
                 elapsed = time.monotonic() - started
-                eta = f", ~{elapsed / i * (len(images) - i):.0f}s remaining" if i < len(images) else ""
-                report(f"Creating reduced copy: {i}/{len(images)} photos ({elapsed:.0f}s elapsed{eta})…")
+                eta = (
+                    f", ~{elapsed / i * (len(images) - i):.0f}s remaining"
+                    if i < len(images)
+                    else ""
+                )
+                report(
+                    f"Creating reduced copy: {i}/{len(images)} photos ({elapsed:.0f}s elapsed{eta})…"
+                )
         if cancel_token is not None:
             cancel_token.check()
     except BaseException:

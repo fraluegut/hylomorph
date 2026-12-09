@@ -15,12 +15,16 @@ def _scene(seed=0):
     it with a little noise."""
     rng = np.random.default_rng(seed)
     base = rng.uniform(0.1, 0.3, size=(H, W, 3)).astype(np.float32)
-    others = np.stack([base + rng.normal(scale=0.005, size=base.shape).astype(np.float32) for _ in range(6)])
+    others = np.stack(
+        [base + rng.normal(scale=0.005, size=base.shape).astype(np.float32) for _ in range(6)]
+    )
     return base, others
 
 
 def _run(own, others):
-    layer, mask = highlights.highlight_layer(own.reshape(-1, 3), others.reshape(len(others), -1, 3), (H, W))
+    layer, mask = highlights.highlight_layer(
+        own.reshape(-1, 3), others.reshape(len(others), -1, 3), (H, W)
+    )
     return layer.reshape(H, W, 3), mask.reshape(H, W)
 
 

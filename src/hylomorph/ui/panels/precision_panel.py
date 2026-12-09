@@ -36,7 +36,9 @@ class PrecisionPanel(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.summary = QLabel("Analyse Precision shows which zones are measured well and which poorly.")
+        self.summary = QLabel(
+            "Analyse Precision shows which zones are measured well and which poorly."
+        )
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet(f"color: {COLORS['text_secondary']}; padding: 4px 2px;")
 
@@ -45,7 +47,9 @@ class PrecisionPanel(QWidget):
         self.measure = QComboBox()
         for key, (label, _unit, _better) in precision.MEASURES.items():
             self.measure.addItem(label, key)
-        self.measure.currentIndexChanged.connect(lambda _i: self.measure_changed.emit(self.measure.currentData()))
+        self.measure.currentIndexChanged.connect(
+            lambda _i: self.measure_changed.emit(self.measure.currentData())
+        )
         self.colour = QCheckBox("Colour the view")
         self.colour.toggled.connect(self.colour_toggled)
 
@@ -58,7 +62,9 @@ class PrecisionPanel(QWidget):
             "Highlight the points worse than this value (then Refine Picked Surface, mask the photos, "
             "or Delete)"
         )
-        self.select_button.clicked.connect(lambda: self.select_requested.emit(self.threshold.value()))
+        self.select_button.clicked.connect(
+            lambda: self.select_requested.emit(self.threshold.value())
+        )
 
         top = QHBoxLayout()
         top.addWidget(self.analyse_button)
@@ -96,14 +102,18 @@ class PrecisionPanel(QWidget):
         self.threshold.setValue(value)
         self.threshold.blockSignals(False)
 
-    def set_data(self, summary: str | None, rows: list[tuple[str, float, tuple]] | None = None) -> None:
+    def set_data(
+        self, summary: str | None, rows: list[tuple[str, float, tuple]] | None = None
+    ) -> None:
         has = summary is not None
         for widget in (self.measure, self.colour, self.threshold, self.select_button):
             widget.setEnabled(has)
         self.table.setRowCount(0)
         if not has:
-            self.summary.setText("Analyse Precision shows which zones are measured well and which poorly "
-                                 "(needs the dense cloud).")
+            self.summary.setText(
+                "Analyse Precision shows which zones are measured well and which poorly "
+                "(needs the dense cloud)."
+            )
             return
         self.summary.setText(summary)
         rows = rows or []
@@ -118,5 +128,7 @@ class PrecisionPanel(QWidget):
             bar = QLabel()
             width = max(int(share * 300), 1 if share > 0 else 0)
             rgb = ",".join(str(int(255 * c)) for c in colour[:3])
-            bar.setStyleSheet(f"background: rgb({rgb}); margin: 3px 0; max-width: {width}px; min-width: {width}px;")
+            bar.setStyleSheet(
+                f"background: rgb({rgb}); margin: 3px 0; max-width: {width}px; min-width: {width}px;"
+            )
             self.table.setCellWidget(r, 2, bar)

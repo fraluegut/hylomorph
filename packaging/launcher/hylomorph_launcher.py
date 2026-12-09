@@ -79,7 +79,9 @@ def env_python(gui: bool = False) -> Path:
 def wheel() -> Path:
     found = sorted(bundle_dir().glob("hylomorph-*.whl"))
     if not found:
-        raise SystemExit(f"{APP}: the launcher carries no application (hylomorph-*.whl in {bundle_dir()})")
+        raise SystemExit(
+            f"{APP}: the launcher carries no application (hylomorph-*.whl in {bundle_dir()})"
+        )
     return found[-1]
 
 
@@ -100,13 +102,21 @@ def driver_cuda() -> tuple[int, int] | None:
     without one. Asked here: uv's own detection misses the GPU under WSL."""
     import re
 
-    smi = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi" if Path("/usr/lib/wsl/lib/nvidia-smi").is_file()
-                                          else None)
+    smi = shutil.which("nvidia-smi") or (
+        "/usr/lib/wsl/lib/nvidia-smi" if Path("/usr/lib/wsl/lib/nvidia-smi").is_file() else None
+    )
     if not smi:
         return None
     try:
-        out = subprocess.run([smi], check=False, capture_output=True, text=True, timeout=20, env=clean_env(),
-                             creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0).stdout
+        out = subprocess.run(
+            [smi],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            env=clean_env(),
+            creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0,
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"CUDA (?:UMD )?Version:\s*(\d+)\.(\d+)", out)
@@ -157,11 +167,30 @@ def steps() -> list[tuple[str, list[str]]]:
     """(what, command) of the install."""
     # always a clean environment: no builds mixed (CPU and CUDA torch, two
     # COLMAPs); the packages come from uv's cache, so it is quick
-    out = [(f"A Python {PYTHON} environment", [uv(), "venv", "--clear", "--python", PYTHON, str(env_dir())])]
+    out = [
+        (
+            f"A Python {PYTHON} environment",
+            [uv(), "venv", "--clear", "--python", PYTHON, str(env_dir())],
+        )
+    ]
     spec = f"{wheel()}[{','.join(extras())}]"
-    out.append((f"{APP} with the AI, COLMAP and Open3D (a few GB the first time)",
-                [uv(), "pip", "install", "--python", str(env_python()), "--torch-backend", torch_backend(), "--reinstall-package",
-                 "hylomorph", spec]))
+    out.append(
+        (
+            f"{APP} with the AI, COLMAP and Open3D (a few GB the first time)",
+            [
+                uv(),
+                "pip",
+                "install",
+                "--python",
+                str(env_python()),
+                "--torch-backend",
+                torch_backend(),
+                "--reinstall-package",
+                "hylomorph",
+                spec,
+            ],
+        )
+    )
     return out
 
 
@@ -169,22 +198,34 @@ def install(say) -> None:
     """Run the install, each output line to `say`; raise on failure."""
     app_dir().mkdir(parents=True, exist_ok=True)
     log = (app_dir() / "install.log").open("a", encoding="utf-8")
-    env = clean_env(UV_PYTHON_INSTALL_DIR=str(app_dir() / "python"), UV_NO_PROGRESS="1", PYTHONUTF8="1")
+    env = clean_env(
+        UV_PYTHON_INSTALL_DIR=str(app_dir() / "python"), UV_NO_PROGRESS="1", PYTHONUTF8="1"
+    )
     flags = subprocess.CREATE_NO_WINDOW if WINDOWS else 0
     try:
         marker().unlink(missing_ok=True)
         for what, cmd in steps():
             say(f"▶ {what}…")
             log.write("$ " + " ".join(cmd) + "\n")
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True,
-                                    encoding="utf-8", errors="replace", creationflags=flags)
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=flags,
+            )
             for line in proc.stdout:
                 line = line.rstrip()
                 log.write(line + "\n")
                 if line:
                     say("   " + line)
             if proc.wait() != 0:
-                raise RuntimeError(f"{what}: failed (exit {proc.returncode}); see {app_dir() / 'install.log'}")
+                raise RuntimeError(
+                    f"{what}: failed (exit {proc.returncode}); see {app_dir() / 'install.log'}"
+                )
         marker().write_text(wanted(), encoding="utf-8")
         say("✔ Installed.")
     finally:
@@ -204,7 +245,9 @@ def run_app(args: list[str]) -> int:
     cmd = [str(env_python(gui)), "-c", code, *args]
     if WINDOWS:
         if gui:
-            subprocess.Popen(cmd, creationflags=subprocess.DETACHED_PROCESS, close_fds=True, env=env)
+            subprocess.Popen(
+                cmd, creationflags=subprocess.DETACHED_PROCESS, close_fds=True, env=env
+            )
             return 0
         return subprocess.call(cmd, env=env)
     sys.stdout.flush()  # execve drops what is buffered
@@ -243,11 +286,19 @@ def install_with_window() -> bool:
             root.iconphoto(True, tk.PhotoImage(file=str(icon)))
     except tk.TclError:
         pass
-    head = tk.Label(root, anchor="w", justify="left", font=("TkDefaultFont", 11),
-                    text=(f"Installing the new version of {APP}: only what changed is downloaded.\n"
-                          "A minute or two; later starts are quick." if updating else
-                          f"Installing {APP} on this computer: once, a few GB "
-                          "(the AI, COLMAP, Open3D).\nIt may take a while; later starts are quick."))
+    head = tk.Label(
+        root,
+        anchor="w",
+        justify="left",
+        font=("TkDefaultFont", 11),
+        text=(
+            f"Installing the new version of {APP}: only what changed is downloaded.\n"
+            "A minute or two; later starts are quick."
+            if updating
+            else f"Installing {APP} on this computer: once, a few GB "
+            "(the AI, COLMAP, Open3D).\nIt may take a while; later starts are quick."
+        ),
+    )
     head.pack(fill="x", padx=12, pady=(12, 6))
     text = scrolledtext.ScrolledText(root, height=18, font=("TkFixedFont", 9))
     text.pack(fill="both", expand=True, padx=12)
@@ -278,7 +329,9 @@ def install_with_window() -> bool:
             root.after(600, root.destroy)
             return
         if result["ok"] is False:
-            status.config(text=f"Failed: see {app_dir() / 'install.log'} (close this window)", fg="#a02020")
+            status.config(
+                text=f"Failed: see {app_dir() / 'install.log'} (close this window)", fg="#a02020"
+            )
             return
         root.after(150, poll)
 

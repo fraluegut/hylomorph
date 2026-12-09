@@ -116,9 +116,13 @@ class Project:
         old, new = str(scratch).rstrip("/"), str(data_dir).rstrip("/")
 
         def repoint(state: dict) -> dict:
-            return json.loads(json.dumps(state).replace(json.dumps(old)[1:-1], json.dumps(new)[1:-1]))
+            return json.loads(
+                json.dumps(state).replace(json.dumps(old)[1:-1], json.dumps(new)[1:-1])
+            )
 
-        self.manifest = ProjectManifest.model_validate(repoint(self.manifest.model_dump(mode="json")))
+        self.manifest = ProjectManifest.model_validate(
+            repoint(self.manifest.model_dump(mode="json"))
+        )
         self.history.repoint(repoint)
         _repoint_links(data_dir, old, new)
         self._scratch_dir = None
@@ -208,7 +212,7 @@ def _repoint_links(folder: Path, old: str, new: str) -> int:
         target = str(link.readlink())
         if target == old or target.startswith(old + "/"):
             link.unlink()
-            link.symlink_to(new + target[len(old):])
+            link.symlink_to(new + target[len(old) :])
             changed += 1
     return changed
 
@@ -226,7 +230,7 @@ def _repair_scratch_links(data_dir: Path) -> int:
         target = str(link.readlink())
         if not target.startswith(prefix):
             continue
-        rest = target[len(prefix):].partition("/")[2]
+        rest = target[len(prefix) :].partition("/")[2]
         fixed = data_dir / rest
         if rest and fixed.exists():
             link.unlink()

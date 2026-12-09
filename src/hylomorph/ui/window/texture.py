@@ -49,23 +49,53 @@ class TextureMixin(WindowPart):
             else:
                 settings.limited_to_region = False
         # The surfaces already detected on this very cloud save a step.
-        found = self._segmentation[1] if self._segmentation is not None and self._segmentation[0] is dense else None
+        found = (
+            self._segmentation[1]
+            if self._segmentation is not None and self._segmentation[0] is dense
+            else None
+        )
         if found is not None and len(found.labels) != len(cloud):
             found = None
-        source = Path(chunk.mesh_path) if chunk.mesh_path and chunk.mesh_status == ReconstructionStatus.BUILT else None
+        source = (
+            Path(chunk.mesh_path)
+            if chunk.mesh_path and chunk.mesh_status == ReconstructionStatus.BUILT
+            else None
+        )
         centers = [pose.center for pose in self._camera_poses.get(chunk.id, [])]
-        output_path = self.project.processing_dir / "meshes" / chunk.id / f"{self._version_name('model_clean')}.ply"
+        output_path = (
+            self.project.processing_dir
+            / "meshes"
+            / chunk.id
+            / f"{self._version_name('model_clean')}.ply"
+        )
         self._run_stage(
             f"Cleaning model for {chunk.name}",
             retopology.clean_model,
             (cloud, output_path, settings, self.viewport.up_in_cloud()),
             self._on_model_cleaned,
-            step=("Clean Model", settings, {"start_from": "dense cloud" if settings.rebuild or source is None else "current model"}),
-            kwargs={"source_mesh": source, "segmentation": found, "camera_centers": centers or None},
-            estimate=("clean_model", retopology.estimate_seconds(len(cloud), settings.rebuild or source is None)),
+            step=(
+                "Clean Model",
+                settings,
+                {
+                    "start_from": "dense cloud"
+                    if settings.rebuild or source is None
+                    else "current model"
+                },
+            ),
+            kwargs={
+                "source_mesh": source,
+                "segmentation": found,
+                "camera_centers": centers or None,
+            },
+            estimate=(
+                "clean_model",
+                retopology.estimate_seconds(len(cloud), settings.rebuild or source is None),
+            ),
         )
 
-    def _ask_clean_settings(self, chunk, dense: SparsePointCloud) -> retopology.CleanSettings | None:
+    def _ask_clean_settings(
+        self, chunk, dense: SparsePointCloud
+    ) -> retopology.CleanSettings | None:
         dialog = QDialog(self)
         dialog.setWindowTitle("Clean Model")
         form = QFormLayout(dialog)
@@ -82,7 +112,9 @@ class TextureMixin(WindowPart):
         source_box.addItem("Rebuild at full detail from the dense cloud (recommended)", True)
         has_mesh = chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
         if has_mesh:
-            source_box.addItem(f"Simplify the current model ({chunk.mesh_face_count:,} faces)", False)
+            source_box.addItem(
+                f"Simplify the current model ({chunk.mesh_face_count:,} faces)", False
+            )
         source_box.setToolTip(
             "A full-detail surface keeps small relief that an already-decimated model has lost"
         )
@@ -95,7 +127,8 @@ class TextureMixin(WindowPart):
         detail_box.setCurrentIndex(1)
         detail_box.setToolTip(
             "How far the model may move from the measured surface where it is not flat. The cloud's noise "
-            "is measured on its flat surfaces" + (", in metres once the scale is known" if unit is None else "")
+            "is measured on its flat surfaces"
+            + (", in metres once the scale is known" if unit is None else "")
         )
         form.addRow("Detail:", detail_box)
 
@@ -113,7 +146,9 @@ class TextureMixin(WindowPart):
         interpolation_box.addItems(list(meshing.INTERPOLATION_MODES))
         interpolation_box.setCurrentText("Enabled")
         interpolation_box.setToolTip("For the rebuilt surface: as in Build Model")
-        source_box.currentIndexChanged.connect(lambda: interpolation_box.setEnabled(bool(source_box.currentData())))
+        source_box.currentIndexChanged.connect(
+            lambda: interpolation_box.setEnabled(bool(source_box.currentData()))
+        )
         form.addRow("Interpolation:", interpolation_box)
 
         region_box = QCheckBox("Only inside the region box", dialog)
@@ -132,12 +167,17 @@ class TextureMixin(WindowPart):
                 in_region.append(int(mask.sum()) if mask is not None else len(dense))
             return in_region[0]
 
-        live = LiveEstimate("clean_model",
-                            lambda: retopology.estimate_seconds(points_used(), bool(source_box.currentData())),
-                            form, note=lambda: f"for {points_used():,} points")
+        live = LiveEstimate(
+            "clean_model",
+            lambda: retopology.estimate_seconds(points_used(), bool(source_box.currentData())),
+            form,
+            note=lambda: f"for {points_used():,} points",
+        )
         live.per_item(source_box).watch(region_box).update()
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
@@ -177,7 +217,11 @@ class TextureMixin(WindowPart):
             return f"{value:.3g} units"
 
         share = result.class_share
-        parts = [f"{100 * share[name]:.0f}% {name}" for name in retopology.CLASS_NAMES if share.get(name, 0) >= 0.005]
+        parts = [
+            f"{100 * share[name]:.0f}% {name}"
+            for name in retopology.CLASS_NAMES
+            if share.get(name, 0) >= 0.005
+        ]
         box = QMessageBox(
             QMessageBox.Icon.Information,
             "Clean Model",
@@ -214,7 +258,9 @@ class TextureMixin(WindowPart):
             self.precision_panel.colour.setChecked(False)
         chunk = self.project.active_chunk if self.project else None
         classes = self._detail_classes(chunk) if checked else None
-        self.viewport.set_mesh_colors(retopology.class_colors(classes) if classes is not None else None)
+        self.viewport.set_mesh_colors(
+            retopology.class_colors(classes) if classes is not None else None
+        )
         if classes is not None and self.viewport.display_mode not in ("solid",):
             self._set_display_mode("solid")
 
@@ -228,18 +274,30 @@ class TextureMixin(WindowPart):
         settings = self._preset("Build Texture") or self._ask_texture_settings(chunk)
         if settings is None:
             return
-        model_dir, image_dir = Path(chunk.sparse_model_dir or ""), Path(chunk.alignment_image_dir or "")
+        model_dir, image_dir = (
+            Path(chunk.sparse_model_dir or ""),
+            Path(chunk.alignment_image_dir or ""),
+        )
         # The dense cloud's undistorted photos when there are some;
         # otherwise one shared set per alignment.
-        views_dir = Path(chunk.dense_dir) if chunk.dense_dir else Path(chunk.alignment_dir or "") / "texture_views"
+        views_dir = (
+            Path(chunk.dense_dir)
+            if chunk.dense_dir
+            else Path(chunk.alignment_dir or "") / "texture_views"
+        )
         texture_set = chunk.photo_sets.get(chunk.texture_photo_set or "")
         if texture_set is not None:
             try:
                 model_dir, image_dir, views_dir = enhance.texture_sources(
-                    model_dir, Path(texture_set.directory), Path(chunk.alignment_dir or texture_set.directory)
-                    / f"texture_{texture_set.id}")
+                    model_dir,
+                    Path(texture_set.directory),
+                    Path(chunk.alignment_dir or texture_set.directory)
+                    / f"texture_{texture_set.id}",
+                )
             except (FileNotFoundError, ValueError) as error:
-                self._notice("Build Texture", f"The photos '{texture_set.label}' cannot be used: {error}")
+                self._notice(
+                    "Build Texture", f"The photos '{texture_set.label}' cannot be used: {error}"
+                )
                 return
         self._run_stage(
             f"Building texture for {chunk.name}",
@@ -266,10 +324,16 @@ class TextureMixin(WindowPart):
     def _texture_pages(self, chunk, texture_size: int, requested: int = 0) -> int:
         photo_set = chunk.photo_sets.get(chunk.alignment_photo_set)
         width, height = estimates.typical_size(chunk)
-        if photo_set is not None and photo_set.max_size > 0 and max(width, height) > photo_set.max_size:
+        if (
+            photo_set is not None
+            and photo_set.max_size > 0
+            and max(width, height) > photo_set.max_size
+        ):
             ratio = photo_set.max_size / max(width, height)
             width, height = width * ratio, height * ratio
-        return estimates.texture_pages(chunk.camera_count_aligned, width * height / 1e6, texture_size, requested)
+        return estimates.texture_pages(
+            chunk.camera_count_aligned, width * height / 1e6, texture_size, requested
+        )
 
     def _texture_model_seconds(
         self, chunk, texture_size: int, requested_pages: int = 0, color_correction: bool = True
@@ -322,20 +386,32 @@ class TextureMixin(WindowPart):
             if photo_set.kind == "enhanced":
                 photos_box.addItem(photo_set.label, photo_set.id)
         photos_box.setCurrentIndex(max(photos_box.findData(chunk.texture_photo_set or ""), 0))
-        photos_box.setToolTip("An enhanced set (Enhance Photos, visual branch) gives the texture its detail; "
-                              "the cameras are scaled to match upscaled photos")
+        photos_box.setToolTip(
+            "An enhanced set (Enhance Photos, visual branch) gives the texture its detail; "
+            "the cameras are scaled to match upscaled photos"
+        )
         if photos_box.count() > 1:
             form.addRow("Photos:", photos_box)
+
         def pages_note() -> str:
-            pages = self._texture_pages(chunk, int(size_box.currentData()), int(count_box.currentData()))
-            return (f"for {chunk.camera_count_aligned} photos, {chunk.mesh_face_count:,} faces, "
-                    f"~{pages} page{'s' if pages > 1 else ''}")
+            pages = self._texture_pages(
+                chunk, int(size_box.currentData()), int(count_box.currentData())
+            )
+            return (
+                f"for {chunk.camera_count_aligned} photos, {chunk.mesh_face_count:,} faces, "
+                f"~{pages} page{'s' if pages > 1 else ''}"
+            )
 
         live = LiveEstimate(
             "texture",
-            lambda: self._texture_model_seconds(chunk, int(size_box.currentData()), int(count_box.currentData()),
-                                                color_box.isChecked()),
-            form, note=pages_note,
+            lambda: self._texture_model_seconds(
+                chunk,
+                int(size_box.currentData()),
+                int(count_box.currentData()),
+                color_box.isChecked(),
+            ),
+            form,
+            note=pages_note,
         )
         live.per_item(size_box, count_box).watch(color_box).update()
         buttons = QDialogButtonBox(

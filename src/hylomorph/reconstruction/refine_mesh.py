@@ -88,13 +88,19 @@ class _Views:
             path = Path(image_dir) / img.name
             if not path.exists():
                 continue
-            cam = pycolmap.Camera(img.camera.todict()) if hasattr(img.camera, "todict") else img.camera
+            cam = (
+                pycolmap.Camera(img.camera.todict())
+                if hasattr(img.camera, "todict")
+                else img.camera
+            )
             with PILImage.open(path) as pil:
                 grey = pil.convert("L")
                 scale = min(1.0, MAX_IMAGE_SIZE / max(grey.size))
                 if scale < 1.0:
-                    grey = grey.resize((round(grey.size[0] * scale), round(grey.size[1] * scale)),
-                                       PILImage.Resampling.BILINEAR)
+                    grey = grey.resize(
+                        (round(grey.size[0] * scale), round(grey.size[1] * scale)),
+                        PILImage.Resampling.BILINEAR,
+                    )
                     cam.rescale(scale)
                 self.images.append(np.asarray(grey, dtype=np.float32))
             self.names.append(img.name)
@@ -126,8 +132,9 @@ class _Views:
         x, y = x[inside], y[inside]
         x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
         fx, fy = x - x0, y - y0
-        out[inside] = ((img[y0, x0] * (1 - fx) + img[y0, x0 + 1] * fx) * (1 - fy)
-                       + (img[y0 + 1, x0] * (1 - fx) + img[y0 + 1, x0 + 1] * fx) * fy)
+        out[inside] = (img[y0, x0] * (1 - fx) + img[y0, x0 + 1] * fx) * (1 - fy) + (
+            img[y0 + 1, x0] * (1 - fx) + img[y0 + 1, x0 + 1] * fx
+        ) * fy
         return out
 
 
@@ -149,7 +156,13 @@ def _choose_views(views: _Views, verts: np.ndarray, normals: np.ndarray, scene) 
     for k in range(len(views.names)):
         xy, depth = views.project(k, verts)
         h, w = views.images[k].shape
-        inside = (depth > 0) & (xy[:, 0] >= 2) & (xy[:, 1] >= 2) & (xy[:, 0] < w - 2) & (xy[:, 1] < h - 2)
+        inside = (
+            (depth > 0)
+            & (xy[:, 0] >= 2)
+            & (xy[:, 1] >= 2)
+            & (xy[:, 0] < w - 2)
+            & (xy[:, 1] < h - 2)
+        )
         to_cam = views.centres[k] - verts
         dist = np.linalg.norm(to_cam, axis=1)
         cos = np.einsum("ij,ij->i", normals, to_cam) / np.maximum(dist, 1e-12)
@@ -184,7 +197,9 @@ def _footprint(views: _Views, verts: np.ndarray, chosen: np.ndarray) -> np.ndarr
 
 def _tangent_grid(normals: np.ndarray, spacing: np.ndarray | float) -> np.ndarray:
     """(n, PATCH*PATCH, 3) offsets on each vertex's tangent plane."""
-    helper = np.where(np.abs(normals[:, :1]) < 0.9, np.array([[1.0, 0, 0]]), np.array([[0, 1.0, 0]]))
+    helper = np.where(
+        np.abs(normals[:, :1]) < 0.9, np.array([[1.0, 0, 0]]), np.array([[0, 1.0, 0]])
+    )
     u = np.cross(normals, helper)
     u /= np.linalg.norm(u, axis=1, keepdims=True)
     v = np.cross(normals, u)
@@ -249,12 +264,18 @@ def refine(
         chosen = _choose_views(views, verts, np.asarray(mesh.vertex_normals), scene)
         pixel = np.nanmedian(_footprint(views, verts, chosen))
         edge = float(np.linalg.norm(verts[edges[:, 0]] - verts[edges[:, 1]], axis=1).mean())
-        if not np.isfinite(pixel) or edge / pixel <= MAX_EDGE_PIXELS or 4 * len(mesh.triangles) > MAX_FACES:
+        if (
+            not np.isfinite(pixel)
+            or edge / pixel <= MAX_EDGE_PIXELS
+            or 4 * len(mesh.triangles) > MAX_FACES
+        ):
             break
         say(f"Edges cover ~{edge / pixel:.0f} pixels: subdividing {len(mesh.triangles):,} faces…")
         mesh = mesh.subdivide_midpoint(number_of_iterations=1)
         tri = np.asarray(mesh.triangles)
-        edges = np.unique(np.sort(np.r_[tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]], axis=1), axis=0)
+        edges = np.unique(
+            np.sort(np.r_[tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]], axis=1), axis=0
+        )
     first_ncc = last_ncc = float("nan")
     moved_any = np.zeros(len(mesh.vertices), bool)
     for round_no in range(s.rounds):
@@ -263,7 +284,7 @@ def refine(
         verts = np.asarray(mesh.vertices).copy()
         normals = np.asarray(mesh.vertex_normals).copy()
         mean_edge = float(np.linalg.norm(verts[edges[:, 0]] - verts[edges[:, 1]], axis=1).mean())
-        half = s.search * mean_edge / (2 ** round_no)
+        half = s.search * mean_edge / (2**round_no)
         offsets = np.linspace(-half, half, STEPS)
         scene = o3d.t.geometry.RaycastingScene()
         scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
@@ -276,13 +297,22 @@ def refine(
         idx_all = np.flatnonzero(usable)
         for b0 in range(0, len(idx_all), BATCH):
             check(cancel_token)
-            idx = idx_all[b0:b0 + BATCH]
+            idx = idx_all[b0 : b0 + BATCH]
             pixel = _footprint(views, verts[idx], chosen[idx])
-            grid = _tangent_grid(normals[idx], np.nan_to_num(pixel * SAMPLE_PIXELS, nan=mean_edge / 2))
+            grid = _tangent_grid(
+                normals[idx], np.nan_to_num(pixel * SAMPLE_PIXELS, nan=mean_edge / 2)
+            )
             with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN rows: not measurable, handled below
-                table = np.stack([_scores(views, verts[idx] + t * normals[idx], grid, chosen[idx])
-                                  for t in offsets], axis=1)
+                warnings.simplefilter(
+                    "ignore", RuntimeWarning
+                )  # all-NaN rows: not measurable, handled below
+                table = np.stack(
+                    [
+                        _scores(views, verts[idx] + t * normals[idx], grid, chosen[idx])
+                        for t in offsets
+                    ],
+                    axis=1,
+                )
                 spread = np.nanstd(table, axis=1)
             score_now[idx] = table[:, STEPS // 2]
             filled = np.where(np.isnan(table), -np.inf, table)
@@ -293,35 +323,56 @@ def refine(
             right = filled[np.arange(len(idx)), np.minimum(best + 1, STEPS - 1)]
             den = left - 2 * peak + right
             with np.errstate(invalid="ignore", divide="ignore"):
-                frac = np.where((best > 0) & (best < STEPS - 1) & np.isfinite(den) & (den < 0),
-                                0.5 * (left - right) / den, 0.0)
+                frac = np.where(
+                    (best > 0) & (best < STEPS - 1) & np.isfinite(den) & (den < 0),
+                    0.5 * (left - right) / den,
+                    0.0,
+                )
             step = offsets[1] - offsets[0]
             shift = offsets[best] + np.clip(frac, -0.5, 0.5) * step
             trusted = np.isfinite(peak) & (peak >= MIN_NCC) & (spread > 0.02)
             displacement[idx[trusted]] = shift[trusted]
             confidence[idx[trusted]] = peak[trusted]
-            say(f"Round {round_no + 1}: {min(b0 + BATCH, len(idx_all)):,}/{len(idx_all):,} vertices "
-                f"({time.monotonic() - started:.0f}s)…")
+            say(
+                f"Round {round_no + 1}: {min(b0 + BATCH, len(idx_all)):,}/{len(idx_all):,} vertices "
+                f"({time.monotonic() - started:.0f}s)…"
+            )
         if round_no == 0:
-            first_ncc = float(np.nanmean(score_now)) if np.isfinite(score_now).any() else float("nan")
+            first_ncc = (
+                float(np.nanmean(score_now)) if np.isfinite(score_now).any() else float("nan")
+            )
         # regularise: confidence-weighted neighbour mean
         adjacency_i = np.r_[edges[:, 0], edges[:, 1]]
         adjacency_j = np.r_[edges[:, 1], edges[:, 0]]
         for _ in range(s.smoothing):
-            wsum = np.bincount(adjacency_i, weights=confidence[adjacency_j], minlength=len(verts)) + confidence
-            dsum = (np.bincount(adjacency_i, weights=(confidence * displacement)[adjacency_j], minlength=len(verts))
-                    + confidence * displacement)
+            wsum = (
+                np.bincount(adjacency_i, weights=confidence[adjacency_j], minlength=len(verts))
+                + confidence
+            )
+            dsum = (
+                np.bincount(
+                    adjacency_i,
+                    weights=(confidence * displacement)[adjacency_j],
+                    minlength=len(verts),
+                )
+                + confidence * displacement
+            )
             with np.errstate(invalid="ignore", divide="ignore"):
                 displacement = np.where(wsum > 0, dsum / wsum, 0.0)
-            confidence = np.maximum(confidence, np.bincount(adjacency_i, weights=confidence[adjacency_j],
-                                                            minlength=len(verts))
-                                    / np.maximum(np.bincount(adjacency_i, minlength=len(verts)), 1) * 0.5)
+            confidence = np.maximum(
+                confidence,
+                np.bincount(adjacency_i, weights=confidence[adjacency_j], minlength=len(verts))
+                / np.maximum(np.bincount(adjacency_i, minlength=len(verts)), 1)
+                * 0.5,
+            )
         moved = np.abs(displacement) > 1e-12
         moved_any |= moved
         mesh.vertices = o3d.utility.Vector3dVector(verts + displacement[:, None] * normals)
         mesh = mesh.filter_smooth_taubin(number_of_iterations=1)
-        say(f"Round {round_no + 1}: {moved.mean() * 100:.0f}% of the vertices moved "
-            f"(mean {np.abs(displacement[moved]).mean() if moved.any() else 0:.4g}).")
+        say(
+            f"Round {round_no + 1}: {moved.mean() * 100:.0f}% of the vertices moved "
+            f"(mean {np.abs(displacement[moved]).mean() if moved.any() else 0:.4g})."
+        )
 
     # how well the photos agree on the final surface
     mesh.compute_vertex_normals()
@@ -333,15 +384,19 @@ def refine(
     sample = sample[:: max(1, len(sample) // 50_000)]
     if len(sample):
         pixel = _footprint(views, verts[sample], chosen[sample])
-        grid = _tangent_grid(normals[sample], np.nan_to_num(pixel * SAMPLE_PIXELS, nan=mean_edge / 2))
+        grid = _tangent_grid(
+            normals[sample], np.nan_to_num(pixel * SAMPLE_PIXELS, nan=mean_edge / 2)
+        )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             last = _scores(views, verts[sample], grid, chosen[sample])
         last_ncc = float(np.nanmean(last))
     output_path.parent.mkdir(parents=True, exist_ok=True)
     o3d.io.write_triangle_mesh(str(output_path), mesh)
-    say(f"Done: photo agreement (NCC) {first_ncc:.3f} → {last_ncc:.3f} "
-        f"({time.monotonic() - started:.0f}s).")
+    say(
+        f"Done: photo agreement (NCC) {first_ncc:.3f} → {last_ncc:.3f} "
+        f"({time.monotonic() - started:.0f}s)."
+    )
     return RefineResult(output_path, len(verts), float(moved_any.mean()), first_ncc, last_ncc)
 
 
@@ -358,8 +413,15 @@ def refine_chunk(
 
     if not chunk.mesh_path or not chunk.sparse_model_dir or not chunk.alignment_image_dir:
         raise ValueError("Refine Mesh needs an aligned chunk with a model")
-    refine(Path(chunk.mesh_path), Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir),
-           output_path, settings, progress, cancel_token)
+    refine(
+        Path(chunk.mesh_path),
+        Path(chunk.sparse_model_dir),
+        Path(chunk.alignment_image_dir),
+        output_path,
+        settings,
+        progress,
+        cancel_token,
+    )
     import open3d as o3d
 
     mesh = o3d.io.read_triangle_mesh(str(output_path))
@@ -367,4 +429,8 @@ def refine_chunk(
     chunk.mesh_vertex_count = len(mesh.vertices)
     chunk.mesh_face_count = len(mesh.triangles)
     chunk.mesh_path = str(output_path)
-    return MeshResult(vertex_count=chunk.mesh_vertex_count, face_count=chunk.mesh_face_count, mesh_path=output_path)
+    return MeshResult(
+        vertex_count=chunk.mesh_vertex_count,
+        face_count=chunk.mesh_face_count,
+        mesh_path=output_path,
+    )

@@ -51,14 +51,18 @@ class MaterialsPanel(QWidget):
         super().__init__(parent)
         self._updating = False
 
-        self.summary = QLabel("AI > Detect Materials finds metal, wood, sand, plaster… on the dense cloud.")
+        self.summary = QLabel(
+            "AI > Detect Materials finds metal, wood, sand, plaster… on the dense cloud."
+        )
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet(f"color: {COLORS['text_secondary']}; padding: 4px 2px;")
 
         self.detect_button = QPushButton("Detect Materials")
         self.detect_button.clicked.connect(self.detect_requested)
         self.classify_button = QPushButton("Reclassify")
-        self.classify_button.setToolTip("Learn from the painted examples and label the whole model again")
+        self.classify_button.setToolTip(
+            "Learn from the painted examples and label the whole model again"
+        )
         self.classify_button.clicked.connect(self.classify_requested)
         top = QHBoxLayout()
         top.addWidget(self.detect_button)
@@ -74,18 +78,26 @@ class MaterialsPanel(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.itemChanged.connect(self._on_item_changed)
-        self.table.cellDoubleClicked.connect(lambda row, column: column != 0 and self.select_requested.emit(row))
+        self.table.cellDoubleClicked.connect(
+            lambda row, column: column != 0 and self.select_requested.emit(row)
+        )
 
         self.add_kind = QComboBox()
         for kind in KINDS:
             self.add_kind.addItem(_swatch(kind.color), kind.name, kind.key)
         self.add_button = QPushButton("Add")
-        self.add_button.clicked.connect(lambda: self.add_requested.emit(self.add_kind.currentData()))
+        self.add_button.clicked.connect(
+            lambda: self.add_requested.emit(self.add_kind.currentData())
+        )
         self.remove_button = QPushButton("Remove")
-        self.remove_button.clicked.connect(lambda: self.current_row() >= 0 and self.remove_requested.emit(self.current_row()))
+        self.remove_button.clicked.connect(
+            lambda: self.current_row() >= 0 and self.remove_requested.emit(self.current_row())
+        )
         self.select_button = QPushButton("Select")
         self.select_button.setToolTip("Highlight this material's points (Delete removes them)")
-        self.select_button.clicked.connect(lambda: self.current_row() >= 0 and self.select_requested.emit(self.current_row()))
+        self.select_button.clicked.connect(
+            lambda: self.current_row() >= 0 and self.select_requested.emit(self.current_row())
+        )
         edit = QHBoxLayout()
         edit.addWidget(self.add_kind, 1)
         edit.addWidget(self.add_button)
@@ -148,20 +160,33 @@ class MaterialsPanel(QWidget):
     def set_map(self, material_map: MaterialMap | None, note: str = "") -> None:
         self._updating = True
         has = material_map is not None
-        for widget in (self.classify_button, self.add_button, self.add_kind, self.remove_button,
-                       self.select_button, self.paint_button, self.brush, self.assign_button, self.clear_button,
-                       self.pbr_button):
+        for widget in (
+            self.classify_button,
+            self.add_button,
+            self.add_kind,
+            self.remove_button,
+            self.select_button,
+            self.paint_button,
+            self.brush,
+            self.assign_button,
+            self.clear_button,
+            self.pbr_button,
+        ):
             widget.setEnabled(has)
         row_before = self.current_row()
         self.table.setRowCount(0)
         if material_map is None:
-            self.summary.setText("AI > Detect Materials finds metal, wood, sand, plaster… on the dense cloud.")
+            self.summary.setText(
+                "AI > Detect Materials finds metal, wood, sand, plaster… on the dense cloud."
+            )
             self.hint.setText("")
             self._updating = False
             return
         counts = material_map.counts()
         total = max(int((material_map.label >= 0).sum()), 1)
-        examples = [int((material_map.user_label == i).sum()) for i in range(len(material_map.materials))]
+        examples = [
+            int((material_map.user_label == i).sum()) for i in range(len(material_map.materials))
+        ]
         self.table.setRowCount(len(material_map.materials))
         for row, material in enumerate(material_map.materials):
             name = QTableWidgetItem(_swatch(material.color), material.name)
@@ -170,16 +195,25 @@ class MaterialsPanel(QWidget):
             for kind in KINDS:
                 combo.addItem(kind.name, kind.key)
             combo.setCurrentIndex(max(combo.findData(material.kind), 0))
-            combo.currentIndexChanged.connect(lambda _i, r=row, c=combo: self.kind_changed.emit(r, c.currentData()))
+            combo.currentIndexChanged.connect(
+                lambda _i, r=row, c=combo: self.kind_changed.emit(r, c.currentData())
+            )
             self.table.setCellWidget(row, 1, combo)
-            for column, text in ((2, f"{100 * counts[row] / total:.0f}%"), (3, f"{examples[row]:,}" if examples[row] else "")):
+            for column, text in (
+                (2, f"{100 * counts[row] / total:.0f}%"),
+                (3, f"{examples[row]:,}" if examples[row] else ""),
+            ):
                 item = QTableWidgetItem(text)
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(row, column, item)
         if self.table.rowCount():
             self.table.selectRow(min(max(row_before, 0), self.table.rowCount() - 1))
-        mean_conf = float(material_map.confidence[material_map.label >= 0].astype(float).mean()) if total > 1 else 0.0
+        mean_conf = (
+            float(material_map.confidence[material_map.label >= 0].astype(float).mean())
+            if total > 1
+            else 0.0
+        )
         self.summary.setText(
             f"{len(material_map.materials)} materials on {total:,} sites, mean confidence {mean_conf:.0%}."
             + (f" {note}" if note else "")

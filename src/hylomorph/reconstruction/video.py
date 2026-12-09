@@ -60,8 +60,10 @@ def ffmpeg() -> str:
     except (ImportError, RuntimeError):
         exe = shutil.which("ffmpeg")
         if exe is None:
-            raise RuntimeError("Importing video needs ffmpeg: install the vision extra "
-                               "(uv sync --extra vision) or ffmpeg itself") from None
+            raise RuntimeError(
+                "Importing video needs ffmpeg: install the vision extra "
+                "(uv sync --extra vision) or ffmpeg itself"
+            ) from None
         return exe
 
 
@@ -128,12 +130,15 @@ def extract_keyframes(
     say = progress or (lambda _m: None)
     s = settings or VideoSettings()
     info = probe(path)
-    say(f"{path.name}: {info.width}×{info.height}, {info.fps:.1f} fps, ~{info.frames:,} frames. Measuring sharpness…")
+    say(
+        f"{path.name}: {info.width}×{info.height}, {info.fps:.1f} fps, ~{info.frames:,} frames. Measuring sharpness…"
+    )
     aw = ANALYSIS_WIDTH
     ah = max(2, round(info.height * aw / info.width / 2) * 2)
     scores: list[tuple[int, float, np.ndarray]] = []
-    reader = imageio_ffmpeg.read_frames(str(path), pix_fmt="gray", bits_per_pixel=8,
-                                        output_params=["-vf", f"scale={aw}:{ah}"])
+    reader = imageio_ffmpeg.read_frames(
+        str(path), pix_fmt="gray", bits_per_pixel=8, output_params=["-vf", f"scale={aw}:{ah}"]
+    )
     next(reader)  # metadata (of the source, not the scaled frames)
     w, h = aw, ah
     for k, frame in enumerate(reader):
@@ -146,7 +151,9 @@ def extract_keyframes(
     keep = select(scores, s.max_frames)
     if not keep:
         raise ValueError(f"No frames could be read from {path.name}")
-    say(f"Keeping {len(keep)} of {len(scores):,} frames (sharpest per stretch, the camera moving). Writing them…")
+    say(
+        f"Keeping {len(keep)} of {len(scores):,} frames (sharpest per stretch, the camera moving). Writing them…"
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     wanted = set(keep)
     out_w, out_h = info.width, info.height
@@ -174,13 +181,18 @@ def extract_keyframes(
         if len(written) == len(keep):
             break
     reader.close()
-    (output_dir / "keyframes.json").write_text(json.dumps(
-        {"video": str(path), "fps": info.fps, "frames": [int(k) for k in keep]}, indent=1))
+    (output_dir / "keyframes.json").write_text(
+        json.dumps(
+            {"video": str(path), "fps": info.fps, "frames": [int(k) for k in keep]}, indent=1
+        )
+    )
     say(f"Done: {len(written)} keyframes in {output_dir}.")
     return written
 
 
-def make_test_video(path: Path, frames: int = 60, size: tuple[int, int] = (320, 240), fps: int = 30) -> Path:
+def make_test_video(
+    path: Path, frames: int = 60, size: tuple[int, int] = (320, 240), fps: int = 30
+) -> Path:
     """A small synthetic video (a texture panning, with some frames
     blurred): for tests."""
     from scipy import ndimage
@@ -188,12 +200,31 @@ def make_test_video(path: Path, frames: int = 60, size: tuple[int, int] = (320, 
     rng = np.random.default_rng(0)
     w, h = size
     texture = ndimage.gaussian_filter(rng.uniform(0, 255, (h * 2, w * 4)), 2)
-    cmd = [ffmpeg(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-           "-r", str(fps), "-i", "-", "-pix_fmt", "yuv420p", "-c:v", "libx264", str(path)]
+    cmd = [
+        ffmpeg(),
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{w}x{h}",
+        "-r",
+        str(fps),
+        "-i",
+        "-",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        "libx264",
+        str(path),
+    ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     for k in range(frames):
         x = int(k * (texture.shape[1] - w) / max(frames - 1, 1))
-        frame = texture[h // 2:h // 2 + h, x:x + w]
+        frame = texture[h // 2 : h // 2 + h, x : x + w]
         if k % 3 == 1:
             frame = ndimage.gaussian_filter(frame, 3)
         rgb = np.repeat(np.clip(frame, 0, 255).astype(np.uint8)[..., None], 3, axis=2)

@@ -37,7 +37,9 @@ def test_cube_comes_out_closed():
     pts, normals = _cube(rng)
     pts += rng.normal(0, 0.003, pts.shape)
     t = np.linspace(0, 2 * np.pi, 24, endpoint=False)
-    cameras = np.vstack([np.c_[4 * np.cos(t), 4 * np.sin(t), h * np.ones_like(t)] for h in (-2.5, 0, 2.5)])
+    cameras = np.vstack(
+        [np.c_[4 * np.cos(t), 4 * np.sin(t), h * np.ones_like(t)] for h in (-2.5, 0, 2.5)]
+    )
     cameras = np.vstack([cameras, [[0, 0, 5], [0, 0, -5]]])
     mesh = DL.visibility_surface(pts, None, _visibility(pts, normals, cameras), cameras)
     assert mesh.get_surface_area() == pytest.approx(24.0, rel=0.08)

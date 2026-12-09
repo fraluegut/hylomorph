@@ -97,8 +97,9 @@ class ImagePage(QWidget):
         rgb = np.ascontiguousarray(rgb[..., :3].astype(np.uint8))
         h, w = rgb.shape[:2]
         self.scene = QGraphicsScene(self)
-        item = self.scene.addPixmap(QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
-                                                      .copy()))
+        item = self.scene.addPixmap(
+            QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
+        )
         item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         self.view = _ZoomView(self.scene)
         layout = QVBoxLayout(self)

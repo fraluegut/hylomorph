@@ -55,7 +55,9 @@ class SplatSettings:
     sh_degree: int = 3
 
     def steps(self) -> int:
-        return self.iterations if self.iterations > 0 else QUALITY_ITERATIONS.get(self.quality, 15000)
+        return (
+            self.iterations if self.iterations > 0 else QUALITY_ITERATIONS.get(self.quality, 15000)
+        )
 
 
 @dataclass
@@ -128,12 +130,24 @@ def write_ply(splats: Splats, path: Path) -> Path:
     """The standard 3DGS PLY (as the reference implementation writes)."""
     n = len(splats)
     rest = splats.shN.transpose(0, 2, 1).reshape(n, -1)  # channel-major, as 3DGS
-    names = (["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"]
-             + [f"f_rest_{k}" for k in range(rest.shape[1])]
-             + ["opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"])
-    data = np.concatenate([splats.means, np.zeros((n, 3)), splats.sh0[:, 0, :], rest,
-                           splats.opacities.reshape(n, 1), splats.scales, splats.quats], axis=1).astype("<f4")
-    header = "ply\nformat binary_little_endian 1.0\n" f"element vertex {n}\n"
+    names = (
+        ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"]
+        + [f"f_rest_{k}" for k in range(rest.shape[1])]
+        + ["opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"]
+    )
+    data = np.concatenate(
+        [
+            splats.means,
+            np.zeros((n, 3)),
+            splats.sh0[:, 0, :],
+            rest,
+            splats.opacities.reshape(n, 1),
+            splats.scales,
+            splats.quats,
+        ],
+        axis=1,
+    ).astype("<f4")
+    header = f"ply\nformat binary_little_endian 1.0\nelement vertex {n}\n"
     header += "".join(f"property float {name}\n" for name in names) + "end_header\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
@@ -171,12 +185,15 @@ def read_ply(path: Path) -> Splats:
     def cols(prefix: str, n: int) -> np.ndarray:
         return data[:, [column[f"{prefix}{k}"] for k in range(n)]].astype(np.float32)
 
-    rest_names = sorted((n for n in names if n.startswith("f_rest_")), key=lambda n: int(n.split("_")[-1]))
+    rest_names = sorted(
+        (n for n in names if n.startswith("f_rest_")), key=lambda n: int(n.split("_")[-1])
+    )
     rest = data[:, [column[n] for n in rest_names]].astype(np.float32)
     k = rest.shape[1] // 3
     return Splats(
         means=data[:, [column["x"], column["y"], column["z"]]].astype(np.float32),
-        scales=cols("scale_", 3), quats=cols("rot_", 4),
+        scales=cols("scale_", 3),
+        quats=cols("rot_", 4),
         opacities=data[:, column["opacity"]].astype(np.float32),
         sh0=cols("f_dc_", 3)[:, None, :],
         shN=rest.reshape(-1, 3, k).transpose(0, 2, 1) if k else np.zeros((count, 0, 3), np.float32),
@@ -201,11 +218,13 @@ def _ssim(a, b):
         return F.conv2d(t, window, padding=size // 2, groups=3)
 
     mu_a, mu_b = blur(a), blur(b)
-    var_a = blur(a * a) - mu_a ** 2
-    var_b = blur(b * b) - mu_b ** 2
+    var_a = blur(a * a) - mu_a**2
+    var_b = blur(b * b) - mu_b**2
     cov = blur(a * b) - mu_a * mu_b
-    c1, c2 = 0.01 ** 2, 0.03 ** 2
-    value = ((2 * mu_a * mu_b + c1) * (2 * cov + c2)) / ((mu_a ** 2 + mu_b ** 2 + c1) * (var_a + var_b + c2))
+    c1, c2 = 0.01**2, 0.03**2
+    value = ((2 * mu_a * mu_b + c1) * (2 * cov + c2)) / (
+        (mu_a**2 + mu_b**2 + c1) * (var_a + var_b + c2)
+    )
     return value.mean()
 
 
@@ -220,7 +239,9 @@ class _Views:
     scene_scale: float
 
 
-def _prepare(sparse_model_dir: Path, image_dir: Path, work: Path, max_size: int, say, cancel_token) -> _Views:
+def _prepare(
+    sparse_model_dir: Path, image_dir: Path, work: Path, max_size: int, say, cancel_token
+) -> _Views:
     """Undistort the photos to pinhole cameras and load them."""
     import pycolmap
     import torch
@@ -232,8 +253,9 @@ def _prepare(sparse_model_dir: Path, image_dir: Path, work: Path, max_size: int,
     say(f"Undistorting the photos (longest side {max_size} px)…")
     options = pycolmap.UndistortCameraOptions()
     options.max_image_size = int(max_size)
-    pycolmap.undistort_images(str(undistorted), str(sparse_model_dir), str(image_dir),
-                              undistort_options=options)
+    pycolmap.undistort_images(
+        str(undistorted), str(sparse_model_dir), str(image_dir), undistort_options=options
+    )
     check(cancel_token)
     model = pycolmap.Reconstruction(str(undistorted / "sparse"))
     images, viewmats, Ks, names, centres = [], [], [], [], []
@@ -250,8 +272,11 @@ def _prepare(sparse_model_dir: Path, image_dir: Path, work: Path, max_size: int,
             pixels = np.asarray(photo.convert("RGB"))
         if pixels.shape[1] != camera.width or pixels.shape[0] != camera.height:
             continue
-        fx, fy, cx, cy = camera.params[:4] if camera.model.name == "PINHOLE" else (
-            camera.params[0], camera.params[0], camera.params[1], camera.params[2])
+        fx, fy, cx, cy = (
+            camera.params[:4]
+            if camera.model.name == "PINHOLE"
+            else (camera.params[0], camera.params[0], camera.params[1], camera.params[2])
+        )
         Ks.append([[fx, 0, cx], [0, fy, cy], [0, 0, 1]])
         world_to_cam = np.eye(4)
         world_to_cam[:3, :] = image.cam_from_world().matrix()
@@ -270,8 +295,15 @@ def _prepare(sparse_model_dir: Path, image_dir: Path, work: Path, max_size: int,
         raise ValueError("The alignment has too few tie points to start from")
     centres = np.array(centres)
     scale = float(np.linalg.norm(centres - centres.mean(axis=0), axis=1).max()) * 1.1 or 1.0
-    return _Views(images, torch.tensor(np.array(viewmats), dtype=torch.float32, device=device),
-                  torch.tensor(np.array(Ks), dtype=torch.float32, device=device), names, xyz, rgb, scale)
+    return _Views(
+        images,
+        torch.tensor(np.array(viewmats), dtype=torch.float32, device=device),
+        torch.tensor(np.array(Ks), dtype=torch.float32, device=device),
+        names,
+        xyz,
+        rgb,
+        scale,
+    )
 
 
 def _initial(points: np.ndarray, colours: np.ndarray, sh_degree: int, scene_scale: float):
@@ -284,17 +316,29 @@ def _initial(points: np.ndarray, colours: np.ndarray, sh_degree: int, scene_scal
     spacing = np.sqrt(np.mean(distances[:, 1:] ** 2, axis=1)).clip(1e-7, None)
     params = {
         "means": torch.tensor(points, device=device),
-        "scales": torch.log(torch.tensor(spacing * 0.5, device=device, dtype=torch.float32))[:, None].repeat(1, 3),
+        "scales": torch.log(torch.tensor(spacing * 0.5, device=device, dtype=torch.float32))[
+            :, None
+        ].repeat(1, 3),
         "quats": torch.nn.functional.normalize(torch.rand(n, 4, device=device) - 0.5, dim=-1),
         "opacities": torch.logit(torch.full((n,), 0.5, device=device)),
         "sh0": ((torch.tensor(colours, device=device) - 0.5) / SH_C0)[:, None, :],
         "shN": torch.zeros(n, (sh_degree + 1) ** 2 - 1, 3, device=device),
     }
-    rates = {"means": 1.6e-4 * scene_scale, "scales": 5e-3, "quats": 1e-3, "opacities": 5e-2,
-             "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
-    splats = torch.nn.ParameterDict({k: torch.nn.Parameter(v.float().contiguous()) for k, v in params.items()})
-    optimizers = {k: torch.optim.Adam([{"params": splats[k], "lr": rates[k], "name": k}], eps=1e-15)
-                  for k in splats}
+    rates = {
+        "means": 1.6e-4 * scene_scale,
+        "scales": 5e-3,
+        "quats": 1e-3,
+        "opacities": 5e-2,
+        "sh0": 2.5e-3,
+        "shN": 2.5e-3 / 20,
+    }
+    splats = torch.nn.ParameterDict(
+        {k: torch.nn.Parameter(v.float().contiguous()) for k, v in params.items()}
+    )
+    optimizers = {
+        k: torch.optim.Adam([{"params": splats[k], "lr": rates[k], "name": k}], eps=1e-15)
+        for k in splats
+    }
     return splats, optimizers, rates
 
 
@@ -304,9 +348,18 @@ def _render(splats, viewmat, K, width: int, height: int, sh_degree: int):
 
     colours = torch.cat([splats["sh0"], splats["shN"]], 1)
     image, _alpha, info = rasterization(
-        means=splats["means"], quats=splats["quats"], scales=splats["scales"].exp(),
-        opacities=splats["opacities"].sigmoid(), colors=colours, viewmats=viewmat[None], Ks=K[None],
-        width=width, height=height, sh_degree=sh_degree, packed=False)
+        means=splats["means"],
+        quats=splats["quats"],
+        scales=splats["scales"].exp(),
+        opacities=splats["opacities"].sigmoid(),
+        colors=colours,
+        viewmats=viewmat[None],
+        Ks=K[None],
+        width=width,
+        height=height,
+        sh_degree=sh_degree,
+        packed=False,
+    )
     return image[0], info
 
 
@@ -338,7 +391,9 @@ def train(
     output_dir.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(0)
     np.random.seed(0)
-    views = _prepare(Path(sparse_model_dir), Path(image_dir), output_dir, s.max_image_size, say, cancel_token)
+    views = _prepare(
+        Path(sparse_model_dir), Path(image_dir), output_dir, s.max_image_size, say, cancel_token
+    )
     source = "tie points"
     if seed_points is not None and len(seed_points[0]) > len(views.points):
         xyz, rgb = seed_points
@@ -346,12 +401,17 @@ def train(
         views.points = np.asarray(xyz[::keep], dtype=np.float32)
         views.colours = np.asarray(rgb[::keep], dtype=np.float32) / 255.0
         source = "dense points"
-    say(f"{len(views.images)} photos, {len(views.points):,} {source} to start from; "
+    say(
+        f"{len(views.images)} photos, {len(views.points):,} {source} to start from; "
         f"{steps:,} steps, up to {s.max_gaussians:,} Gaussians. (The first run builds gsplat's GPU code: "
-        "a few minutes.)")
-    splats, optimizers, _rates = _initial(views.points, views.colours, s.sh_degree, views.scene_scale)
-    strategy = DefaultStrategy(refine_start_iter=500, refine_stop_iter=int(steps * 0.5), refine_every=100,
-                               reset_every=3000)
+        "a few minutes.)"
+    )
+    splats, optimizers, _rates = _initial(
+        views.points, views.colours, s.sh_degree, views.scene_scale
+    )
+    strategy = DefaultStrategy(
+        refine_start_iter=500, refine_stop_iter=int(steps * 0.5), refine_every=100, reset_every=3000
+    )
     strategy.check_sanity(splats, optimizers)
     state = strategy.initialize_state(scene_scale=views.scene_scale)
     decay = 0.01 ** (1.0 / steps)  # the means' learning rate falls 100× over the run
@@ -387,36 +447,68 @@ def train(
         recent = recent[-100:]
         if preview is not None and time.monotonic() - last_preview >= PREVIEW_EVERY:
             last_preview = time.monotonic()
-            preview(LiveSplats({k: splats[k].detach() for k in LiveSplats.KEYS}, degree, step + 1, steps))
+            preview(
+                LiveSplats(
+                    {k: splats[k].detach() for k in LiveSplats.KEYS}, degree, step + 1, steps
+                )
+            )
         if (step + 1) % REPORT_EVERY == 0 or step + 1 == steps:
-            say(f"Training: {step + 1}/{steps} iterations, {len(splats['means']):,} Gaussians, "
-                f"PSNR {np.mean(recent):.1f} dB")
+            say(
+                f"Training: {step + 1}/{steps} iterations, {len(splats['means']):,} Gaussians, "
+                f"PSNR {np.mean(recent):.1f} dB"
+            )
     say("Writing the splats…")
     with torch.no_grad():
-        result = Splats(**{k: splats[k].detach().cpu().numpy() for k in
-                           ("means", "scales", "quats", "opacities", "sh0", "shN")})
+        result = Splats(
+            **{
+                k: splats[k].detach().cpu().numpy()
+                for k in ("means", "scales", "quats", "opacities", "sh0", "shN")
+            }
+        )
         result.quats = result.quats / np.linalg.norm(result.quats, axis=1, keepdims=True)
         psnr = []
         for k in range(len(views.images)):
             target = views.images[k].to("cuda").float() / 255.0
-            image, _info = _render(splats, views.viewmats[k], views.Ks[k], target.shape[1], target.shape[0],
-                                   s.sh_degree)
-            psnr.append(-10 * math.log10(max(float(((image.clamp(0, 1) - target) ** 2).mean()), 1e-10)))
+            image, _info = _render(
+                splats,
+                views.viewmats[k],
+                views.Ks[k],
+                target.shape[1],
+                target.shape[0],
+                s.sh_degree,
+            )
+            psnr.append(
+                -10 * math.log10(max(float(((image.clamp(0, 1) - target) ** 2).mean()), 1e-10))
+            )
     ply = write_ply(result, output_dir / "splats.ply")
     seconds = time.monotonic() - started
     out = SplatResult(ply, len(result), steps, float(np.mean(psnr)), len(views.images), seconds)
-    (output_dir / "splats.json").write_text(json.dumps(
-        {**{k: (str(v) if isinstance(v, Path) else v) for k, v in asdict(out).items()},
-         "settings": asdict(s)}, indent=1))
+    (output_dir / "splats.json").write_text(
+        json.dumps(
+            {
+                **{k: (str(v) if isinstance(v, Path) else v) for k, v in asdict(out).items()},
+                "settings": asdict(s),
+            },
+            indent=1,
+        )
+    )
     shutil.rmtree(output_dir / "undistorted", ignore_errors=True)
     del views, splats, optimizers
     torch.cuda.empty_cache()
-    say(f"{len(result):,} Gaussians, PSNR {out.psnr:.1f} dB on the photos, in {seconds / 60:.1f} min.")
+    say(
+        f"{len(result):,} Gaussians, PSNR {out.psnr:.1f} dB on the photos, in {seconds / 60:.1f} min."
+    )
     return out
 
 
-def train_chunk(chunk, output_dir: Path, settings: SplatSettings | None = None, progress=None,
-                cancel_token: CancelToken | None = None, preview=None) -> SplatResult:
+def train_chunk(
+    chunk,
+    output_dir: Path,
+    settings: SplatSettings | None = None,
+    progress=None,
+    cancel_token: CancelToken | None = None,
+    preview=None,
+) -> SplatResult:
     if not chunk.sparse_model_dir or not chunk.alignment_image_dir:
         raise ValueError("Align the photos first")
     seed = None
@@ -425,8 +517,16 @@ def train_chunk(chunk, output_dir: Path, settings: SplatSettings | None = None, 
 
         cloud = read_ply_points(Path(chunk.dense_cloud_path))
         seed = (cloud.xyz, cloud.rgb)
-    return train(Path(chunk.sparse_model_dir), Path(chunk.alignment_image_dir), output_dir, settings, progress,
-                 cancel_token, seed_points=seed, preview=preview)
+    return train(
+        Path(chunk.sparse_model_dir),
+        Path(chunk.alignment_image_dir),
+        output_dir,
+        settings,
+        progress,
+        cancel_token,
+        seed_points=seed,
+        preview=preview,
+    )
 
 
 def export(source: Path, target: Path) -> Path:
@@ -438,7 +538,9 @@ def export(source: Path, target: Path) -> Path:
         splats = read_ply(source)
         order = np.argsort(-(np.exp(splats.scales).prod(axis=1) / (1 + np.exp(-splats.opacities))))
         n = len(splats)
-        out = np.zeros(n, dtype=[("pos", "<f4", 3), ("scale", "<f4", 3), ("rgba", "u1", 4), ("rot", "u1", 4)])
+        out = np.zeros(
+            n, dtype=[("pos", "<f4", 3), ("scale", "<f4", 3), ("rgba", "u1", 4), ("rot", "u1", 4)]
+        )
         out["pos"] = splats.means[order]
         out["scale"] = np.exp(splats.scales[order])
         rgba = np.empty((n, 4), np.uint8)
@@ -475,13 +577,26 @@ class SplatRenderer:
         self.colours = splats.colours()
         device = "cuda"
         self.means = torch.tensor(splats.means, device=device)
-        self.quats = torch.nn.functional.normalize(torch.tensor(splats.quats, device=device), dim=-1)
+        self.quats = torch.nn.functional.normalize(
+            torch.tensor(splats.quats, device=device), dim=-1
+        )
         self.scales = torch.tensor(splats.scales, device=device).exp()
         self.opacities = torch.tensor(splats.opacities, device=device).sigmoid()
-        self.sh = torch.cat([torch.tensor(splats.sh0, device=device), torch.tensor(splats.shN, device=device)], 1)
+        self.sh = torch.cat(
+            [torch.tensor(splats.sh0, device=device), torch.tensor(splats.shN, device=device)], 1
+        )
 
-    def render(self, viewmat: np.ndarray, fx: float, fy: float, cx: float, cy: float, width: int, height: int,
-               background: tuple[float, float, float] = (0.08, 0.09, 0.11)) -> np.ndarray:
+    def render(
+        self,
+        viewmat: np.ndarray,
+        fx: float,
+        fy: float,
+        cx: float,
+        cy: float,
+        width: int,
+        height: int,
+        background: tuple[float, float, float] = (0.08, 0.09, 0.11),
+    ) -> np.ndarray:
         """RGB uint8 (height, width, 3) seen by a pinhole camera whose
         world->camera matrix (OpenCV axes: x right, y down, z forward) is
         `viewmat`."""
@@ -489,12 +604,24 @@ class SplatRenderer:
         from gsplat import rasterization
 
         with torch.no_grad():
-            K = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device="cuda")
+            K = torch.tensor(
+                [[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device="cuda"
+            )
             V = torch.tensor(viewmat, dtype=torch.float32, device="cuda")
             bg = torch.tensor(background, dtype=torch.float32, device="cuda")
             image, alpha, _info = rasterization(
-                self.means, self.quats, self.scales, self.opacities, self.sh, V[None], K[None], width, height,
-                sh_degree=self.sh_degree, packed=True)
+                self.means,
+                self.quats,
+                self.scales,
+                self.opacities,
+                self.sh,
+                V[None],
+                K[None],
+                width,
+                height,
+                sh_degree=self.sh_degree,
+                packed=True,
+            )
             image = image[0] + (1 - alpha[0]) * bg
             return (image.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
 
@@ -518,19 +645,39 @@ class LiveSplats:
         self.count = len(tensors["means"])
         self.path = None
 
-    def render(self, viewmat: np.ndarray, fx: float, fy: float, cx: float, cy: float, width: int, height: int,
-               background: tuple[float, float, float] = (0.08, 0.09, 0.11)) -> np.ndarray:
+    def render(
+        self,
+        viewmat: np.ndarray,
+        fx: float,
+        fy: float,
+        cx: float,
+        cy: float,
+        width: int,
+        height: int,
+        background: tuple[float, float, float] = (0.08, 0.09, 0.11),
+    ) -> np.ndarray:
         import torch
         from gsplat import rasterization
 
         t = self.tensors
         with torch.no_grad():
-            K = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device="cuda")
+            K = torch.tensor(
+                [[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device="cuda"
+            )
             V = torch.tensor(viewmat, dtype=torch.float32, device="cuda")
             bg = torch.tensor(background, dtype=torch.float32, device="cuda")
             image, alpha, _info = rasterization(
-                t["means"], torch.nn.functional.normalize(t["quats"], dim=-1), t["scales"].exp(),
-                t["opacities"].sigmoid(), torch.cat([t["sh0"], t["shN"]], 1), V[None], K[None], width, height,
-                sh_degree=self.sh_degree, packed=True)
+                t["means"],
+                torch.nn.functional.normalize(t["quats"], dim=-1),
+                t["scales"].exp(),
+                t["opacities"].sigmoid(),
+                torch.cat([t["sh0"], t["shN"]], 1),
+                V[None],
+                K[None],
+                width,
+                height,
+                sh_degree=self.sh_degree,
+                packed=True,
+            )
             image = image[0] + (1 - alpha[0]) * bg
             return (image.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()

@@ -12,13 +12,22 @@ from hylomorph.reconstruction.precision import PrecisionMap
 
 def _pmap(n, precision, noise=0.0, views=10, angle=60.0):
     full = lambda v, t=np.float32: np.broadcast_to(np.asarray(v, t), (n,)).copy()
-    return PrecisionMap(full(views, np.int16), full(0.01), full(0.01), full(angle), full(noise),
-                        full(precision), 0.5)
+    return PrecisionMap(
+        full(views, np.int16),
+        full(0.01),
+        full(0.01),
+        full(angle),
+        full(noise),
+        full(precision),
+        0.5,
+    )
 
 
 def _wall(rng, x0, n=4000):
     """A 2 m wall, 3 m high, at x = x0, 1 cm point spacing in its plane."""
-    return np.c_[np.full(n, x0) + rng.normal(0, 0.001, n), rng.uniform(0, 2, n), rng.uniform(0, 3, n)]
+    return np.c_[
+        np.full(n, x0) + rng.normal(0, 0.001, n), rng.uniform(0, 2, n), rng.uniform(0, 3, n)
+    ]
 
 
 def test_zone_states_follow_error_photos_and_class():
@@ -30,11 +39,13 @@ def test_zone_states_follow_error_photos_and_class():
     precision = np.r_[np.full(n, 0.005), np.full(n, 0.03), np.full(n, 0.03), np.full(n, 0.005)]
     pm = _pmap(len(xyz), 0.0)
     pm.precision = precision.astype(np.float32)
-    pm.views[2 * n:3 * n] = 2  # wall c: barely seen
-    classes = np.r_[np.full(3 * n, sc.CLASS_INDEX["wall"]), np.full(n, sc.CLASS_INDEX["vegetation"])]
+    pm.views[2 * n : 3 * n] = 2  # wall c: barely seen
+    classes = np.r_[
+        np.full(3 * n, sc.CLASS_INDEX["wall"]), np.full(n, sc.CLASS_INDEX["vegetation"])
+    ]
     zm = Z.zone_map(xyz, pm, classes, size=0.5, target=0.02, full_resolution_gain=2.0)
     state = zm.point_states()
-    names = [Z.STATES[int(np.bincount(state[i * n:(i + 1) * n]).argmax())] for i in range(4)]
+    names = [Z.STATES[int(np.bincount(state[i * n : (i + 1) * n]).argmax())] for i in range(4)]
     assert names == ["good", "refine", "photos", "ignored"]
     worst = zm.worst()
     assert len(worst) and (zm.state[worst] == Z.STATE_INDEX["refine"]).all()
@@ -53,10 +64,12 @@ def test_open_ground_is_not_architecture_but_floor_by_walls_is():
     near = np.c_[rng.uniform(0.1, 0.9, 3000), rng.uniform(0, 2, 3000), np.zeros(3000)]
     far = np.c_[rng.uniform(8, 9, 3000), rng.uniform(0, 2, 3000), np.zeros(3000)]
     xyz = np.r_[wall, near, far]
-    classes = np.r_[np.full(len(wall), sc.CLASS_INDEX["wall"]), np.full(6000, sc.CLASS_INDEX["floor"])]
+    classes = np.r_[
+        np.full(len(wall), sc.CLASS_INDEX["wall"]), np.full(6000, sc.CLASS_INDEX["floor"])
+    ]
     zm = Z.zone_map(xyz, _pmap(len(xyz), 0.001), classes, 0.5, 0.02, 2.0)
     state = zm.point_states()
-    assert (state[len(wall):len(wall) + 3000] == Z.STATE_INDEX["good"]).mean() > 0.9
+    assert (state[len(wall) : len(wall) + 3000] == Z.STATE_INDEX["good"]).mean() > 0.9
     assert (state[-3000:] == Z.STATE_INDEX["ignored"]).all()
 
 

@@ -69,11 +69,15 @@ def read_lights(path: Path) -> dict[str, np.ndarray]:
     lights: dict[str, np.ndarray] = {}
     if Path(path).suffix.lower() == ".json":
         data = json.loads(text)
-        items = data.items() if isinstance(data, dict) else ((d["photo"], d["direction"]) for d in data)
+        items = (
+            data.items() if isinstance(data, dict) else ((d["photo"], d["direction"]) for d in data)
+        )
         for name, direction in items:
             lights[Path(str(name)).name] = np.asarray(direction, float)
     else:
-        lines = [ln.split() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        lines = [
+            ln.split() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+        ]
         if lines and len(lines[0]) == 1:  # the count
             lines = lines[1:]
         for parts in lines:
@@ -108,13 +112,19 @@ def light_from_sphere(grey: np.ndarray, centre: tuple[float, float], radius: flo
     return light / np.linalg.norm(light)
 
 
-def solve(stack: np.ndarray, lights: np.ndarray, robust: bool = True,
-          cancel_token: CancelToken | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def solve(
+    stack: np.ndarray,
+    lights: np.ndarray,
+    robust: bool = True,
+    cancel_token: CancelToken | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Normals (H, W, 3), albedo (H, W) and the solved mask from K grey
     images (K, H, W) and K light directions (K, 3)."""
     k, h, w = stack.shape
     if k < 3 or lights.shape != (k, 3):
-        raise ValueError("Photometric stereo needs at least three photos, each with its light direction")
+        raise ValueError(
+            "Photometric stereo needs at least three photos, each with its light direction"
+        )
     if np.linalg.matrix_rank(lights) < 3:
         raise ValueError("The light directions all lie in one plane: move the light around more")
     intensity = stack.reshape(k, -1).astype(np.float64)
@@ -129,7 +139,7 @@ def solve(stack: np.ndarray, lights: np.ndarray, robust: bool = True,
         outer = np.einsum("ki,kj->kij", lights, lights)  # (K, 3, 3)
         for start in range(0, pixels.size, BLOCK):
             check(cancel_token)
-            block = pixels[start:start + BLOCK]
+            block = pixels[start : start + BLOCK]
             values = intensity[:, block]
             order = np.argsort(values, axis=0)
             weight = np.zeros(values.shape)
@@ -157,8 +167,10 @@ def integrate(normals: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray
     # Mirror to make the gradients periodic (no wrap-around slopes).
     p = np.block([[p, -p[:, ::-1]], [p[::-1, :], -p[::-1, ::-1]]])
     q = np.block([[q, q[:, ::-1]], [-q[::-1, :], -q[::-1, ::-1]]])
-    wy, wx = np.meshgrid(np.fft.fftfreq(2 * h) * 2 * np.pi, np.fft.fftfreq(2 * w) * 2 * np.pi, indexing="ij")
-    den = wx ** 2 + wy ** 2
+    wy, wx = np.meshgrid(
+        np.fft.fftfreq(2 * h) * 2 * np.pi, np.fft.fftfreq(2 * w) * 2 * np.pi, indexing="ij"
+    )
+    den = wx**2 + wy**2
     den[0, 0] = 1.0
     z = (-1j * wx * np.fft.fft2(p) - 1j * wy * np.fft.fft2(q)) / den
     z[0, 0] = 0
@@ -176,7 +188,9 @@ def _grey(path: Path, max_size: int) -> np.ndarray:
         image = image.convert("L") if image.mode not in ("I;16", "I") else image
         if max_size > 0 and max(image.size) > max_size:
             scale = max_size / max(image.size)
-            image = image.resize((round(image.width * scale), round(image.height * scale)), PILImage.LANCZOS)
+            image = image.resize(
+                (round(image.width * scale), round(image.height * scale)), PILImage.LANCZOS
+            )
         grey = np.asarray(image, dtype=np.float64)
     # Linear brightness: undo the sRGB curve of 8-bit photos.
     if grey.max() <= 255:
@@ -207,7 +221,10 @@ def photometric_stereo(
     if lights is not None:
         missing = [p.name for p in photos if p.name not in lights]
         if missing:
-            raise ValueError(f"No light direction for {', '.join(missing[:5])}" + ("…" if len(missing) > 5 else ""))
+            raise ValueError(
+                f"No light direction for {', '.join(missing[:5])}"
+                + ("…" if len(missing) > 5 else "")
+            )
     elif sphere is None:
         raise ValueError("Give the light directions (a light file) or the chrome sphere's position")
     say(f"Reading {len(photos)} photos…")
@@ -227,7 +244,7 @@ def photometric_stereo(
         scale = stack.shape[2] / full_width
         x, y, r = (v * scale for v in sphere)
         directions = np.stack([light_from_sphere(im, (x, y), r) for im in stack])
-        ys, xs = np.mgrid[0:stack.shape[1], 0:stack.shape[2]]
+        ys, xs = np.mgrid[0 : stack.shape[1], 0 : stack.shape[2]]
         stack[:, (xs - x) ** 2 + (ys - y) ** 2 <= (1.05 * r) ** 2] = 0  # not part of the surface
     say(f"Solving normals at {stack.shape[2]}×{stack.shape[1]} from {len(photos)} lights…")
     normals, albedo, mask = solve(stack, directions, s.robust, cancel_token)
@@ -237,7 +254,9 @@ def photometric_stereo(
     normal_path = output_dir / "normal_map.png"
     PILImage.fromarray(rgb).save(normal_path)
     shown = albedo / (np.percentile(albedo[mask], 99.5) if mask.any() else 1.0)
-    albedo_srgb = np.where(shown <= 0.0031308, 12.92 * shown, 1.055 * np.clip(shown, 0, 1) ** (1 / 2.4) - 0.055)
+    albedo_srgb = np.where(
+        shown <= 0.0031308, 12.92 * shown, 1.055 * np.clip(shown, 0, 1) ** (1 / 2.4) - 0.055
+    )
     albedo_path = output_dir / "albedo.png"
     PILImage.fromarray(np.clip(albedo_srgb * 255 + 0.5, 0, 255).astype(np.uint8)).save(albedo_path)
     height_path = None
@@ -248,11 +267,21 @@ def photometric_stereo(
         height_path = output_dir / "height_map.tif"
         PILImage.fromarray(height.astype(np.float32)).save(height_path)
     report = output_dir / "photometric_stereo.json"
-    report.write_text(json.dumps({
-        "photos": [str(p) for p in photos],
-        "lights": {p.name: [round(float(v), 5) for v in d] for p, d in zip(photos, directions, strict=True)},
-        "size": [int(stack.shape[2]), int(stack.shape[1])],
-        "pixels_solved": int(mask.sum()),
-    }, indent=1))
+    report.write_text(
+        json.dumps(
+            {
+                "photos": [str(p) for p in photos],
+                "lights": {
+                    p.name: [round(float(v), 5) for v in d]
+                    for p, d in zip(photos, directions, strict=True)
+                },
+                "size": [int(stack.shape[2]), int(stack.shape[1])],
+                "pixels_solved": int(mask.sum()),
+            },
+            indent=1,
+        )
+    )
     say(f"Done: normal map, albedo{' and height map' if height_path else ''} in {output_dir}.")
-    return PhotometricResult(normal_path, albedo_path, height_path, report, len(photos), int(mask.sum()))
+    return PhotometricResult(
+        normal_path, albedo_path, height_path, report, len(photos), int(mask.sum())
+    )

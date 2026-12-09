@@ -37,14 +37,23 @@ Model = Callable[[], "float | dict[str, float] | None"]
 
 def calibrated(key: str) -> bool:
     """Has this stage's time model been corrected by a run on this PC?"""
-    return QSettings("Hylomorph", "Hylomorph Studio").value(f"calibration/factor/{key}", None) is not None
+    return (
+        QSettings("Hylomorph", "Hylomorph Studio").value(f"calibration/factor/{key}", None)
+        is not None
+    )
 
 
 class LiveEstimate:
     """An "Estimated time" line in a dialog and the time of each choice."""
 
-    def __init__(self, key: str, model: Model, form: QFormLayout | None = None, label: QLabel | None = None,
-                 note: Callable[[], str] | None = None) -> None:
+    def __init__(
+        self,
+        key: str,
+        model: Model,
+        form: QFormLayout | None = None,
+        label: QLabel | None = None,
+        note: Callable[[], str] | None = None,
+    ) -> None:
         """`key`: the stage's calibration key (as given to _run_stage);
         `model`: seconds (or {part: seconds}) for the dialog's current
         settings, None when it cannot say; `note`: extra text after the
@@ -156,11 +165,20 @@ class LiveEstimate:
             if extra:
                 text += f" &nbsp;{extra}"
         if len(parts) > 1:
-            text += "<br><small>" + ", ".join(
-                f"{name} {format_duration(sec * self.factor)}" for name, sec in parts.items() if sec > 0
-            ) + "</small>"
-        source = ("learned from your runs on this PC" if calibrated(self.key)
-                  else "from a reference PC; it learns from your runs")
+            text += (
+                "<br><small>"
+                + ", ".join(
+                    f"{name} {format_duration(sec * self.factor)}"
+                    for name, sec in parts.items()
+                    if sec > 0
+                )
+                + "</small>"
+            )
+        source = (
+            "learned from your runs on this PC"
+            if calibrated(self.key)
+            else "from a reference PC; it learns from your runs"
+        )
         text += f"<br><small style='color: gray'>{source}</small>"
         self.label.setText(text)
 

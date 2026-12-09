@@ -14,8 +14,12 @@ from hylomorph.ui.task_manager import ERROR, RUNNING, SUCCESS, TaskList, TaskMan
 
 def _editor(qtbot, graph=None):
     ran = []
-    editor = GraphEditor(None, graph or G.from_template("3D model (textured)"), lambda: ([], 5),
-                         lambda jobs, title: ran.append((title, [j.kind for j in jobs])))
+    editor = GraphEditor(
+        None,
+        graph or G.from_template("3D model (textured)"),
+        lambda: ([], 5),
+        lambda jobs, title: ran.append((title, [j.kind for j in jobs])),
+    )
     qtbot.addWidget(editor)
     editor.resize(1200, 600)
     editor.show()
@@ -42,7 +46,12 @@ def test_nodes_have_sockets_and_setting_rows(qtbot):
 
 def test_fields_on_the_node_change_settings(qtbot):
     editor, _ran = _editor(qtbot)
-    item, key = next((i, k) for i in editor.items.values() for k, v in i.node.values.items() if isinstance(v, bool))
+    item, key = next(
+        (i, k)
+        for i in editor.items.values()
+        for k, v in i.node.values.items()
+        if isinstance(v, bool)
+    )
     before = item.node.values[key]
     editor.edit_on_node(item, key, QPoint(0, 0))
     assert item.node.values[key] is (not before)
@@ -64,18 +73,34 @@ def test_dragging_from_an_output_to_an_input_links(qtbot):
         return view.mapFromScene(point)
 
     source, target = editor.items[photos.id], editor.items[align.id]
-    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                     at(source.out_port()))
+    QTest.mousePress(
+        view.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        at(source.out_port()),
+    )
     assert editor.drag == (photos.id, "out")
     QTest.mouseMove(view.viewport(), at(target.in_port()))
-    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                       at(target.in_port()))
+    QTest.mouseRelease(
+        view.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        at(target.in_port()),
+    )
     assert graph.nodes[align.id].input == photos.id
     # dragging the linked input away unhooks it
-    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                     at(target.in_port()))
-    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                       at(target.in_port()) + QPoint(0, 200))
+    QTest.mousePress(
+        view.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        at(target.in_port()),
+    )
+    QTest.mouseRelease(
+        view.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        at(target.in_port()) + QPoint(0, 200),
+    )
     assert graph.nodes[align.id].input is None
 
 

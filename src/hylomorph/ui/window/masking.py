@@ -68,18 +68,30 @@ class MaskingMixin(WindowPart):
         intro.setMinimumWidth(480)
         form.addRow(intro)
 
-        has_alignment = bool(chunk.sparse_model_dir) and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
-        has_mesh = has_alignment and chunk.mesh_status == ReconstructionStatus.BUILT and bool(chunk.mesh_path)
+        has_alignment = (
+            bool(chunk.sparse_model_dir) and chunk.sparse_cloud_status == ReconstructionStatus.BUILT
+        )
+        has_mesh = (
+            has_alignment
+            and chunk.mesh_status == ReconstructionStatus.BUILT
+            and bool(chunk.mesh_path)
+        )
         has_region = has_alignment and self.viewport.region_corners_in_cloud() is not None
         method_box = QComboBox(dialog)
         notes = {
             "From Model": "Keep what the current model covers in each photo"
             + ("" if has_mesh else " (needs Align Photos and Build Model)"),
-            "From Region": "Keep what lies inside the region box" + ("" if has_region else " (needs the region and an alignment)"),
+            "From Region": "Keep what lies inside the region box"
+            + ("" if has_region else " (needs the region and an alignment)"),
             "From File": "Mask images made elsewhere, named after the photos",
             "From Alpha": "The photos' own transparency (PNG/TIFF with alpha)",
         }
-        available = {"From Model": has_mesh, "From Region": has_region, "From File": True, "From Alpha": True}
+        available = {
+            "From Model": has_mesh,
+            "From Region": has_region,
+            "From File": True,
+            "From Alpha": True,
+        }
         for method in masks.METHODS:
             method_box.addItem(method, method)
             index = method_box.count() - 1
@@ -95,8 +107,10 @@ class MaskingMixin(WindowPart):
 
         operation_box = QComboBox(dialog)
         operation_box.addItems(list(masks.OPERATIONS))
-        operation_box.setToolTip("Replacement: new masks only. Union: mask both. Intersection: mask only where "
-                                 "both mask. Difference: unmask what the new ones mask.")
+        operation_box.setToolTip(
+            "Replacement: new masks only. Union: mask both. Intersection: mask only where "
+            "both mask. Difference: unmask what the new ones mask."
+        )
         operation_box.setEnabled(bool(chunk.masks_dir))
         form.addRow("Operation:", operation_box)
 
@@ -121,8 +135,10 @@ class MaskingMixin(WindowPart):
         folder_button.clicked.connect(browse)
         form.addRow("Mask folder:", folder_row)
         template_edit = QLineEdit(masks.DEFAULT_TEMPLATE, dialog)
-        template_edit.setToolTip("{filename} = photo name without extension, {name} = with it. "
-                                 "E.g. {filename}_mask.png or {name}.png")
+        template_edit.setToolTip(
+            "{filename} = photo name without extension, {name} = with it. "
+            "E.g. {filename}_mask.png or {name}.png"
+        )
         form.addRow("File name:", template_edit)
         invert_box = QCheckBox("Invert (white = masked)", dialog)
         form.addRow(invert_box)
@@ -130,7 +146,9 @@ class MaskingMixin(WindowPart):
         dilate_spin.setRange(0, 50)
         dilate_spin.setValue(6)
         dilate_spin.setSuffix(" px")
-        dilate_spin.setToolTip("Grow the kept area a little, so the subject's edges are not cut off")
+        dilate_spin.setToolTip(
+            "Grow the kept area a little, so the subject's edges are not cut off"
+        )
         form.addRow("Margin:", dilate_spin)
 
         def update() -> None:
@@ -147,10 +165,16 @@ class MaskingMixin(WindowPart):
         def mask_photos() -> int:
             return len(selected) if scope_box.currentData() == "selected" else chunk.photo_count
 
-        LiveEstimate("masks", lambda: estimates.mask_seconds(method_box.currentData(), mask_photos()), form,
-                     note=lambda: f"for {mask_photos()} photos").per_item(method_box, scope_box).update()
+        LiveEstimate(
+            "masks",
+            lambda: estimates.mask_seconds(method_box.currentData(), mask_photos()),
+            form,
+            note=lambda: f"for {mask_photos()} photos",
+        ).per_item(method_box, scope_box).update()
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
@@ -159,7 +183,9 @@ class MaskingMixin(WindowPart):
                 return None
             method = method_box.currentData()
             if method == "From File" and not Path(folder_edit.text()).is_dir():
-                QMessageBox.information(self, "Import Masks", "Choose the folder with the mask files.")
+                QMessageBox.information(
+                    self, "Import Masks", "Choose the folder with the mask files."
+                )
                 continue
             break
         model_dir = Path(chunk.sparse_model_dir) if chunk.sparse_model_dir else None
@@ -169,7 +195,9 @@ class MaskingMixin(WindowPart):
             "image_ids": selected if scope_box.currentData() == "selected" else None,
             "model_dir": model_dir,
             "mesh_path": Path(chunk.mesh_path) if has_mesh else None,
-            "region_corners": self.viewport.region_corners_in_cloud() if method == "From Region" else None,
+            "region_corners": self.viewport.region_corners_in_cloud()
+            if method == "From Region"
+            else None,
             "folder": Path(folder_edit.text()) if method == "From File" else None,
             "template": template_edit.text().strip() or masks.DEFAULT_TEMPLATE,
             "invert": invert_box.isChecked(),
@@ -184,11 +212,16 @@ class MaskingMixin(WindowPart):
         chunk.masks_enabled = True
         self._commit(f"Import Masks ({result.method})")
         self._refresh_all()
-        missing = f" {result.missing} photo(s) got none (no file / not aligned)." if result.missing else ""
+        missing = (
+            f" {result.missing} photo(s) got none (no file / not aligned)."
+            if result.missing
+            else ""
+        )
         self.statusBar().showMessage(
             f"{result.changed} masks made; {result.photos} photos have a mask; on average "
             f"{100 * result.kept_share:.0f}% of each is kept.{missing} They apply to Align Photos, "
-            "Build Point Cloud and Build Texture.", 15000
+            "Build Point Cloud and Build Texture.",
+            15000,
         )
         self._show_masks()
 
@@ -211,7 +244,10 @@ class MaskingMixin(WindowPart):
         chunk = self.project.active_chunk if self.project else None
         if chunk is None or not chunk.masks_dir:
             return
-        ids = sorted(masks.masked_ids(chunk.masks_dir) & set(chunk.images), key=lambda i: chunk.images[i].name)
+        ids = sorted(
+            masks.masked_ids(chunk.masks_dir) & set(chunk.images),
+            key=lambda i: chunk.images[i].name,
+        )
         shown = ids[:48]
         dialog = QDialog(self)
         dialog.setWindowTitle(f"Masks — {len(ids)} photos")
@@ -237,8 +273,17 @@ class MaskingMixin(WindowPart):
                 except OSError:
                     continue
                 label = QLabel()
-                label.setPixmap(QPixmap.fromImage(QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1],
-                                                         QImage.Format.Format_RGB888).copy()))
+                label.setPixmap(
+                    QPixmap.fromImage(
+                        QImage(
+                            rgb.data,
+                            rgb.shape[1],
+                            rgb.shape[0],
+                            3 * rgb.shape[1],
+                            QImage.Format.Format_RGB888,
+                        ).copy()
+                    )
+                )
                 label.setToolTip(image.name)
                 caption = QLabel(image.name)
                 caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -265,5 +310,10 @@ class MaskingMixin(WindowPart):
         from hylomorph.ui.documents import ImagePage
 
         caption = f"{image.name} ({image.width} × {image.height})" + (
-            f" — mask: {100 * keep.mean():.0f}% kept (shaded = left out)" if keep is not None else "")
-        self.documents.open(f"photo:{chunk.id}:{image_id}", ImagePage(rgb, caption), image.name, str(image.path))
+            f" — mask: {100 * keep.mean():.0f}% kept (shaded = left out)"
+            if keep is not None
+            else ""
+        )
+        self.documents.open(
+            f"photo:{chunk.id}:{image_id}", ImagePage(rgb, caption), image.name, str(image.path)
+        )

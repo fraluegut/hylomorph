@@ -50,33 +50,71 @@ SETTINGS_KEY = "script_editor/text"
 EXAMPLES: dict[str, str] = {
     "List the chunks": (
         "for c in project.manifest.chunks.values():\n"
-        "    print(c.name, c.photo_count, 'photos', c.sparse_cloud_status.value)\n"),
+        "    print(c.name, c.photo_count, 'photos', c.sparse_cloud_status.value)\n"
+    ),
     "Nodes of the graph and their states": (
         "states = editor.states\n"
         "for node in graph.order():\n"
-        "    print(f\"{node.kind:22} {states.get(node.id, {}).get('state', '')}\")\n"),
+        "    print(f\"{node.kind:22} {states.get(node.id, {}).get('state', '')}\")\n"
+    ),
     "Change a setting and compute": (
         "node = next(n for n in graph.nodes.values() if n.kind == 'Build Dense Cloud')\n"
         "node.values['quality'] = 'Low'\n"
         "editor.load_graph(graph)\n"
-        "compute('Build Dense Cloud')\n"),
+        "compute('Build Dense Cloud')\n"
+    ),
     "Dense cloud statistics": (
         "from hylomorph.engines.colmap.mvs import read_ply_points\n"
         "from pathlib import Path\n"
         "cloud = read_ply_points(Path(chunk.dense_cloud_path))\n"
         "print(len(cloud), 'points')\n"
-        "print('extent', np.ptp(cloud.xyz, axis=0))\n"),
+        "print('extent', np.ptp(cloud.xyz, axis=0))\n"
+    ),
     "Processing record": (
         "for step in chunk.processing_steps:\n"
-        "    print(step.get('started'), step.get('stage'), step.get('seconds', ''))\n"),
+        "    print(step.get('started'), step.get('stage'), step.get('seconds', ''))\n"
+    ),
 }
 
 
 class PythonHighlighter(QSyntaxHighlighter):
-    KEYWORDS = ("and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
-                "else", "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is",
-                "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True", "try", "while",
-                "with", "yield")
+    KEYWORDS = (
+        "and",
+        "as",
+        "assert",
+        "async",
+        "await",
+        "break",
+        "class",
+        "continue",
+        "def",
+        "del",
+        "elif",
+        "else",
+        "except",
+        "False",
+        "finally",
+        "for",
+        "from",
+        "global",
+        "if",
+        "import",
+        "in",
+        "is",
+        "lambda",
+        "None",
+        "nonlocal",
+        "not",
+        "or",
+        "pass",
+        "raise",
+        "return",
+        "True",
+        "try",
+        "while",
+        "with",
+        "yield",
+    )
 
     def __init__(self, document) -> None:
         super().__init__(document)
@@ -91,8 +129,12 @@ class PythonHighlighter(QSyntaxHighlighter):
 
         self.rules = [
             (re.compile(r"\b(" + "|".join(self.KEYWORDS) + r")\b"), fmt("#c792ea", bold=True)),
-            (re.compile(r"\b(print|len|range|enumerate|zip|dict|list|set|str|int|float|sorted|next|any|all)\b"),
-             fmt("#82aaff")),
+            (
+                re.compile(
+                    r"\b(print|len|range|enumerate|zip|dict|list|set|str|int|float|sorted|next|any|all)\b"
+                ),
+                fmt("#82aaff"),
+            ),
             (re.compile(r"\b(window|project|chunk|graph|editor|compute|np)\b"), fmt("#4db6ac")),
             (re.compile(r"\b\d+(\.\d*)?\b"), fmt("#f78c6c")),
             (re.compile(r"(\"[^\"\n]*\"|'[^'\n]*')"), fmt("#c3e88d")),
@@ -108,7 +150,9 @@ class PythonHighlighter(QSyntaxHighlighter):
 class ScriptEditor(QWidget):
     """`namespace()` gives the names a script sees (fresh each run)."""
 
-    def __init__(self, namespace: Callable[[], dict[str, Any]], parent: QWidget | None = None) -> None:
+    def __init__(
+        self, namespace: Callable[[], dict[str, Any]], parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.namespace = namespace
         self.globals: dict[str, Any] = {}
@@ -116,8 +160,9 @@ class ScriptEditor(QWidget):
         self.code = QPlainTextEdit()
         self.code.setFont(mono)
         self.code.setTabStopDistance(4 * self.code.fontMetrics().horizontalAdvance(" "))
-        self.code.setPlaceholderText("# Python: window, project, chunk, graph, editor, compute(...), np\n"
-                                     "print(chunk.name)")
+        self.code.setPlaceholderText(
+            "# Python: window, project, chunk, graph, editor, compute(...), np\nprint(chunk.name)"
+        )
         self.highlighter = PythonHighlighter(self.code.document())
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
@@ -167,7 +212,9 @@ class ScriptEditor(QWidget):
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(800)
-        self._save_timer.timeout.connect(lambda: QSettings().setValue(SETTINGS_KEY, self.code.toPlainText()))
+        self._save_timer.timeout.connect(
+            lambda: QSettings().setValue(SETTINGS_KEY, self.code.toPlainText())
+        )
         self.code.textChanged.connect(self._save_timer.start)
         self.output.appendPlainText(help_names())
 
@@ -209,7 +256,9 @@ class ScriptEditor(QWidget):
         return ok
 
     def load(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Load Script", "", "Python (*.py);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Script", "", "Python (*.py);;All files (*)"
+        )
         if path:
             self.code.setPlainText(Path(path).read_text(encoding="utf-8"))
 
@@ -220,5 +269,7 @@ class ScriptEditor(QWidget):
 
 
 def help_names() -> str:
-    return ("Names: window, project, chunk, graph, editor, compute('Build Model', ...), np, hylomorph. "
-            "Ctrl+Enter runs the script or the selected lines.")
+    return (
+        "Names: window, project, chunk, graph, editor, compute('Build Model', ...), np, hylomorph. "
+        "Ctrl+Enter runs the script or the selected lines."
+    )

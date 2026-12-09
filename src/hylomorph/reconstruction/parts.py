@@ -35,36 +35,84 @@ TEMPLATE = "a photo of {}"
 
 #: (name shown, kind, prompts)
 VOCABULARY: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("Column", "structure", ("a stone column", "a classical column with a capital", "a fluted column")),
+    (
+        "Column",
+        "structure",
+        ("a stone column", "a classical column with a capital", "a fluted column"),
+    ),
     ("Pilaster", "structure", ("a pilaster on a wall", "a flat stone pilaster")),
     ("Ashlar wall", "structure", ("a wall of stone blocks", "ashlar masonry", "a stone wall")),
     ("Brick wall", "structure", ("a brick wall",)),
-    ("Plastered wall", "structure", ("a painted plaster wall", "a rendered wall", "a stucco facade")),
-    ("Stone frame", "structure", ("a stone door frame", "a stone jamb and lintel around a door",
-                                  "a stone window surround")),
+    (
+        "Plastered wall",
+        "structure",
+        ("a painted plaster wall", "a rendered wall", "a stucco facade"),
+    ),
+    (
+        "Stone frame",
+        "structure",
+        ("a stone door frame", "a stone jamb and lintel around a door", "a stone window surround"),
+    ),
     ("Arch", "structure", ("a stone arch", "an archway")),
-    ("Cornice", "structure", ("a cornice", "a stone cornice at the top of a wall", "eaves of a roof")),
-    ("Moulding", "ornament", ("a decorative moulding", "a carved stone moulding", "a profiled molding")),
-    ("Floral ornament", "ornament", ("floral carved ornament", "carved acanthus leaves", "a floral relief",
-                                     "decorative scrollwork")),
-    ("Carved relief", "ornament", ("a carved relief sculpture", "a stone carving", "a coat of arms")),
+    (
+        "Cornice",
+        "structure",
+        ("a cornice", "a stone cornice at the top of a wall", "eaves of a roof"),
+    ),
+    (
+        "Moulding",
+        "ornament",
+        ("a decorative moulding", "a carved stone moulding", "a profiled molding"),
+    ),
+    (
+        "Floral ornament",
+        "ornament",
+        (
+            "floral carved ornament",
+            "carved acanthus leaves",
+            "a floral relief",
+            "decorative scrollwork",
+        ),
+    ),
+    (
+        "Carved relief",
+        "ornament",
+        ("a carved relief sculpture", "a stone carving", "a coat of arms"),
+    ),
     ("Statue", "ornament", ("a statue", "a sculpted figure")),
-    ("Ironwork", "ornament", ("decorative wrought ironwork", "an iron grille", "a balcony railing")),
-    ("Wooden door", "opening", ("a wooden door", "a wooden gate made of planks", "a varnished wooden door")),
+    (
+        "Ironwork",
+        "ornament",
+        ("decorative wrought ironwork", "an iron grille", "a balcony railing"),
+    ),
+    (
+        "Wooden door",
+        "opening",
+        ("a wooden door", "a wooden gate made of planks", "a varnished wooden door"),
+    ),
     ("Metal door", "opening", ("a metal door", "a garage door", "a metal sheet")),
     ("Window", "opening", ("a window", "a glass window")),
     ("Roof", "structure", ("a tiled roof", "roof tiles")),
     ("Steps", "ground", ("stone steps", "a doorstep")),
     ("Pavement", "ground", ("pavement", "a cobbled street", "a paved sidewalk", "asphalt")),
-    ("Sign", "fixture", ("a sign with text", "a poster", "a plaque with writing", "a street number plate")),
+    (
+        "Sign",
+        "fixture",
+        ("a sign with text", "a poster", "a plaque with writing", "a street number plate"),
+    ),
     ("Box", "fixture", ("an electrical box on a wall", "a meter cabinet", "an intercom")),
     ("Lamp", "fixture", ("a wall lamp", "a street light")),
     ("Cable", "fixture", ("electrical cables on a wall", "pipes on a wall")),
     ("Vegetation", "fixture", ("plants", "a tree", "ivy")),
 )
 KINDS = ("structure", "ornament", "opening", "fixture", "ground")
-KIND_NAMES = {"structure": "Structure", "ornament": "Ornament", "opening": "Doors and windows",
-              "fixture": "Fixtures (signs, boxes, cables)", "ground": "Ground"}
+KIND_NAMES = {
+    "structure": "Structure",
+    "ornament": "Ornament",
+    "opening": "Doors and windows",
+    "fixture": "Fixtures (signs, boxes, cables)",
+    "ground": "Ground",
+}
 
 
 @dataclass
@@ -123,7 +171,9 @@ def _tidy(labels: np.ndarray, rounds: int = 2) -> np.ndarray:
 
     out = labels
     for _ in range(rounds):
-        votes = np.stack([ndimage.uniform_filter((out == c).astype(np.float32), 3) for c in range(k)])
+        votes = np.stack(
+            [ndimage.uniform_filter((out == c).astype(np.float32), 3) for c in range(k)]
+        )
         best = votes.argmax(axis=0)
         out = np.where(labels >= 0, best, -1)
     return out
@@ -150,9 +200,14 @@ def _parts(labels: np.ndarray) -> np.ndarray:
     return parts
 
 
-def find_elements(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray, field: np.ndarray,
-                  progress: Callable[[str], None] | None = None,
-                  cancel_token: CancelToken | None = None) -> Elements:
+def find_elements(
+    colour: np.ndarray,
+    valid: np.ndarray,
+    normal: np.ndarray,
+    field: np.ndarray,
+    progress: Callable[[str], None] | None = None,
+    cancel_token: CancelToken | None = None,
+) -> Elements:
     """The elements of a rendered view: colour (h, w, 3) uint8, valid,
     normals in view coordinates (h, w, 3) and depth in pixels (h, w)."""
     import cv2
@@ -171,12 +226,16 @@ def find_elements(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray, fie
     x = x / x.norm(dim=1, keepdim=True).clamp_min(1e-6)
     # shape: mean normal and relief roughness per patch
     n = np.dstack([_patch_mean(np.where(valid, normal[..., k], 0), gh, gw) for k in range(3)])
-    filled = np.where(valid, field, np.nanmedian(field[valid]) if valid.any() else 0).astype(np.float32)
+    filled = np.where(valid, field, np.nanmedian(field[valid]) if valid.any() else 0).astype(
+        np.float32
+    )
     relief = filled - cv2.GaussianBlur(filled, (0, 0), max(h, w) / 80)
-    rough = np.sqrt(_patch_mean(relief ** 2, gh, gw))
+    rough = np.sqrt(_patch_mean(relief**2, gh, gw))
     rough = rough / (np.percentile(rough, 95) + 1e-6)
-    shape = np.concatenate([n.reshape(-1, 3) * NORMAL_WEIGHT, np.clip(rough, 0, 2).reshape(-1, 1) * RELIEF_WEIGHT],
-                           axis=1)
+    shape = np.concatenate(
+        [n.reshape(-1, 3) * NORMAL_WEIGHT, np.clip(rough, 0, 2).reshape(-1, 1) * RELIEF_WEIGHT],
+        axis=1,
+    )
     x = torch.cat([x, torch.from_numpy(shape).to(x.device, x.dtype)], dim=1)
     x = x / x.norm(dim=1, keepdim=True).clamp_min(1e-6)
     inside = _patch_mean(valid, gh, gw).reshape(-1) > 0.5
@@ -220,8 +279,10 @@ def find_elements(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray, fie
     with torch.no_grad():
         emb = backbones.image_embeddings(crops)
         texts = [TEMPLATE.format(p) for _n, _k, prompts in VOCABULARY for p in prompts]
-        owner = torch.tensor([i for i, (_n, _k, prompts) in enumerate(VOCABULARY) for _ in prompts],
-                             device=emb.device)
+        owner = torch.tensor(
+            [i for i, (_n, _k, prompts) in enumerate(VOCABULARY) for _ in prompts],
+            device=emb.device,
+        )
         sims = emb @ backbones.text_embeddings(texts).T
         per = torch.full((len(emb), len(VOCABULARY)), -1.0, device=sims.device)
         per = per.scatter_reduce(1, owner.expand(len(sims), -1), sims, reduce="amax")
@@ -229,7 +290,12 @@ def find_elements(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray, fie
         probs = torch.softmax(per * scale, dim=1).cpu().numpy()
     # Shape: a part facing up (the view's up is +y) is ground; ground
     # seen face on is not.
-    up = np.array([float(np.mean(normal[..., 1][full == p])) if (full == p).any() else 0.0 for p in range(count)])
+    up = np.array(
+        [
+            float(np.mean(normal[..., 1][full == p])) if (full == p).any() else 0.0
+            for p in range(count)
+        ]
+    )
     ground = np.array([k == "ground" for _n, k, _p in VOCABULARY])
     probs[:, ground] *= np.clip((up[:, None] - 0.3) / 0.4, 0.05, 3.0)
     probs /= probs.sum(axis=1, keepdims=True)
@@ -238,8 +304,17 @@ def find_elements(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray, fie
     for p in range(count):
         order = np.argsort(-probs[p])
         name, kind, _ = VOCABULARY[order[0]]
-        elements.append(Element(p, name, kind, float(probs[p, order[0]]), float((full == p).sum() / total),
-                                boxes[p], [VOCABULARY[o][0] for o in order[1:4]]))
+        elements.append(
+            Element(
+                p,
+                name,
+                kind,
+                float(probs[p, order[0]]),
+                float((full == p).sum() / total),
+                boxes[p],
+                [VOCABULARY[o][0] for o in order[1:4]],
+            )
+        )
     full, elements = _merge_same(full, elements)
     say("Elements: " + ", ".join(sorted({e.name for e in elements})))
     return Elements(full, elements)
@@ -258,7 +333,10 @@ def _merge_same(labels: np.ndarray, elements: list[Element]) -> tuple[np.ndarray
             i = parent[i]
         return i
 
-    grown = {e.id: cv2.dilate((labels == e.id).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0 for e in elements}
+    grown = {
+        e.id: cv2.dilate((labels == e.id).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        for e in elements
+    }
     for a in elements:
         for b in elements:
             if a.id < b.id and a.name == b.name and (grown[a.id] & (labels == b.id)).any():
@@ -272,9 +350,21 @@ def _merge_same(labels: np.ndarray, elements: list[Element]) -> tuple[np.ndarray
         members = [e for e in elements if root(e.id) == r]
         area = sum(e.area for e in members)
         ys, xs = np.nonzero(out_labels == new_id[r])
-        box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(xs) else (0, 0, 0, 0)
+        box = (
+            (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+            if len(xs)
+            else (0, 0, 0, 0)
+        )
         best = max(members, key=lambda e: e.area)
-        merged.append(Element(new_id[r], best.name, best.kind,
-                              float(sum(e.score * e.area for e in members) / max(area, 1e-9)), area, box,
-                              best.alternatives))
+        merged.append(
+            Element(
+                new_id[r],
+                best.name,
+                best.kind,
+                float(sum(e.score * e.area for e in members) / max(area, 1e-9)),
+                area,
+                box,
+                best.alternatives,
+            )
+        )
     return out_labels, merged

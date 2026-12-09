@@ -40,8 +40,9 @@ class ChunkAlignment:
     model_dir: str  # the alignment it applies to
 
     def apply(self, xyz: np.ndarray) -> np.ndarray:
-        return self.scale * np.asarray(xyz, dtype=np.float64) @ np.asarray(self.rotation).T + np.asarray(
-            self.translation)
+        return self.scale * np.asarray(xyz, dtype=np.float64) @ np.asarray(
+            self.rotation
+        ).T + np.asarray(self.translation)
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -53,11 +54,14 @@ class ChunkAlignment:
 
 
 def identity(reference: str, model_dir: str) -> ChunkAlignment:
-    return ChunkAlignment(reference, "Reference", 1.0, np.eye(3).tolist(), [0.0, 0.0, 0.0], 0, 0.0, model_dir)
+    return ChunkAlignment(
+        reference, "Reference", 1.0, np.eye(3).tolist(), [0.0, 0.0, 0.0], 0, 0.0, model_dir
+    )
 
 
-def robust_similarity(src: np.ndarray, dst: np.ndarray, rounds: int = 4) -> tuple[float, np.ndarray, np.ndarray,
-                                                                                   np.ndarray]:
+def robust_similarity(
+    src: np.ndarray, dst: np.ndarray, rounds: int = 4
+) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
     """Umeyama, refitted without pairs far off (3x the median residual).
     Returns s, R, t and the pairs kept."""
     from hylomorph.core.georef import umeyama
@@ -86,8 +90,11 @@ def _centres(chunk, model_dir: str) -> dict[str, np.ndarray]:
 
     names = alignment_names(chunk)
     rec = pycolmap.Reconstruction(str(model_dir))
-    return {names[im.name]: np.asarray(im.projection_center()) for im in rec.images.values()
-            if im.has_pose and im.name in names}
+    return {
+        names[im.name]: np.asarray(im.projection_center())
+        for im in rec.images.values()
+        if im.has_pose and im.name in names
+    }
 
 
 def _photo_key(image) -> str:
@@ -98,16 +105,30 @@ def align_by_cameras(reference, other) -> ChunkAlignment:
     ref = _centres(reference, reference.sparse_model_dir)
     oth = _centres(other, other.sparse_model_dir)
     by_key = {_photo_key(reference.images[i]): i for i in ref}
-    pairs = [(oth[i], ref[by_key[_photo_key(other.images[i])]]) for i in oth
-             if _photo_key(other.images[i]) in by_key]
+    pairs = [
+        (oth[i], ref[by_key[_photo_key(other.images[i])]])
+        for i in oth
+        if _photo_key(other.images[i]) in by_key
+    ]
     if len(pairs) < 3:
         # The same file names (copies of the same photos elsewhere).
         by_name = {reference.images[i].path.name: i for i in ref}
-        pairs = [(oth[i], ref[by_name[other.images[i].path.name]]) for i in oth
-                 if other.images[i].path.name in by_name]
+        pairs = [
+            (oth[i], ref[by_name[other.images[i].path.name]])
+            for i in oth
+            if other.images[i].path.name in by_name
+        ]
     if len(pairs) < 3:
-        raise ValueError(f"“{other.name}” shares fewer than three aligned photos with “{reference.name}”")
-    return _fit(reference, other, "Cameras", np.array([p[0] for p in pairs]), np.array([p[1] for p in pairs]))
+        raise ValueError(
+            f"“{other.name}” shares fewer than three aligned photos with “{reference.name}”"
+        )
+    return _fit(
+        reference,
+        other,
+        "Cameras",
+        np.array([p[0] for p in pairs]),
+        np.array([p[1] for p in pairs]),
+    )
 
 
 def align_by_markers(reference, other) -> ChunkAlignment:
@@ -126,16 +147,26 @@ def align_by_markers(reference, other) -> ChunkAlignment:
     ref, oth = located(reference), located(other)
     common = sorted(set(ref) & set(oth))
     if len(common) < 3:
-        raise ValueError(f"“{other.name}” and “{reference.name}” have fewer than three markers with the same "
-                         "label placed on two photos or more in each")
-    return _fit(reference, other, "Markers", np.array([oth[k] for k in common]), np.array([ref[k] for k in common]))
+        raise ValueError(
+            f"“{other.name}” and “{reference.name}” have fewer than three markers with the same "
+            "label placed on two photos or more in each"
+        )
+    return _fit(
+        reference,
+        other,
+        "Markers",
+        np.array([oth[k] for k in common]),
+        np.array([ref[k] for k in common]),
+    )
 
 
 def align_by_georeference(reference, other, ref_frame, other_frame) -> ChunkAlignment:
     """Both chunks in one map system: cloud -> map -> reference cloud."""
     if ref_frame.epsg is None or ref_frame.epsg != other_frame.epsg:
-        raise ValueError(f"“{other.name}” and “{reference.name}” are not in the same map system (photos' GPS or "
-                         "ground control in one EPSG)")
+        raise ValueError(
+            f"“{other.name}” and “{reference.name}” are not in the same map system (photos' GPS or "
+            "ground control in one EPSG)"
+        )
     sample = np.array(list(_centres(other, other.sparse_model_dir).values()))
     if len(sample) < 3:
         raise ValueError(f"“{other.name}” has too few aligned photos")
@@ -150,8 +181,16 @@ def align_by_georeference(reference, other, ref_frame, other_frame) -> ChunkAlig
 def _fit(reference, other, method: str, src: np.ndarray, dst: np.ndarray) -> ChunkAlignment:
     s, r, t, keep = robust_similarity(src, dst)
     residual = np.linalg.norm(s * src[keep] @ r.T + t - dst[keep], axis=1)
-    return ChunkAlignment(reference.id, method, float(s), r.tolist(), t.tolist(), int(keep.sum()),
-                          float(np.sqrt((residual**2).mean())), str(other.sparse_model_dir))
+    return ChunkAlignment(
+        reference.id,
+        method,
+        float(s),
+        r.tolist(),
+        t.tolist(),
+        int(keep.sum()),
+        float(np.sqrt((residual**2).mean())),
+        str(other.sparse_model_dir),
+    )
 
 
 # -------------------------------------------------------------------- merge
@@ -167,8 +206,14 @@ class MergeResult:
     markers: int
 
 
-def merge(chunks: list, alignments: dict[str, ChunkAlignment], root: Path, name: str = "Merged Chunk",
-          dense: bool = True, progress=None) -> MergeResult:
+def merge(
+    chunks: list,
+    alignments: dict[str, ChunkAlignment],
+    root: Path,
+    name: str = "Merged Chunk",
+    dense: bool = True,
+    progress=None,
+) -> MergeResult:
     """A new chunk from `chunks` (the first is the reference; alignments[
     chunk id] puts each in its frame). Files go under root/sparse/<id>/."""
     import pycolmap
@@ -211,8 +256,13 @@ def merge(chunks: list, alignments: dict[str, ChunkAlignment], root: Path, name:
         say(f"Merging the alignment of {chunk.name}…")
         align = alignments[chunk.id]
         rec = pycolmap.Reconstruction(str(chunk.sparse_model_dir))
-        rec.transform(pycolmap.Sim3d(align.scale, pycolmap.Rotation3d(np.asarray(align.rotation)),
-                                     np.asarray(align.translation)))
+        rec.transform(
+            pycolmap.Sim3d(
+                align.scale,
+                pycolmap.Rotation3d(np.asarray(align.rotation)),
+                np.asarray(align.translation),
+            )
+        )
         source_names = alignment_names(chunk)
         camera_map: dict[int, int] = {}
         image_map: dict[int, int] = {}
@@ -225,15 +275,26 @@ def merge(chunks: list, alignments: dict[str, ChunkAlignment], root: Path, name:
                 continue  # aligned in an earlier chunk already
             if image.camera_id not in camera_map:
                 camera = rec.cameras[image.camera_id]
-                copy = pycolmap.Camera(model=camera.model, width=camera.width, height=camera.height,
-                                       params=camera.params, camera_id=next_camera)
+                copy = pycolmap.Camera(
+                    model=camera.model,
+                    width=camera.width,
+                    height=camera.height,
+                    params=camera.params,
+                    camera_id=next_camera,
+                )
                 out.add_camera_with_trivial_rig(copy)
                 camera_map[image.camera_id] = next_camera
                 next_camera += 1
             name_in_model = names[new_image_id]
-            points = pycolmap.Point2DList([pycolmap.Point2D(np.asarray(p.xy)) for p in image.points2D])
-            new = pycolmap.Image(name=name_in_model, points2D=points, camera_id=camera_map[image.camera_id],
-                                 image_id=next_image)
+            points = pycolmap.Point2DList(
+                [pycolmap.Point2D(np.asarray(p.xy)) for p in image.points2D]
+            )
+            new = pycolmap.Image(
+                name=name_in_model,
+                points2D=points,
+                camera_id=camera_map[image.camera_id],
+                image_id=next_image,
+            )
             out.add_image_with_trivial_frame(new, image.cam_from_world())
             image_map[old_id] = next_image
             next_image += 1
@@ -243,8 +304,11 @@ def merge(chunks: list, alignments: dict[str, ChunkAlignment], root: Path, name:
             if source.exists() and not target.exists():
                 target.symlink_to(source.resolve())
         for point in rec.points3D.values():
-            elements = [(image_map[e.image_id], e.point2D_idx) for e in point.track.elements
-                        if e.image_id in image_map]
+            elements = [
+                (image_map[e.image_id], e.point2D_idx)
+                for e in point.track.elements
+                if e.image_id in image_map
+            ]
             if len(elements) < 2:
                 continue
             track = pycolmap.Track()
@@ -263,7 +327,14 @@ def merge(chunks: list, alignments: dict[str, ChunkAlignment], root: Path, name:
     merged.camera_count_aligned = out.num_reg_images()
     merged.mean_reprojection_error = float(out.compute_mean_reprojection_error())
     merged.mean_track_length = float(out.compute_mean_track_length())
-    for key in ("metres_per_unit", "scale_source", "up_axis", "model_rotation", "model_translation", "ground_level"):
+    for key in (
+        "metres_per_unit",
+        "scale_source",
+        "up_axis",
+        "model_rotation",
+        "model_translation",
+        "ground_level",
+    ):
         setattr(merged, key, getattr(reference, key))
     if merged.scale_source:
         merged.scale_source = f"{merged.scale_source} (from {reference.name})"
@@ -285,8 +356,10 @@ def merge(chunks: list, alignments: dict[str, ChunkAlignment], root: Path, name:
         if clouds:
             with_normals = all(c.normals is not None for c in clouds)
             joined = SparsePointCloud(
-                np.vstack([c.xyz for c in clouds]), np.vstack([c.rgb for c in clouds]),
-                np.vstack([c.normals for c in clouds]) if with_normals else None)
+                np.vstack([c.xyz for c in clouds]),
+                np.vstack([c.rgb for c in clouds]),
+                np.vstack([c.normals for c in clouds]) if with_normals else None,
+            )
             dense_dir = work / "dense_merge"
             dense_dir.mkdir()
             path = dense_dir / "fused.ply"
@@ -306,12 +379,15 @@ def merge(chunks: list, alignments: dict[str, ChunkAlignment], root: Path, name:
             m = gcp.Marker.from_json(data)
             moved = {ids[i]: xy for i, xy in m.projections.items() if ids.get(i)}
             if m.label in by_label:
-                by_label[m.label].projections.update({k: v for k, v in moved.items()
-                                                      if k not in by_label[m.label].projections})
+                by_label[m.label].projections.update(
+                    {k: v for k, v in moved.items() if k not in by_label[m.label].projections}
+                )
             else:
                 m.projections = moved
                 by_label[m.label] = m
         crs = crs or chunk.marker_crs
     merged.markers = [m.to_json() for m in by_label.values()]
     merged.marker_crs = crs
-    return MergeResult(merged, len(merged.images), out.num_reg_images(), tie_points, dense_points, len(by_label))
+    return MergeResult(
+        merged, len(merged.images), out.num_reg_images(), tie_points, dense_points, len(by_label)
+    )

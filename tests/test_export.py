@@ -60,17 +60,33 @@ def _read_glb(path):
 def test_export_writes_valid_glb(tmp_path):
     o3d = pytest.importorskip("open3d")
     vertices, faces = _grid_mesh()
-    mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(vertices), o3d.utility.Vector3iVector(faces))
+    mesh = o3d.geometry.TriangleMesh(
+        o3d.utility.Vector3dVector(vertices), o3d.utility.Vector3iVector(faces)
+    )
     mesh_path = tmp_path / "m.ply"
     o3d.io.write_triangle_mesh(str(mesh_path), mesh)
     centres = (vertices[faces].mean(axis=1)).astype(np.float32)
     n = len(centres)
-    sites = M.SiteFeatures(centres, np.zeros((n, 4), np.float16), np.ones(n, np.float32), np.zeros(n, np.int32),
-                           np.zeros((n, 2), np.float32), np.ones(n, np.float32), 0.5, ["a"])
+    sites = M.SiteFeatures(
+        centres,
+        np.zeros((n, 4), np.float16),
+        np.ones(n, np.float32),
+        np.zeros(n, np.int32),
+        np.zeros((n, 2), np.float32),
+        np.ones(n, np.float32),
+        0.5,
+        ["a"],
+    )
     label = (centres[:, 0] > 5).astype(np.int16)
-    mmap = M.MaterialMap([M.Material.of_kind("plaster"), M.Material.of_kind("metal")], label,
-                         np.ones(n, np.float16), np.full(n, -1, np.int16))
-    result = export.export_model(mesh_path, sites, mmap, None, tmp_path / "out", (np.eye(3), np.zeros(3)), 2.0)
+    mmap = M.MaterialMap(
+        [M.Material.of_kind("plaster"), M.Material.of_kind("metal")],
+        label,
+        np.ones(n, np.float16),
+        np.full(n, -1, np.int16),
+    )
+    result = export.export_model(
+        mesh_path, sites, mmap, None, tmp_path / "out", (np.eye(3), np.zeros(3)), 2.0
+    )
     gltf = _read_glb(result.glb)
     assert [m["name"] for m in gltf["materials"]] == ["Plaster", "Metal"]
     assert sum(f for _, f in result.materials) == len(faces)

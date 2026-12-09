@@ -14,7 +14,9 @@ def test_finds_ground_walls_and_vegetation():
     wall_a = np.c_[np.full(wy.size, 1.0), wy.ravel(), wz.ravel() + step]
     wall_b = np.c_[wy.ravel() + 0.5, np.full(wy.size, 3.2), wz.ravel() + step]
     bush = rng.normal([3.2, 0.8, 0.5], 0.2, (4000, 3))
-    xyz = np.vstack([ground, wall_a, wall_b, bush]) + rng.normal(0, 0.001, (len(ground) + 2 * len(wall_a) + 4000, 3))
+    xyz = np.vstack([ground, wall_a, wall_b, bush]) + rng.normal(
+        0, 0.001, (len(ground) + 2 * len(wall_a) + 4000, 3)
+    )
     rgb = np.full((len(xyz), 3), 128, dtype=np.uint8)
     rgb[-4000:] = (60, 150, 50)
 

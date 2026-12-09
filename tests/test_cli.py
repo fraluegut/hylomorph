@@ -15,8 +15,11 @@ SAMPLES = Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_
 
 
 def test_steps_and_settings_become_jobs(tmp_path: Path):
-    jobs = cli.jobs_from("align,dense", None, ["align.accuracy=Low", "dense.quality=Lowest",
-                                               "align.max_num_features=2048"])
+    jobs = cli.jobs_from(
+        "align,dense",
+        None,
+        ["align.accuracy=Low", "dense.quality=Lowest", "align.max_num_features=2048"],
+    )
     assert [j.kind for j in jobs] == ["Align Photos", "Build Dense Cloud", "Save Project"]
     assert jobs[0].values["accuracy"] == "Low" and jobs[0].values["max_num_features"] == 2048
     assert jobs[1].values["quality"] == "Lowest"
@@ -36,15 +39,32 @@ def test_version_and_jobs(capsys):
     assert "Align Photos (align)" in capsys.readouterr().out
 
 
-@pytest.mark.skipif(not sfm.is_available() or not SAMPLES.is_dir(), reason="needs pycolmap and the sample photos")
+@pytest.mark.skipif(
+    not sfm.is_available() or not SAMPLES.is_dir(), reason="needs pycolmap and the sample photos"
+)
 def test_process_without_a_window(tmp_path: Path, qapp):
     photos = tmp_path / "photos"
     photos.mkdir()
     for path in sorted(SAMPLES.glob("*.JPG"))[::3]:
         (photos / path.name).symlink_to(path)
     out = tmp_path / "p.hyl"
-    code = cli.main(["process", str(photos), "-o", str(out), "--steps", "align", "--set", "align.accuracy=Medium",
-                     "--set", "align.max_num_features=4096", "--json", str(tmp_path / "r.json"), "-q"])
+    code = cli.main(
+        [
+            "process",
+            str(photos),
+            "-o",
+            str(out),
+            "--steps",
+            "align",
+            "--set",
+            "align.accuracy=Medium",
+            "--set",
+            "align.max_num_features=4096",
+            "--json",
+            str(tmp_path / "r.json"),
+            "-q",
+        ]
+    )
     result = json.loads((tmp_path / "r.json").read_text())
     assert code == 0, result
     assert [s["status"] for s in result["steps"]] == ["done", "done"]

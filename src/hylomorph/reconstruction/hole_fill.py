@@ -82,13 +82,22 @@ def spacing_of(xyz: np.ndarray, sample: int = 20_000) -> float:
     """Median distance from a point to its nearest neighbour."""
     from scipy.spatial import cKDTree
 
-    pick = xyz if len(xyz) <= sample else xyz[np.random.default_rng(0).choice(len(xyz), sample, replace=False)]
+    pick = (
+        xyz
+        if len(xyz) <= sample
+        else xyz[np.random.default_rng(0).choice(len(xyz), sample, replace=False)]
+    )
     dist, _ = cKDTree(xyz).query(pick, k=2)
     return float(np.median(dist[:, 1]))
 
 
-def smooth_surface(xyz: np.ndarray, normals: np.ndarray | None, say: Callable[[str], None],
-                   depth: int = POISSON_DEPTH, trim: float = 0.05):
+def smooth_surface(
+    xyz: np.ndarray,
+    normals: np.ndarray | None,
+    say: Callable[[str], None],
+    depth: int = POISSON_DEPTH,
+    trim: float = 0.05,
+):
     """Screened Poisson surface of the cloud (open3d TriangleMesh), with
     the least supported `trim` share cut away."""
     import open3d as o3d
@@ -129,10 +138,12 @@ def holes(candidates: np.ndarray, step: float) -> list[np.ndarray]:
     count, label = connected_components(graph, directed=False)
     order = np.argsort(label, kind="stable")
     bounds = np.searchsorted(label[order], np.arange(count + 1))
-    return [order[bounds[k]:bounds[k + 1]] for k in range(count)]
+    return [order[bounds[k] : bounds[k + 1]] for k in range(count)]
 
 
-def surrounded(centre: np.ndarray, normal: np.ndarray, radius: float, tree, xyz: np.ndarray) -> bool:
+def surrounded(
+    centre: np.ndarray, normal: np.ndarray, radius: float, tree, xyz: np.ndarray
+) -> bool:
     """Real points around `centre` on the plane of `normal`, within
     `radius`, on at least SECTORS_NEEDED of SECTORS sides."""
     near = tree.query_ball_point(centre, radius)
@@ -144,7 +155,10 @@ def surrounded(centre: np.ndarray, normal: np.ndarray, radius: float, tree, xyz:
     v = np.cross(normal, u)
     d = xyz[near] - centre
     angle = np.arctan2(d @ v, d @ u)
-    return len(np.unique(((angle + np.pi) / (2 * np.pi) * SECTORS).astype(int) % SECTORS)) >= SECTORS_NEEDED
+    return (
+        len(np.unique(((angle + np.pi) / (2 * np.pi) * SECTORS).astype(int) % SECTORS))
+        >= SECTORS_NEEDED
+    )
 
 
 def _views(model_dir: Path, image_dir: Path):
@@ -171,8 +185,13 @@ def _project(image, points: np.ndarray):
 
 
 def hole_candidates(
-    xyz: np.ndarray, mesh, spacing: float, say: Callable[[str], None], cancel_token: CancelToken | None = None,
-    max_gap_points: float = MAX_GAP_POINTS, debug: dict | None = None,
+    xyz: np.ndarray,
+    mesh,
+    spacing: float,
+    say: Callable[[str], None],
+    cancel_token: CancelToken | None = None,
+    max_gap_points: float = MAX_GAP_POINTS,
+    debug: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Points (and normals) of the smooth surface `mesh` inside the
     cloud's closed holes (steps 2 and 3)."""
@@ -181,7 +200,8 @@ def hole_candidates(
     step = CANDIDATE_STEP * spacing
     sampled = mesh.sample_points_uniformly(
         number_of_points=max(int(min(mesh.get_surface_area() / (step * step), 20_000_000)), 1),
-        use_triangle_normal=True)
+        use_triangle_normal=True,
+    )
     cand = np.asarray(sampled.points)
     cand_n = np.asarray(sampled.normals)
     tree = cKDTree(xyz)
@@ -204,7 +224,11 @@ def hole_candidates(
     if len(cand) == 0:
         return cand, cand_n
     groups = holes(cand, step)
-    thin = xyz if len(xyz) <= 400_000 else xyz[np.random.default_rng(1).choice(len(xyz), 400_000, replace=False)]
+    thin = (
+        xyz
+        if len(xyz) <= 400_000
+        else xyz[np.random.default_rng(1).choice(len(xyz), 400_000, replace=False)]
+    )
     thin_tree = cKDTree(thin)
     keep = np.zeros(len(cand), dtype=bool)
     kept_holes = 0
@@ -215,8 +239,12 @@ def hole_candidates(
         normal /= max(np.linalg.norm(normal), 1e-12)
         use_thin = search >= 15 * spacing
         probes = part if len(part) <= PROBES else rng.choice(part, PROBES, replace=False)
-        passed = sum(surrounded(cand[i], normal, search, thin_tree if use_thin else tree,
-                                thin if use_thin else xyz) for i in probes)
+        passed = sum(
+            surrounded(
+                cand[i], normal, search, thin_tree if use_thin else tree, thin if use_thin else xyz
+            )
+            for i in probes
+        )
         return passed >= PROBES_NEEDED * len(probes)
 
     tile = reach / 2
@@ -236,7 +264,9 @@ def hole_candidates(
             _, which = np.unique(cell, axis=0, return_inverse=True)
             order = np.argsort(which.ravel(), kind="stable")
             bounds = np.searchsorted(which.ravel()[order], np.arange(which.max() + 2))
-            parts = [(group[order[bounds[k]:bounds[k + 1]]], reach) for k in range(len(bounds) - 1)]
+            parts = [
+                (group[order[bounds[k] : bounds[k + 1]]], reach) for k in range(len(bounds) - 1)
+            ]
         for part, search in parts:
             if len(part) and check_part(part, search):
                 keep[part] = True
@@ -246,7 +276,6 @@ def hole_candidates(
         debug["enclosed"] = cand.copy()
     say(f"{len(cand):,} points in {kept_holes:,} closed holes (of {len(groups):,})")
     return cand, cand_n
-
 
 
 def fill_holes(
@@ -276,8 +305,14 @@ def fill_holes(
     cand, cand_n = hole_candidates(xyz, mesh, spacing, say, cancel_token, max_gap_points, debug)
     check(cancel_token)
     if len(cand) == 0:
-        return FillResult(xyz, rgb, normals if normals is not None else np.zeros_like(xyz), 0, spacing,
-                          time.monotonic() - start)
+        return FillResult(
+            xyz,
+            rgb,
+            normals if normals is not None else np.zeros_like(xyz),
+            0,
+            spacing,
+            time.monotonic() - start,
+        )
     say("Checking the photos do not see through the holes…")
     views = _views(model_dir, image_dir)
     gains = exposure.photo_gains(views, image_dir, say)
@@ -305,7 +340,9 @@ def fill_holes(
         visible = ~(nearest < cdepth[idx] * (1 - SEE_THROUGH))  # not hidden by real points
         seen[idx[visible]] += 1
         # seen, and the nearest real thing on that line of sight lies behind it: empty space
-        through[idx[visible & np.isfinite(nearest) & (nearest > cdepth[idx] * (1 + SEE_THROUGH))]] += 1
+        through[
+            idx[visible & np.isfinite(nearest) & (nearest > cdepth[idx] * (1 + SEE_THROUGH))]
+        ] += 1
         sel = idx[visible]
         sel = sel[taken[sel] < COLOUR_VIEWS]
         if len(sel):
@@ -315,7 +352,9 @@ def fill_holes(
             x = np.clip(cpx[sel, 0] * w / image.camera.width, 0, w - 1).astype(int)
             y = np.clip(cpx[sel, 1] * h / image.camera.height, 0, h - 1).astype(int)
             linear = exposure.to_linear(photo[y, x].astype(np.float32) / 255.0)
-            samples[sel, taken[sel]] = linear / gains.get(image.image_id, np.ones(3)).astype(np.float32)
+            samples[sel, taken[sel]] = linear / gains.get(image.image_id, np.ones(3)).astype(
+                np.float32
+            )
             taken[sel] += 1
     keep = (seen > 0) & (through <= np.maximum(1, seen // 4))
     if debug is not None:
@@ -329,7 +368,10 @@ def fill_holes(
     say(f"{len(cand):,} points added to fill holes ({time.monotonic() - start:.0f}s).")
     base_n = normals if normals is not None else np.zeros_like(xyz)
     return FillResult(
-        np.concatenate([xyz, cand]), np.concatenate([np.asarray(rgb, dtype=np.uint8), cols]),
-        np.concatenate([np.asarray(base_n, dtype=np.float64), cand_n]), len(cand), spacing,
+        np.concatenate([xyz, cand]),
+        np.concatenate([np.asarray(rgb, dtype=np.uint8), cols]),
+        np.concatenate([np.asarray(base_n, dtype=np.float64), cand_n]),
+        len(cand),
+        spacing,
         time.monotonic() - start,
     )

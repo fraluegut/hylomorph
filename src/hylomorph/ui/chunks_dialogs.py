@@ -23,7 +23,7 @@ METHOD_HELP = {
     "Cameras": "Photos aligned in both chunks (the same files) give the fit: chunks that overlap by some photos.",
     "Markers": "Markers with the same label placed in both chunks (at least three).",
     "Georeference": "Both chunks are in the same map system (the photos' GPS or ground control in one EPSG): "
-                    "as good as that georeference.",
+    "as good as that georeference.",
 }
 
 
@@ -32,19 +32,30 @@ def _chunk_list(chunks: list[tuple[str, str, str, bool]], checked: set[str]) -> 
     for chunk_id, name, note, eligible in chunks:
         item = QListWidgetItem(f"{name}  —  {note}" if note else name)
         item.setData(Qt.ItemDataRole.UserRole, chunk_id)
-        flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled if eligible else Qt.ItemFlag.NoItemFlags
+        flags = (
+            Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
+            if eligible
+            else Qt.ItemFlag.NoItemFlags
+        )
         item.setFlags(flags)
-        item.setCheckState(Qt.CheckState.Checked if eligible and chunk_id in checked else Qt.CheckState.Unchecked)
+        item.setCheckState(
+            Qt.CheckState.Checked if eligible and chunk_id in checked else Qt.CheckState.Unchecked
+        )
         box.addItem(item)
     return box
 
 
 def _checked(box: QListWidget) -> list[str]:
-    return [box.item(i).data(Qt.ItemDataRole.UserRole) for i in range(box.count())
-            if box.item(i).checkState() == Qt.CheckState.Checked]
+    return [
+        box.item(i).data(Qt.ItemDataRole.UserRole)
+        for i in range(box.count())
+        if box.item(i).checkState() == Qt.CheckState.Checked
+    ]
 
 
-def ask_align_chunks(parent: QWidget, chunks: list[tuple[str, str, str, bool]], active: str | None) -> dict | None:
+def ask_align_chunks(
+    parent: QWidget, chunks: list[tuple[str, str, str, bool]], active: str | None
+) -> dict | None:
     """chunks: (id, name, note, aligned). {"reference", "chunks", "method"}."""
     dialog = QDialog(parent)
     dialog.setWindowTitle("Align Chunks")
@@ -70,23 +81,35 @@ def ask_align_chunks(parent: QWidget, chunks: list[tuple[str, str, str, bool]], 
     layout.addWidget(QLabel("Chunks to align to it:"))
     box = _chunk_list(chunks, {c[0] for c in chunks})
     layout.addWidget(box)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     if not dialog.exec():
         return None
     ref = reference.currentData()
-    return {"reference": ref, "chunks": [c for c in _checked(box) if c != ref], "method": method.currentText()}
+    return {
+        "reference": ref,
+        "chunks": [c for c in _checked(box) if c != ref],
+        "method": method.currentText(),
+    }
 
 
-def ask_merge_chunks(parent: QWidget, chunks: list[tuple[str, str, str, bool]], name: str) -> dict | None:
+def ask_merge_chunks(
+    parent: QWidget, chunks: list[tuple[str, str, str, bool]], name: str
+) -> dict | None:
     """chunks: (id, name, note, mergeable). {"chunks", "name", "dense"}."""
     dialog = QDialog(parent)
     dialog.setWindowTitle("Merge Chunks")
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Chunks aligned to one reference (Align Chunks) go into a new chunk: every photo, "
-                            "one alignment, the dense clouds together and the markers joined by label."))
+    layout.addWidget(
+        QLabel(
+            "Chunks aligned to one reference (Align Chunks) go into a new chunk: every photo, "
+            "one alignment, the dense clouds together and the markers joined by label."
+        )
+    )
     box = _chunk_list(chunks, {c[0] for c in chunks if c[3]})
     layout.addWidget(box)
     form = QFormLayout()
@@ -96,10 +119,16 @@ def ask_merge_chunks(parent: QWidget, chunks: list[tuple[str, str, str, bool]], 
     dense.setChecked(True)
     form.addRow(dense)
     layout.addLayout(form)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     if not dialog.exec():
         return None
-    return {"chunks": _checked(box), "name": title.text().strip() or name, "dense": dense.isChecked()}
+    return {
+        "chunks": _checked(box),
+        "name": title.text().strip() or name,
+        "dense": dense.isChecked(),
+    }

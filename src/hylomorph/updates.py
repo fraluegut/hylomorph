@@ -96,18 +96,24 @@ def pick(releases: list[dict], current: str) -> Release | None:
         version=str(chosen["tag_name"]).lstrip("v"),
         page=str(chosen.get("html_url") or RELEASES_PAGE),
         notes=str(chosen.get("body") or ""),
-        assets={a["name"]: a["browser_download_url"] for a in chosen.get("assets", [])
-                if "name" in a and "browser_download_url" in a},
+        assets={
+            a["name"]: a["browser_download_url"]
+            for a in chosen.get("assets", [])
+            if "name" in a and "browser_download_url" in a
+        },
     )
 
 
 def newest_release(current: str, url: str = API, timeout: float = TIMEOUT) -> Release | None:
     """The newest release for `current` (newer or not: compare with
     is_newer). Raises OSError (no network, GitHub refusing) or ValueError."""
-    request = urllib.request.Request(url, headers={
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "hylomorph-update-check",
-    })
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "hylomorph-update-check",
+        },
+    )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         data = json.load(response)
     if not isinstance(data, list):

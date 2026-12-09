@@ -13,7 +13,9 @@ import pytest
 from hylomorph.reconstruction import enhance
 from hylomorph.reconstruction import enhance_benchmark as bench
 
-SAMPLES = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+SAMPLES = sorted(
+    (Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG")
+)
 
 try:
     import torch
@@ -45,11 +47,21 @@ def test_settings_problems():
     assert enhance.EnhanceSettings().problems() == []
     risky = enhance.EnhanceSettings(super_resolution="Real-ESRGAN ×2")
     assert any("invents detail" in p for p in risky.problems())
-    assert enhance.EnhanceSettings(branch="visual", super_resolution="Real-ESRGAN ×2").problems() == []
-    assert enhance.EnhanceSettings(super_resolution="Real-ESRGAN ×2", allow_risky=True).problems() == []
-    assert any("not a denoise model" in p for p in enhance.EnhanceSettings(denoise="Real-ESRGAN ×2").problems())
+    assert (
+        enhance.EnhanceSettings(branch="visual", super_resolution="Real-ESRGAN ×2").problems() == []
+    )
+    assert (
+        enhance.EnhanceSettings(super_resolution="Real-ESRGAN ×2", allow_risky=True).problems()
+        == []
+    )
+    assert any(
+        "not a denoise model" in p
+        for p in enhance.EnhanceSettings(denoise="Real-ESRGAN ×2").problems()
+    )
     assert "choose at least one step" in enhance.EnhanceSettings(illumination=False).problems()
-    assert all(m.licence and m.url.startswith("https://github.com/") for m in enhance.MODELS.values())
+    assert all(
+        m.licence and m.url.startswith("https://github.com/") for m in enhance.MODELS.values()
+    )
 
 
 class _Fake:
@@ -82,14 +94,18 @@ def test_restormer_loads_the_official_weights_strictly():
     if not cached.exists():
         # The architecture alone: a state dict of its own loads strictly.
         net = Restormer(dim=8, num_blocks=(1, 1, 1, 1), num_refinement_blocks=1)
-        Restormer(dim=8, num_blocks=(1, 1, 1, 1), num_refinement_blocks=1).load_state_dict(net.state_dict())
+        Restormer(dim=8, num_blocks=(1, 1, 1, 1), num_refinement_blocks=1).load_state_dict(
+            net.state_dict()
+        )
         x = torch.rand(1, 3, 32, 32)
         assert net(x).shape == x.shape
         pytest.skip("weights not downloaded")
     model = RestormerModel(cached, "cpu")
     yy, xx = torch.meshgrid(torch.linspace(0, 1, 64), torch.linspace(0, 1, 64), indexing="ij")
     clean = torch.stack([0.2 + 0.6 * xx, 0.3 + 0.4 * yy, 0.5 + 0.2 * xx * yy])[None]
-    noisy = (clean + 0.06 * torch.randn(clean.shape, generator=torch.Generator().manual_seed(0))).clamp(0, 1)
+    noisy = (
+        clean + 0.06 * torch.randn(clean.shape, generator=torch.Generator().manual_seed(0))
+    ).clamp(0, 1)
     with torch.inference_mode():
         out = model(noisy)
     assert out.shape == noisy.shape
@@ -120,7 +136,9 @@ def test_enhance_chunk_makes_a_photo_set_with_exif(tmp_path):
     assert report["photos"] == 4 and report["steps"] == ["illumination", "low light"]
     assert not list(tmp_path.glob("*.part"))
     with pytest.raises(ValueError, match="invents detail"):
-        enhance.enhance_chunk(chunk, tmp_path, enhance.EnhanceSettings(super_resolution="Real-ESRGAN ×2"))
+        enhance.enhance_chunk(
+            chunk, tmp_path, enhance.EnhanceSettings(super_resolution="Real-ESRGAN ×2")
+        )
 
 
 @pytest.fixture(scope="module")
@@ -134,8 +152,12 @@ def aligned(tmp_path_factory):
     root = tmp_path_factory.mktemp("aligned")
     chunk = Chunk(name="c")
     chunk.add_photos(SAMPLES[::3])
-    result = sfm.align_photos(chunk, root / "a", root / "s",
-                              settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096))
+    result = sfm.align_photos(
+        chunk,
+        root / "a",
+        root / "s",
+        settings=sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096),
+    )
     assert result.model_dir is not None
     chunk.sparse_model_dir, chunk.alignment_image_dir = str(result.model_dir), str(result.image_dir)
     return chunk, result, root
@@ -169,8 +191,12 @@ def test_texture_sources_scale_the_cameras_for_bigger_photos(aligned):
     for camera_id, camera in model.cameras.items():
         assert scaled.cameras[camera_id].width == 2 * camera.width
         assert scaled.cameras[camera_id].calibration_matrix()[0, 0] == pytest.approx(
-            2 * camera.calibration_matrix()[0, 0])
-    assert enhance.texture_sources(result.model_dir, Path(result.image_dir), root / "same")[0] == result.model_dir
+            2 * camera.calibration_matrix()[0, 0]
+        )
+    assert (
+        enhance.texture_sources(result.model_dir, Path(result.image_dir), root / "same")[0]
+        == result.model_dir
+    )
 
 
 def test_cloud_distances_and_camera_fit():
@@ -180,7 +206,9 @@ def test_cloud_distances_and_camera_fit():
     assert same["chamfer"] == 0 and same["completeness"] == 1 and same["accuracy"] == 1
     half = bench.cloud_distances(reference[reference[:, 0] < 0.5], reference, 0.005)
     assert half["accuracy"] == 1 and 0.4 < half["completeness"] < 0.6
-    noisy = bench.cloud_distances(reference + rng.normal(0, 0.01, reference.shape), reference, 0.005)
+    noisy = bench.cloud_distances(
+        reference + rng.normal(0, 0.01, reference.shape), reference, 0.005
+    )
     assert 0.005 < noisy["rmse"] < 0.02
     centres = {str(k): p for k, p in enumerate(rng.uniform(-1, 1, (10, 3)))}
     angle = 0.3

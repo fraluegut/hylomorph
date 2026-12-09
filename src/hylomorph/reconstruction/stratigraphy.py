@@ -68,8 +68,16 @@ RELATIONS = {
 SAME_TIME = ("bonds with", "equal to")
 
 #: Phase colours (soft washes, as on a survey plate), earliest first.
-PHASE_COLOURS = ((214, 168, 118), (139, 179, 214), (160, 200, 140), (220, 140, 150),
-                 (190, 160, 215), (230, 205, 120), (130, 200, 195), (205, 150, 110))
+PHASE_COLOURS = (
+    (214, 168, 118),
+    (139, 179, 214),
+    (160, 200, 140),
+    (220, 140, 150),
+    (190, 160, 215),
+    (230, 205, 120),
+    (130, 200, 195),
+    (205, 150, 110),
+)
 
 Box = tuple  # (x0, y0, x1, y1) pixels
 
@@ -121,7 +129,9 @@ class Stratigraphy:
     def label_map(self, shape: tuple[int, int]) -> np.ndarray:
         if self.labels is None or self.labels.shape != shape:
             out = np.zeros(shape, np.int32)
-            for u in sorted((u for u in self.units if u.positive and u.mask is not None), key=lambda u: -u.area):
+            for u in sorted(
+                (u for u in self.units if u.positive and u.mask is not None), key=lambda u: -u.area
+            ):
                 x0, y0, x1, y1 = u.box
                 out[y0:y1, x0:x1][u.mask] = u.number
             self.labels = out
@@ -180,8 +190,13 @@ class Stratigraphy:
         def phase(n) -> int:
             if n not in rank:
                 rank[n] = 0  # loops were cut in the matrix; this only guards
-                rank[n] = max((phase(b) + (0 if (n, b) in fills and kinds.get(b) == "cut" else 1)
-                               for b in earlier[n]), default=1)
+                rank[n] = max(
+                    (
+                        phase(b) + (0 if (n, b) in fills and kinds.get(b) == "cut" else 1)
+                        for b in earlier[n]
+                    ),
+                    default=1,
+                )
             return rank[n]
 
         for n in m.level:
@@ -193,6 +208,7 @@ class Stratigraphy:
 
     def renumber(self, start: int = 1) -> None:
         """Numbers by phase, then from the top left (a cut just before what fills it)."""
+
         def key(u: Unit):
             x0, y0, _x1, _y1 = u.box
             return (u.phase, y0, x0, u.kind != "cut")
@@ -209,9 +225,16 @@ class Stratigraphy:
         m = self.matrix()
         units = []
         for u in self.units:
-            d = {"number": u.number, "kind": u.kind, "positive": u.positive, "description": u.description,
-                 "phase": u.phase, "shapes": u.shapes, "area_px": u.area,
-                 "polygon_px": np.round(u.polygon, 2).tolist()}
+            d = {
+                "number": u.number,
+                "kind": u.kind,
+                "positive": u.positive,
+                "description": u.description,
+                "phase": u.phase,
+                "shapes": u.shapes,
+                "area_px": u.area,
+                "polygon_px": np.round(u.polygon, 2).tolist(),
+            }
             if to_model is not None:
                 d["polygon"] = np.round(to_model(u.polygon), 6).tolist()
             if u.colour is not None:
@@ -219,11 +242,18 @@ class Stratigraphy:
             if u.size is not None:
                 d["stone_size"] = round(u.size, 3)
             units.append(d)
-        return {"units": units,
-                "relations": [{"later": r.later, "relation": r.relation, "earlier": r.earlier, "sure": r.sure}
-                              for r in self.relations],
-                "matrix": {"levels": {str(k): v for k, v in m.level.items()},
-                           "edges": [list(e) for e in m.edges], "cycles": m.cycles}}
+        return {
+            "units": units,
+            "relations": [
+                {"later": r.later, "relation": r.relation, "earlier": r.earlier, "sure": r.sure}
+                for r in self.relations
+            ],
+            "matrix": {
+                "levels": {str(k): v for k, v in m.level.items()},
+                "edges": [list(e) for e in m.edges],
+                "cycles": m.cycles,
+            },
+        }
 
 
 def _unique(relations: list[Relation]) -> list[Relation]:
@@ -244,8 +274,8 @@ def _union(a, abox, b, bbox):
     x0, y0 = min(abox[0], bbox[0]), min(abox[1], bbox[1])
     x1, y1 = max(abox[2], bbox[2]), max(abox[3], bbox[3])
     out = np.zeros((y1 - y0, x1 - x0), bool)
-    out[abox[1] - y0:abox[3] - y0, abox[0] - x0:abox[2] - x0] |= a
-    out[bbox[1] - y0:bbox[3] - y0, bbox[0] - x0:bbox[2] - x0] |= b
+    out[abox[1] - y0 : abox[3] - y0, abox[0] - x0 : abox[2] - x0] |= a
+    out[bbox[1] - y0 : bbox[3] - y0, bbox[0] - x0 : bbox[2] - x0] |= b
     return out, (x0, y0, x1, y1)
 
 
@@ -274,7 +304,10 @@ def outlines(mask: np.ndarray, box: Box, min_px: int = 0) -> list[np.ndarray]:
         if cv2.contourArea(c) < min_px:
             continue
         eps = float(np.clip(0.004 * np.sqrt(cv2.contourArea(c)), 1.0, 3.0))
-        out.append(cv2.approxPolyDP(c, eps, True).reshape(-1, 2).astype(np.float64) + (box[0] - 1, box[1] - 1))
+        out.append(
+            cv2.approxPolyDP(c, eps, True).reshape(-1, 2).astype(np.float64)
+            + (box[0] - 1, box[1] - 1)
+        )
     return out
 
 
@@ -324,8 +357,12 @@ def _adjacency(labels: np.ndarray) -> dict[tuple[int, int], tuple[int, int]]:
     return out
 
 
-def fabrics(stones: list, masonry: np.ndarray, colour: np.ndarray, scale: float,
-            ) -> tuple[np.ndarray, dict[int, list], dict[int, tuple]]:
+def fabrics(
+    stones: list,
+    masonry: np.ndarray,
+    colour: np.ndarray,
+    scale: float,
+) -> tuple[np.ndarray, dict[int, list], dict[int, tuple]]:
     """(labels of the masonry by fabric (0 none), fabric -> its stones'
     shape ids, fabric -> (Lab colour, stone size m)). `stones`: shapes."""
     from scipy import ndimage
@@ -356,7 +393,9 @@ def fabrics(stones: list, masonry: np.ndarray, colour: np.ndarray, scale: float,
             k = parent[k]
         return k
 
-    groups = {k: {"colour": np.array(f[0], float), "size": [f[1]], "n": 1} for k, f in feats.items()}
+    groups = {
+        k: {"colour": np.array(f[0], float), "size": [f[1]], "n": 1} for k, f in feats.items()
+    }
     edges = list(_adjacency(region))
 
     def summary(g):
@@ -380,7 +419,9 @@ def fabrics(stones: list, masonry: np.ndarray, colour: np.ndarray, scale: float,
         ga["size"] += gb["size"]
         ga["n"] = n
         parent[rb] = ra
-        edges = list({(min(find(a), find(b)), max(find(a), find(b))) for a, b in edges if find(a) != find(b)})
+        edges = list(
+            {(min(find(a), find(b)), max(find(a), find(b))) for a, b in edges if find(a) != find(b)}
+        )
 
     # small fabrics join the neighbour they share most edge with
     while True:
@@ -441,8 +482,10 @@ def _ring_owner(mask: np.ndarray, box: Box, labels: np.ndarray, width: int = 4) 
     pad = width + 1
     X0, Y0, X1, Y1 = max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad)
     full = np.zeros((Y1 - Y0, X1 - X0), np.uint8)
-    full[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = mask
-    ring = cv2.dilate(full, np.ones((2 * width + 1, 2 * width + 1), np.uint8)).astype(bool) & ~full.astype(bool)
+    full[y0 - Y0 : y1 - Y0, x0 - X0 : x1 - X0] = mask
+    ring = cv2.dilate(full, np.ones((2 * width + 1, 2 * width + 1), np.uint8)).astype(
+        bool
+    ) & ~full.astype(bool)
     vals = labels[Y0:Y1, X0:X1][ring]
     vals = vals[vals > 0]
     if not len(vals):
@@ -451,7 +494,9 @@ def _ring_owner(mask: np.ndarray, box: Box, labels: np.ndarray, width: int = 4) 
     return int(u[np.argmax(c)])
 
 
-def _touching(mask: np.ndarray, box: Box, labels: np.ndarray, width: int = 4, share: float = 0.05) -> list[int]:
+def _touching(
+    mask: np.ndarray, box: Box, labels: np.ndarray, width: int = 4, share: float = 0.05
+) -> list[int]:
     """Labels making up at least `share` of the ring just outside a mask."""
     import cv2
 
@@ -460,8 +505,10 @@ def _touching(mask: np.ndarray, box: Box, labels: np.ndarray, width: int = 4, sh
     pad = width + 1
     X0, Y0, X1, Y1 = max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad)
     full = np.zeros((Y1 - Y0, X1 - X0), np.uint8)
-    full[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = mask
-    ring = cv2.dilate(full, np.ones((2 * width + 1, 2 * width + 1), np.uint8)).astype(bool) & ~full.astype(bool)
+    full[y0 - Y0 : y1 - Y0, x0 - X0 : x1 - X0] = mask
+    ring = cv2.dilate(full, np.ones((2 * width + 1, 2 * width + 1), np.uint8)).astype(
+        bool
+    ) & ~full.astype(bool)
     vals = labels[Y0:Y1, X0:X1][ring]
     vals = vals[vals > 0]
     if not len(vals):
@@ -470,8 +517,13 @@ def _touching(mask: np.ndarray, box: Box, labels: np.ndarray, width: int = 4, sh
     return [int(v) for v, n in zip(u, c, strict=True) if n >= share * len(vals)]
 
 
-def propose(shapes: list, colour: np.ndarray, valid: np.ndarray, scale: float,
-            progress: Callable[[str], None] | None = None) -> Stratigraphy:
+def propose(
+    shapes: list,
+    colour: np.ndarray,
+    valid: np.ndarray,
+    scale: float,
+    progress: Callable[[str], None] | None = None,
+) -> Stratigraphy:
     """Units and their relations from a view's closed shapes (each with
     name, kind, parent), its colours and valid map, `scale` metres a pixel."""
     from hylomorph.reconstruction import shapes as sh
@@ -500,8 +552,16 @@ def propose(shapes: list, colour: np.ndarray, valid: np.ndarray, scale: float,
     def add(kind, description, mask, box, ids, **kw) -> Unit:
         nonlocal number
         number += 1
-        u = Unit(number, kind, description, mask, box, outline(mask, box) if mask is not None else np.zeros((0, 2)),
-                 list(ids), **kw)
+        u = Unit(
+            number,
+            kind,
+            description,
+            mask,
+            box,
+            outline(mask, box) if mask is not None else np.zeros((0, 2)),
+            list(ids),
+            **kw,
+        )
         units.append(u)
         return u
 
@@ -510,10 +570,12 @@ def propose(shapes: list, colour: np.ndarray, valid: np.ndarray, scale: float,
         cut = _crop(fab == f)
         if cut is None:
             continue
-        if len(ids) < MIN_STONES and cut[0].sum() * scale ** 2 < MIN_RENDER_M2:
+        if len(ids) < MIN_STONES and cut[0].sum() * scale**2 < MIN_RENDER_M2:
             continue  # a stray stone, alone: not a fabric
         c, size = summaries[f]
-        u = add("fabric", _describe_fabric(c, size, len(ids)), cut[0], cut[1], ids, colour=c, size=size)
+        u = add(
+            "fabric", _describe_fabric(c, size, len(ids)), cut[0], cut[1], ids, colour=c, size=size
+        )
         fabric_of[f] = u.number
     labels = np.zeros((h, w), np.int32)
     for f, n in fabric_of.items():
@@ -526,15 +588,30 @@ def propose(shapes: list, colour: np.ndarray, valid: np.ndarray, scale: float,
     pieces, count = ndimage.label(bare)
     for k in range(1, count + 1):
         piece = pieces == k
-        if piece.sum() * scale ** 2 < MIN_RENDER_M2:
+        if piece.sum() * scale**2 < MIN_RENDER_M2:
             continue
         cut = _crop(piece)
-        held = [s.id for s in shapes if s.kind == "structure" and s.name != "Ashlar"
-                and piece[int(np.clip(s.polygon[:, 1].mean(), 0, h - 1)), int(np.clip(s.polygon[:, 0].mean(), 0, w - 1))]]
-        u = add("render", "Wall face without visible stones (render, plaster or rubble)", cut[0], cut[1], held)
+        held = [
+            s.id
+            for s in shapes
+            if s.kind == "structure"
+            and s.name != "Ashlar"
+            and piece[
+                int(np.clip(s.polygon[:, 1].mean(), 0, h - 1)),
+                int(np.clip(s.polygon[:, 0].mean(), 0, w - 1)),
+            ]
+        ]
+        u = add(
+            "render",
+            "Wall face without visible stones (render, plaster or rubble)",
+            cut[0],
+            cut[1],
+            held,
+        )
         labels[piece] = u.number
 
     relations: list[Relation] = []
+
     # openings: the door with what it holds, and the cut made for it
     def family(s) -> list[int]:
         out = [s.id]
@@ -548,11 +625,13 @@ def propose(shapes: list, colour: np.ndarray, valid: np.ndarray, scale: float,
         full = s.full_mask((h, w))
         cut = _crop(full)
         least = MIN_OPENING_M2 if s.kind == "opening" else MIN_UNIT_M2
-        if cut is None or s.area * scale ** 2 < least:
+        if cut is None or s.area * scale**2 < least:
             continue
         around = _touching(cut[0], cut[1], labels)
         if s.kind == "opening":
-            painted = filling = add("opening", f"{s.name} (with what it holds)", cut[0], cut[1], family(s))
+            painted = filling = add(
+                "opening", f"{s.name} (with what it holds)", cut[0], cut[1], family(s)
+            )
             negative = add("cut", f"Cut made for the {s.name.lower()}", cut[0], cut[1], [])
             relations.append(Relation(filling.number, "fills", negative.number))
             for n in around:
@@ -586,16 +665,20 @@ def propose(shapes: list, colour: np.ndarray, valid: np.ndarray, scale: float,
     near = {frozenset((r.later, r.earlier)) for r in relations}
     fabs = [u for u in units if u.kind == "fabric" and u.size is not None]
     for i, a in enumerate(fabs):
-        for b in fabs[i + 1:]:
-            if frozenset((a.number, b.number)) not in near and \
-                    _difference((a.colour, a.size), (b.colour, b.size)) < SAME_FABRIC and \
-                    min(len(a.shapes), len(b.shapes)) >= MIN_STONES:
+        for b in fabs[i + 1 :]:
+            if (
+                frozenset((a.number, b.number)) not in near
+                and _difference((a.colour, a.size), (b.colour, b.size)) < SAME_FABRIC
+                and min(len(a.shapes), len(b.shapes)) >= MIN_STONES
+            ):
                 relations.append(Relation(a.number, "equal to", b.number, sure=False))
     strat = Stratigraphy(units, _unique(relations))
     strat.phases_from_matrix()
     strat.renumber()
-    say(f"Stratigraphy: {len(strat.units)} units, {len(strat.relations)} relations, "
-        f"{max((u.phase for u in strat.units), default=0)} phases")
+    say(
+        f"Stratigraphy: {len(strat.units)} units, {len(strat.relations)} relations, "
+        f"{max((u.phase for u in strat.units), default=0)} phases"
+    )
     return strat
 
 
@@ -653,7 +736,7 @@ def harris_matrix(numbers: list[int], relations: list[Relation]) -> Matrix:
         path.append(n)
         for m in sorted(after[n]):
             if state.get(m) == 1:
-                cycles.append(path[path.index(m):] + [m])
+                cycles.append(path[path.index(m) :] + [m])
                 after[n].discard(m)
             elif m not in state:
                 visit(m, path)
@@ -729,7 +812,9 @@ def harris_matrix(numbers: list[int], relations: list[Relation]) -> Matrix:
         xs_ = []
         for n in row:
             xs_.append(max(want[n], xs_[-1] + 1) if xs_ else want[n])
-        shift = float(np.mean([want[n] for n in row]) - np.mean(xs_))  # keep the row where it wants to be
+        shift = float(
+            np.mean([want[n] for n in row]) - np.mean(xs_)
+        )  # keep the row where it wants to be
         for n, v in zip(row, xs_, strict=True):
             x[n] = v + shift
         for i, n in enumerate(row):
@@ -737,11 +822,21 @@ def harris_matrix(numbers: list[int], relations: list[Relation]) -> Matrix:
 
     for _sweep in range(8):
         for lv in sorted(rows, reverse=True):  # from the bottom up: over what it follows
-            place(rows[lv], {n: float(np.mean([x[m] for m in earlier_of[n]])) if earlier_of[n] else x[n]
-                             for n in rows[lv]})
+            place(
+                rows[lv],
+                {
+                    n: float(np.mean([x[m] for m in earlier_of[n]])) if earlier_of[n] else x[n]
+                    for n in rows[lv]
+                },
+            )
         for lv in sorted(rows):  # and down: under what follows it
-            place(rows[lv], {n: float(np.mean([x[m] for m in later_of[n]] + [x[n]])) if later_of[n] else x[n]
-                             for n in rows[lv]})
+            place(
+                rows[lv],
+                {
+                    n: float(np.mean([x[m] for m in later_of[n]] + [x[n]])) if later_of[n] else x[n]
+                    for n in rows[lv]
+                },
+            )
     # empty stretches across every row closed up to a box and a half
     shift, last, moved = 0.0, None, {}
     for n in sorted(x, key=lambda n: x[n]):
@@ -792,15 +887,19 @@ def label_point(u: Unit) -> tuple[float, float]:
 def number_point(strat: Stratigraphy, u: Unit, size: float = 1.0) -> tuple[float, float]:
     """Where a unit's number is written: a cut's beside its fill's."""
     if not u.positive:
-        fill = next((r.later for r in strat.relations if r.earlier == u.number and r.relation == "fills"), None)
+        fill = next(
+            (r.later for r in strat.relations if r.earlier == u.number and r.relation == "fills"),
+            None,
+        )
         if fill is not None and any(f.number == fill for f in strat.units):
             x, y = label_point(strat.unit(fill))
             return x + (len(str(fill)) + len(str(u.number))) * 11 * size + 14 * size, y
     return label_point(u)
 
 
-def draw(strat: Stratigraphy, shape: tuple[int, int], selected: int | None = None,
-         line_px: int = 2) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def draw(
+    strat: Stratigraphy, shape: tuple[int, int], selected: int | None = None, line_px: int = 2
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(wash colour (h, w, 3) float, wash alpha (h, w) 0–1, ink (h, w, 4)
     uint8 RGBA): each unit washed in its phase's colour, outlined and
     numbered; a cut dashed in red; `selected` washed stronger."""
@@ -822,7 +921,9 @@ def draw(strat: Stratigraphy, shape: tuple[int, int], selected: int | None = Non
         if not u.positive or u.mask is None:
             continue
         polys = [np.rint(p).astype(np.int32) for p in outlines(u.mask, u.box, 20)]
-        cv2.polylines(ink, polys, True, black, line_px + (2 if u.number == selected else 0), cv2.LINE_AA)
+        cv2.polylines(
+            ink, polys, True, black, line_px + (2 if u.number == selected else 0), cv2.LINE_AA
+        )
     for u in strat.units:  # cuts: dashed
         if u.positive or not len(u.polygon):
             continue
@@ -833,8 +934,14 @@ def draw(strat: Stratigraphy, shape: tuple[int, int], selected: int | None = Non
             for k in range(0, n, 2):
                 p = a + (b - a) * k / n
                 q = a + (b - a) * min(k + 1, n) / n
-                cv2.line(ink, tuple(np.rint(p).astype(int)), tuple(np.rint(q).astype(int)), red, line_px + 1,
-                         cv2.LINE_AA)
+                cv2.line(
+                    ink,
+                    tuple(np.rint(p).astype(int)),
+                    tuple(np.rint(q).astype(int)),
+                    red,
+                    line_px + 1,
+                    cv2.LINE_AA,
+                )
     size = max(h, w) / 2400
     for u in strat.units:
         x, y = number_point(strat, u, size)
@@ -866,19 +973,27 @@ def matrix_svg(strat: Stratigraphy, path=None, highlight: int | None = None) -> 
     ys = {n: 20 + m.level[n] * (bh + gy) for n in m.level}
     width = int(max(xs.values(), default=0) + bw + 20)
     height = int(max(ys.values(), default=0) + bh + 20 + 18 * len(m.cycles))
-    out = [(f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-            f'viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="13">'),
-           '<rect width="100%" height="100%" fill="white"/>']
+    out = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="13">'
+        ),
+        '<rect width="100%" height="100%" fill="white"/>',
+    ]
     for a, b in m.edges:
         x1, y1 = xs[a] + bw / 2, ys[a] + bh
         x2, y2 = xs[b] + bw / 2, ys[b]
-        out.append(f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" stroke="black"/>')
+        out.append(
+            f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" stroke="black"/>'
+        )
     for a, b in m.same:
         left, right = sorted((a, b), key=lambda n: xs[n])
         y = ys[left] + bh / 2
         for dy in (-3, 3):
-            out.append(f'<line x1="{xs[left] + bw:.0f}" y1="{y + dy:.0f}" x2="{xs[right]:.0f}" y2="{y + dy:.0f}" '
-                       'stroke="black"/>')
+            out.append(
+                f'<line x1="{xs[left] + bw:.0f}" y1="{y + dy:.0f}" x2="{xs[right]:.0f}" y2="{y + dy:.0f}" '
+                'stroke="black"/>'
+            )
     for u in strat.units:
         if u.number not in xs:
             continue
@@ -886,14 +1001,18 @@ def matrix_svg(strat: Stratigraphy, path=None, highlight: int | None = None) -> 
         dash = ' stroke-dasharray="5,3"' if not u.positive else ""
         stroke = f"rgb{CUT_INK}" if not u.positive else "black"
         width_ = 3 if u.number == highlight else 1
-        out.append(f'<g id="su{u.number}"><title>{_escape(u.description)} (phase {u.phase})</title>'
-                   f'<rect x="{xs[u.number]:.0f}" y="{ys[u.number]:.0f}" width="{bw}" height="{bh}" '
-                   f'fill="rgb({r},{g},{b})" stroke="{stroke}" stroke-width="{width_}"{dash}/>'
-                   f'<text x="{xs[u.number] + bw / 2:.0f}" y="{ys[u.number] + bh / 2 + 5:.0f}" '
-                   f'text-anchor="middle">{u.number}</text></g>')
+        out.append(
+            f'<g id="su{u.number}"><title>{_escape(u.description)} (phase {u.phase})</title>'
+            f'<rect x="{xs[u.number]:.0f}" y="{ys[u.number]:.0f}" width="{bw}" height="{bh}" '
+            f'fill="rgb({r},{g},{b})" stroke="{stroke}" stroke-width="{width_}"{dash}/>'
+            f'<text x="{xs[u.number] + bw / 2:.0f}" y="{ys[u.number] + bh / 2 + 5:.0f}" '
+            f'text-anchor="middle">{u.number}</text></g>'
+        )
     for k, loop in enumerate(m.cycles):
-        out.append(f'<text x="20" y="{height - 18 * (len(m.cycles) - k) + 4}" fill="rgb{CUT_INK}">'
-                   f'Contradiction: {" → ".join(str(n) for n in loop)}</text>')
+        out.append(
+            f'<text x="20" y="{height - 18 * (len(m.cycles) - k) + 4}" fill="rgb{CUT_INK}">'
+            f"Contradiction: {' → '.join(str(n) for n in loop)}</text>"
+        )
     out.append("</svg>")
     text = "\n".join(out)
     if path is not None:

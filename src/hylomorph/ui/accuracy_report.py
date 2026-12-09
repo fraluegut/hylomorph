@@ -31,7 +31,17 @@ from hylomorph.core.accuracy import ReportData
 
 FIG_W, FIG_H = 1500, 1050
 #: Image count colours, as Metashape's overlap legend: 1 … 9+.
-OVERLAP_COLOURS = ["#5e0b0b", "#c0392b", "#e67e22", "#f1c40f", "#a8d43a", "#2ecc71", "#1abc9c", "#3498db", "#2c3e99"]
+OVERLAP_COLOURS = [
+    "#5e0b0b",
+    "#c0392b",
+    "#e67e22",
+    "#f1c40f",
+    "#a8d43a",
+    "#2ecc71",
+    "#1abc9c",
+    "#3498db",
+    "#2c3e99",
+]
 
 CSS = """
 body { font-family: 'DejaVu Sans', sans-serif; font-size: 9pt; color: #222; }
@@ -77,8 +87,14 @@ def _grid(head: list[str], rows: list[list[str]], numeric_from: int = 1) -> str:
     th = "".join(f"<th>{html.escape(h)}</th>" for h in head)
     body = ""
     for row in rows:
-        body += "<tr>" + "".join(
-            f"<td class='{'n' if i >= numeric_from else ''}'>{html.escape(c)}</td>" for i, c in enumerate(row)) + "</tr>"
+        body += (
+            "<tr>"
+            + "".join(
+                f"<td class='{'n' if i >= numeric_from else ''}'>{html.escape(c)}</td>"
+                for i, c in enumerate(row)
+            )
+            + "</tr>"
+        )
     return f"<table class='t'><tr>{th}</tr>{body}</table>"
 
 
@@ -89,7 +105,9 @@ class _Plot:
     """A plane (map) figure: world x/y to image pixels, north up, equal
     scale, with a scale bar."""
 
-    def __init__(self, extent: tuple[float, float, float, float], units: str, legend_w: int = 0) -> None:
+    def __init__(
+        self, extent: tuple[float, float, float, float], units: str, legend_w: int = 0
+    ) -> None:
         self.image = QImage(FIG_W, FIG_H, QImage.Format.Format_RGB32)
         self.image.fill(QColor("white"))
         self.painter = QPainter(self.image)
@@ -119,14 +137,20 @@ class _Plot:
         p.setPen(QPen(QColor("black"), 4))
         p.drawLine(QPointF(40, y), QPointF(40 + length * self.k, y))
         p.setFont(QFont("DejaVu Sans", 16))
-        p.drawText(QPointF(50 + length * self.k, y + 7), _m(length, self.units) if self.units == "m" else
-                   f"{length:g} units")
+        p.drawText(
+            QPointF(50 + length * self.k, y + 7),
+            _m(length, self.units) if self.units == "m" else f"{length:g} units",
+        )
         if self.units == "m":
             p.drawText(QPointF(FIG_W - 70, 70), "N")
             p.setPen(QPen(QColor("black"), 3))
             p.drawLine(QPointF(FIG_W - 62, 120), QPointF(FIG_W - 62, 80))
             p.setBrush(QColor("black"))
-            p.drawPolygon(QPolygonF([QPointF(FIG_W - 62, 78), QPointF(FIG_W - 70, 95), QPointF(FIG_W - 54, 95)]))
+            p.drawPolygon(
+                QPolygonF(
+                    [QPointF(FIG_W - 62, 78), QPointF(FIG_W - 70, 95), QPointF(FIG_W - 54, 95)]
+                )
+            )
 
     def legend(self, items: list[tuple[QColor, str]], x: float, title: str = "") -> None:
         p = self.painter
@@ -153,16 +177,20 @@ def overlap_figure(data: ReportData) -> QImage | None:
     if data.overlap is None or data.overlap_extent is None:
         return None
     x0, y0, x1, y1 = data.overlap_extent
-    extent = (min(x0, *data.cameras_xy[:, 0]) if len(data.cameras_xy) else x0,
-              min(y0, *data.cameras_xy[:, 1]) if len(data.cameras_xy) else y0,
-              max(x1, *data.cameras_xy[:, 0]) if len(data.cameras_xy) else x1,
-              max(y1, *data.cameras_xy[:, 1]) if len(data.cameras_xy) else y1)
+    extent = (
+        min(x0, *data.cameras_xy[:, 0]) if len(data.cameras_xy) else x0,
+        min(y0, *data.cameras_xy[:, 1]) if len(data.cameras_xy) else y0,
+        max(x1, *data.cameras_xy[:, 0]) if len(data.cameras_xy) else x1,
+        max(y1, *data.cameras_xy[:, 1]) if len(data.cameras_xy) else y1,
+    )
     plot = _Plot(extent, data.units, legend_w=170)
     ny, nx = data.overlap.shape
     rgb = np.full((ny, nx, 4), 255, dtype=np.uint8)
     rgb[..., 3] = 0
-    palette = np.array([[QColor(c).red(), QColor(c).green(), QColor(c).blue()] for c in OVERLAP_COLOURS],
-                       dtype=np.uint8)
+    palette = np.array(
+        [[QColor(c).red(), QColor(c).green(), QColor(c).blue()] for c in OVERLAP_COLOURS],
+        dtype=np.uint8,
+    )
     seen = data.overlap > 0
     idx = np.clip(data.overlap - 1, 0, len(palette) - 1)
     rgb[seen, :3] = palette[idx[seen]]
@@ -175,8 +203,14 @@ def overlap_figure(data: ReportData) -> QImage | None:
     for x, y in data.cameras_xy:
         plot.painter.drawEllipse(plot.px(x, y), 4, 4)
     plot.scale_bar()
-    plot.legend([(QColor(c), f"{i + 1}{'+' if i == len(OVERLAP_COLOURS) - 1 else ''}")
-                 for i, c in enumerate(OVERLAP_COLOURS)], FIG_W - 190 + 20, "Photos")
+    plot.legend(
+        [
+            (QColor(c), f"{i + 1}{'+' if i == len(OVERLAP_COLOURS) - 1 else ''}")
+            for i, c in enumerate(OVERLAP_COLOURS)
+        ],
+        FIG_W - 190 + 20,
+        "Photos",
+    )
     return plot.done()
 
 
@@ -188,16 +222,28 @@ def _error_colour(value: float, limit: float) -> QColor:
     return QColor.fromRgbF(1.0, 1 - t * 0.8, 1 - t)
 
 
-def error_figure(xy: np.ndarray, errors: np.ndarray, units: str, labels: list[str] | None = None,
-                 extent_xy: np.ndarray | None = None) -> QImage:
+def error_figure(
+    xy: np.ndarray,
+    errors: np.ndarray,
+    units: str,
+    labels: list[str] | None = None,
+    extent_xy: np.ndarray | None = None,
+) -> QImage:
     """Points at their places; the XY error as an arrow (scaled to read)
     and the Z error as the fill colour."""
     pts = xy if extent_xy is None else np.vstack([xy, extent_xy])
-    extent = (float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max()))
+    extent = (
+        float(pts[:, 0].min()),
+        float(pts[:, 1].min()),
+        float(pts[:, 0].max()),
+        float(pts[:, 1].max()),
+    )
     plot = _Plot(extent, units, legend_w=230)
     span = max(extent[2] - extent[0], extent[3] - extent[1], 1e-9)
     horizontal = np.hypot(errors[:, 0], errors[:, 1])
-    arrow_scale = 0.08 * span / max(float(np.percentile(horizontal, 90)) if len(horizontal) else 0, 1e-9)
+    arrow_scale = (
+        0.08 * span / max(float(np.percentile(horizontal, 90)) if len(horizontal) else 0, 1e-9)
+    )
     limit = max(float(np.abs(errors[:, 2]).max()) if len(errors) else 0, 1e-9)
     p = plot.painter
     for k, ((x, y), e) in enumerate(zip(xy, errors, strict=True)):
@@ -217,13 +263,23 @@ def error_figure(xy: np.ndarray, errors: np.ndarray, units: str, labels: list[st
     ref = float(np.percentile(horizontal, 90)) if len(horizontal) else 0
     p.drawText(QPointF(FIG_W - 250, FIG_H - 70), f"Arrow: XY error ×{arrow_scale:.3g}")
     p.drawText(QPointF(FIG_W - 250, FIG_H - 45), f"(90% under {_m(ref, units)})")
-    plot.legend([(_error_colour(v * limit, limit), f"{'+' if v > 0 else ''}{_m(v * limit, units)}")
-                 for v in (1, 0.5, 0, -0.5, -1)], FIG_W - 250, "Z error")
+    plot.legend(
+        [
+            (_error_colour(v * limit, limit), f"{'+' if v > 0 else ''}{_m(v * limit, units)}")
+            for v in (1, 0.5, 0, -0.5, -1)
+        ],
+        FIG_W - 250,
+        "Z error",
+    )
     return plot.done()
 
 
 def distortion_figure(model) -> QImage:
-    image = QImage(FIG_W, int(FIG_W * model.resolution[1] / model.resolution[0]) + 80, QImage.Format.Format_RGB32)
+    image = QImage(
+        FIG_W,
+        int(FIG_W * model.resolution[1] / model.resolution[0]) + 80,
+        QImage.Format.Format_RGB32,
+    )
     image.fill(QColor("white"))
     p = QPainter(image)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -241,8 +297,10 @@ def distortion_figure(model) -> QImage:
         p.drawEllipse(a, 2, 2)
     p.setPen(QColor("black"))
     p.setFont(QFont("DejaVu Sans", 15))
-    p.drawText(QPointF(40, image.height() - 20),
-               f"Lens distortion, arrows ×{arrow:.3g}: up to {largest:.1f} px at the edges")
+    p.drawText(
+        QPointF(40, image.height() - 20),
+        f"Lens distortion, arrows ×{arrow:.3g}: up to {largest:.1f} px at the edges",
+    )
     p.end()
     return image
 
@@ -262,31 +320,70 @@ def _gcp_section(data: ReportData, figures: dict[str, QImage]) -> str:
             continue
         e = r["error"]
         total = math.sqrt(sum(v * v for v in e))
-        rows_by_kind.setdefault(r["kind"], []).append([
-            r["label"], f"{e[0] * 100:.2f}", f"{e[1] * 100:.2f}", f"{e[2] * 100:.2f}", f"{total * 100:.2f}",
-            str(r.get("projections", "")), f"{r['error_px']:.2f}" if r.get("error_px") is not None else "—"])
+        rows_by_kind.setdefault(r["kind"], []).append(
+            [
+                r["label"],
+                f"{e[0] * 100:.2f}",
+                f"{e[1] * 100:.2f}",
+                f"{e[2] * 100:.2f}",
+                f"{total * 100:.2f}",
+                str(r.get("projections", "")),
+                f"{r['error_px']:.2f}" if r.get("error_px") is not None else "—",
+            ]
+        )
         if r.get("estimated"):
             xy.append(r["estimated"][:2])
             errs.append(e)
             labels.append(r["label"])
     out = "<h2 style='page-break-before: always'>Ground Control and Check Points</h2>"
-    out += _rows([("Coordinate system", fit.get("crs_name") or ""),
-                  ("Control points", str(fit.get("control_count"))), ("Check points", str(fit.get("check_count")))])
-    head = ["Label", "X error (cm)", "Y error (cm)", "Z error (cm)", "Total (cm)", "Photos", "Image (px)"]
-    for kind, title, rmse in (("control", "Control points", fit.get("control_rmse")),
-                              ("check", "Check points", fit.get("check_rmse"))):
+    out += _rows(
+        [
+            ("Coordinate system", fit.get("crs_name") or ""),
+            ("Control points", str(fit.get("control_count"))),
+            ("Check points", str(fit.get("check_count"))),
+        ]
+    )
+    head = [
+        "Label",
+        "X error (cm)",
+        "Y error (cm)",
+        "Z error (cm)",
+        "Total (cm)",
+        "Photos",
+        "Image (px)",
+    ]
+    for kind, title, rmse in (
+        ("control", "Control points", fit.get("control_rmse")),
+        ("check", "Check points", fit.get("check_rmse")),
+    ):
         rows = rows_by_kind.get(kind) or []
         if not rows:
             continue
         if rmse:
-            rows.append(["RMSE", f"{rmse[0] * 100:.2f}", f"{rmse[1] * 100:.2f}", f"{rmse[2] * 100:.2f}",
-                         f"{rmse[3] * 100:.2f}", "", ""])
+            rows.append(
+                [
+                    "RMSE",
+                    f"{rmse[0] * 100:.2f}",
+                    f"{rmse[1] * 100:.2f}",
+                    f"{rmse[2] * 100:.2f}",
+                    f"{rmse[3] * 100:.2f}",
+                    "",
+                    "",
+                ]
+            )
         out += f"<h3>{title}</h3>" + _grid(head, rows)
     if xy:
-        figures["gcp"] = error_figure(np.asarray(xy), np.asarray(errs), "m", labels,
-                                      extent_xy=data.cameras_xy if len(data.cameras_xy) else None)
-        out += ("<p><img src='fig://gcp' width='1000'></p><p class='cap'>GCP locations and error estimates: "
-                "the colour is the Z error, the arrow the XY error.</p>")
+        figures["gcp"] = error_figure(
+            np.asarray(xy),
+            np.asarray(errs),
+            "m",
+            labels,
+            extent_xy=data.cameras_xy if len(data.cameras_xy) else None,
+        )
+        out += (
+            "<p><img src='fig://gcp' width='1000'></p><p class='cap'>GCP locations and error estimates: "
+            "the colour is the Z error, the arrow the XY error.</p>"
+        )
     return out
 
 
@@ -295,8 +392,10 @@ def build(data: ReportData, title: str = "Accuracy Report") -> tuple[str, dict[s
     figures: dict[str, QImage] = {}
     u = data.units
     parts = [f"<html><head><style>{CSS}</style></head><body>"]
-    parts.append(f"<h1>{html.escape(title)}</h1><p class='meta'>{html.escape(data.project)} · "
-                 f"{html.escape(data.chunk)} · {data.created}</p>")
+    parts.append(
+        f"<h1>{html.escape(title)}</h1><p class='meta'>{html.escape(data.project)} · "
+        f"{html.escape(data.chunk)} · {data.created}</p>"
+    )
     overview = data.ortho.get("preview") if data.ortho else None
     overview = overview or (data.dem.get("preview") if data.dem else None)
     if overview:
@@ -307,25 +406,39 @@ def build(data: ReportData, title: str = "Accuracy Report") -> tuple[str, dict[s
     overlap = overlap_figure(data)
     if overlap is not None:
         figures["overlap"] = overlap
-        parts.append("<p><img src='fig://overlap' width='1000'></p><p class='cap'>Camera locations (black) and "
-                     "image overlap: how many photos see each part of the site.</p>")
-    parts.append(_rows([
-        ("Number of images", f"{data.photos:,}"),
-        ("Camera stations (aligned)", f"{data.aligned:,}"),
-        ("Flying altitude", _m(data.flying_altitude, u)),
-        ("Ground resolution", _m(data.ground_resolution, u, 3) + "/pix" if data.ground_resolution else "—"),
-        ("Coverage area", _area(data.coverage_area, u)),
-        ("Tie points", f"{data.tie_points:,}"),
-        ("Projections", f"{data.projections:,}"),
-        ("Mean track length", f"{data.mean_track_length:.2f} photos"),
-        ("Reprojection error", f"{data.reprojection_error:.3f} px (RMS {data.reprojection_rms:.3f} px)"),
-        ("Coordinate system", data.crs),
-    ]))
+        parts.append(
+            "<p><img src='fig://overlap' width='1000'></p><p class='cap'>Camera locations (black) and "
+            "image overlap: how many photos see each part of the site.</p>"
+        )
+    parts.append(
+        _rows(
+            [
+                ("Number of images", f"{data.photos:,}"),
+                ("Camera stations (aligned)", f"{data.aligned:,}"),
+                ("Flying altitude", _m(data.flying_altitude, u)),
+                (
+                    "Ground resolution",
+                    _m(data.ground_resolution, u, 3) + "/pix" if data.ground_resolution else "—",
+                ),
+                ("Coverage area", _area(data.coverage_area, u)),
+                ("Tie points", f"{data.tie_points:,}"),
+                ("Projections", f"{data.projections:,}"),
+                ("Mean track length", f"{data.mean_track_length:.2f} photos"),
+                (
+                    "Reprojection error",
+                    f"{data.reprojection_error:.3f} px (RMS {data.reprojection_rms:.3f} px)",
+                ),
+                ("Coordinate system", data.crs),
+            ]
+        )
+    )
 
     parts.append("<h2 style='page-break-before: always'>Camera Calibration</h2>")
     for n, model in enumerate(data.camera_models):
-        parts.append(f"<h3>{model.model}, {model.resolution[0]} × {model.resolution[1]} px — {model.photos} "
-                     f"photos</h3>")
+        parts.append(
+            f"<h3>{model.model}, {model.resolution[0]} × {model.resolution[1]} px — {model.photos} "
+            f"photos</h3>"
+        )
         parts.append(_grid(["Parameter", "Value"], [[k, f"{v:.6g}"] for k, v in model.params]))
         figures[f"dist{n}"] = distortion_figure(model)
         parts.append(f"<p><img src='fig://dist{n}' width='800'></p>")
@@ -333,17 +446,26 @@ def build(data: ReportData, title: str = "Accuracy Report") -> tuple[str, dict[s
     if data.gps_errors is not None and len(data.gps_errors):
         r = data.gps_rmse
         parts.append("<h2 style='page-break-before: always'>Camera Locations</h2>")
-        parts.append("<p>Aligned camera positions against the photos' GPS, in "
-                     f"{html.escape(data.crs)}. The GPS is the error here as much as the model: a drone's is "
-                     "good to a few metres.</p>")
-        parts.append(_grid(["X error", "Y error", "Z error", "XY error", "Total error"],
-                           [[_m(v, "m") for v in r]], numeric_from=0))
+        parts.append(
+            "<p>Aligned camera positions against the photos' GPS, in "
+            f"{html.escape(data.crs)}. The GPS is the error here as much as the model: a drone's is "
+            "good to a few metres.</p>"
+        )
+        parts.append(
+            _grid(
+                ["X error", "Y error", "Z error", "XY error", "Total error"],
+                [[_m(v, "m") for v in r]],
+                numeric_from=0,
+            )
+        )
         cams = data.cameras_xy
         located = np.asarray(data.gps_errors)
         if len(cams) == len(located):
             figures["cameras"] = error_figure(cams, located, "m")
-            parts.append("<p><img src='fig://cameras' width='1000'></p><p class='cap'>Camera locations and error "
-                         "estimates: the colour is the Z error, the arrow the XY error.</p>")
+            parts.append(
+                "<p><img src='fig://cameras' width='1000'></p><p class='cap'>Camera locations and error "
+                "estimates: the colour is the Z error, the arrow the XY error.</p>"
+            )
     parts.append(_gcp_section(data, figures))
 
     maps = []
@@ -352,12 +474,26 @@ def build(data: ReportData, title: str = "Accuracy Report") -> tuple[str, dict[s
     if data.mesh_faces:
         maps.append(("Model", f"{data.mesh_faces:,} faces"))
     if data.dem:
-        maps.append(("DEM", (f"{data.dem['width']:,} × {data.dem['height']:,} px, "
-                            f"{_m(data.dem['resolution'], u)}/pix, heights {data.dem['zmin']:.2f} … "
-                            f"{data.dem['zmax']:.2f}")))
+        maps.append(
+            (
+                "DEM",
+                (
+                    f"{data.dem['width']:,} × {data.dem['height']:,} px, "
+                    f"{_m(data.dem['resolution'], u)}/pix, heights {data.dem['zmin']:.2f} … "
+                    f"{data.dem['zmax']:.2f}"
+                ),
+            )
+        )
     if data.ortho:
-        maps.append(("Orthomosaic", (f"{data.ortho['width']:,} × {data.ortho['height']:,} px, "
-                                    f"{_m(data.ortho['resolution'], u)}/pix, {data.ortho.get('view', 'Top')}")))
+        maps.append(
+            (
+                "Orthomosaic",
+                (
+                    f"{data.ortho['width']:,} × {data.ortho['height']:,} px, "
+                    f"{_m(data.ortho['resolution'], u)}/pix, {data.ortho.get('view', 'Top')}"
+                ),
+            )
+        )
     if maps:
         parts.append("<h2 style='page-break-before: always'>Products</h2>" + _rows(maps))
         if data.dem and data.dem.get("preview"):
@@ -371,8 +507,10 @@ def build(data: ReportData, title: str = "Accuracy Report") -> tuple[str, dict[s
             settings.update(step.get("context") or {})
             rows = [[flow_report.label(k), flow_report.fmt(v)] for k, v in settings.items()]
             when = step.get("started", "")
-            parts.append(f"<h3>{html.escape(step.get('stage', ''))} <span class='meta'>{html.escape(when)}"
-                         f"</span></h3>")
+            parts.append(
+                f"<h3>{html.escape(step.get('stage', ''))} <span class='meta'>{html.escape(when)}"
+                f"</span></h3>"
+            )
             if rows:
                 parts.append(_grid(["Setting", "Value"], rows, numeric_from=9))
     parts.append("</body></html>")
@@ -387,8 +525,14 @@ def write_pdf(data: ReportData, path: Path, title: str = "Accuracy Report") -> P
     doc.setHtml(text)
     writer = QPdfWriter(str(path))
     writer.setResolution(150)
-    writer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait,
-                                     QMarginsF(15, 15, 15, 15), QPageLayout.Unit.Millimeter))
+    writer.setPageLayout(
+        QPageLayout(
+            QPageSize(QPageSize.PageSizeId.A4),
+            QPageLayout.Orientation.Portrait,
+            QMarginsF(15, 15, 15, 15),
+            QPageLayout.Unit.Millimeter,
+        )
+    )
     writer.setTitle(title)
     writer.setCreator("Hylomorph")
     layout = writer.pageLayout()

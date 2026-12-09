@@ -46,7 +46,9 @@ def test_a_hole_inside_a_surface_is_filled():
 def test_an_open_edge_is_left_alone():
     xyz, normals = _plane(notch=(0.7, (0.4, 0.6)))
     cand = _candidates(xyz, normals)
-    in_notch = (cand[:, 0] > 0.7) & (cand[:, 1] > 0.4) & (cand[:, 1] < 0.6) & (np.abs(cand[:, 2]) < 0.05)
+    in_notch = (
+        (cand[:, 0] > 0.7) & (cand[:, 1] > 0.4) & (cand[:, 1] < 0.6) & (np.abs(cand[:, 2]) < 0.05)
+    )
     assert in_notch.sum() < 10
 
 
@@ -66,7 +68,11 @@ def test_exposure_gains_from_tie_points():
 
     rng = np.random.default_rng(0)
     truth = rng.uniform(0.05, 0.5, size=(200, 3))
-    exposures = {1: np.array([1.0, 1.0, 1.0]), 2: np.array([2.0, 2.0, 2.0]), 3: np.array([1.0, 0.8, 1.2])}
+    exposures = {
+        1: np.array([1.0, 1.0, 1.0]),
+        2: np.array([2.0, 2.0, 2.0]),
+        3: np.array([1.0, 0.8, 1.2]),
+    }
     samples = {photo: {pid: truth[pid] * e for pid in range(200)} for photo, e in exposures.items()}
     gains = exposure.gains_from_samples(samples)
     mean = np.exp(np.mean([np.log(e) for e in exposures.values()], axis=0))

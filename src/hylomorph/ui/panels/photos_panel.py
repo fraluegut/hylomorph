@@ -107,13 +107,21 @@ def _small_mask(masks_dir: str, image_id: str, shape: tuple[int, int]) -> np.nda
             from PIL import Image as PILImage
 
             with PILImage.open(path) as im:
-                small = np.asarray(im.convert("L").resize((shape[1], shape[0]), PILImage.Resampling.BILINEAR)) > 127
+                small = (
+                    np.asarray(
+                        im.convert("L").resize((shape[1], shape[0]), PILImage.Resampling.BILINEAR)
+                    )
+                    > 127
+                )
         _mask_cache[key] = small
     mask = _mask_cache[key]
     if mask is not None and mask.shape != shape:
         from PIL import Image as PILImage
 
-        mask = np.asarray(PILImage.fromarray(mask.astype(np.uint8) * 255).resize((shape[1], shape[0]))) > 127
+        mask = (
+            np.asarray(PILImage.fromarray(mask.astype(np.uint8) * 255).resize((shape[1], shape[0])))
+            > 127
+        )
     return mask
 
 
@@ -163,8 +171,13 @@ def matches(text: str, value, numeric: bool) -> bool:
                 lo, hi = sorted((float(rng.group(1)), float(rng.group(2))))
                 return lo <= value <= hi
             op, x = number.group(1), float(number.group(2))
-            return {">": value > x, "<": value < x, ">=": value >= x, "<=": value <= x,
-                    "=": abs(value - x) <= 1e-9 * max(1.0, abs(x)) or f"{value:g}" == f"{x:g}"}[op]
+            return {
+                ">": value > x,
+                "<": value < x,
+                ">=": value >= x,
+                "<=": value <= x,
+                "=": abs(value - x) <= 1e-9 * max(1.0, abs(x)) or f"{value:g}" == f"{x:g}",
+            }[op]
     return text.lower() in ("" if value is None else str(value)).lower()
 
 
@@ -206,8 +219,11 @@ class FilterRow(QWidget):
         for column, (key, title, numeric) in enumerate(COLUMNS):
             edit = QLineEdit(self)
             edit.setPlaceholderText("≷ filter" if numeric else "filter")
-            edit.setToolTip(f"Filter {title}: " + ("text, or >x, <=x, a..b" if numeric else "text anywhere")
-                            + (f"\n{TIPS[key]}" if key in TIPS else ""))
+            edit.setToolTip(
+                f"Filter {title}: "
+                + ("text, or >x, <=x, a..b" if numeric else "text anywhere")
+                + (f"\n{TIPS[key]}" if key in TIPS else "")
+            )
             edit.setClearButtonEnabled(True)
             edit.textChanged.connect(lambda text, c=column: proxy.set_filter(c, text))
             self.edits.append(edit)
@@ -219,13 +235,16 @@ class FilterRow(QWidget):
 
     def relayout(self) -> None:
         header = self.table.horizontalHeader()
-        offset = self.table.frameWidth() + (self.table.verticalHeader().width()
-                                            if self.table.verticalHeader().isVisible() else 0)
+        offset = self.table.frameWidth() + (
+            self.table.verticalHeader().width() if self.table.verticalHeader().isVisible() else 0
+        )
         for column, edit in enumerate(self.edits):
             if header.isSectionHidden(column):
                 edit.hide()
                 continue
-            edit.setGeometry(offset + header.sectionViewportPosition(column), 0, header.sectionSize(column), 24)
+            edit.setGeometry(
+                offset + header.sectionViewportPosition(column), 0, header.sectionSize(column), 24
+            )
             edit.show()
 
     def resizeEvent(self, event) -> None:
@@ -415,8 +434,12 @@ class PhotosPanel(QWidget):
         for row in range(self.model.rowCount()):
             image_id = self.model.item(row, 0).data(ID_ROLE)
             self._fill_stats(row, self._stats.get(image_id))
-        self.model.horizontalHeaderItem(KEYS.index("pixel")).setText(f"Pixel size ({units})" if units else "Pixel size")
-        self.model.horizontalHeaderItem(KEYS.index("distance")).setText(f"Distance ({units})" if units else "Distance")
+        self.model.horizontalHeaderItem(KEYS.index("pixel")).setText(
+            f"Pixel size ({units})" if units else "Pixel size"
+        )
+        self.model.horizontalHeaderItem(KEYS.index("distance")).setText(
+            f"Distance ({units})" if units else "Distance"
+        )
 
     def refresh(self, chunk: Chunk | None) -> None:
         selected = set(self.selected_ids())
@@ -491,7 +514,9 @@ class PhotosPanel(QWidget):
         items = []
         for key, _title, numeric in COLUMNS:
             value = values.get(key)
-            item = QStandardItem("" if value is None else (f"{value:g}" if isinstance(value, float) else str(value)))
+            item = QStandardItem(
+                "" if value is None else (f"{value:g}" if isinstance(value, float) else str(value))
+            )
             item.setData(value if value is not None else (None if numeric else ""), SORT_ROLE)
             if numeric:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -499,7 +524,10 @@ class PhotosPanel(QWidget):
         items[0].setIcon(icon)
         items[0].setData(image.id, ID_ROLE)
         items[0].setToolTip(image.name)
-        colour = {AlignmentStatus.FAILED: COLORS["error"], AlignmentStatus.ALIGNED: COLORS["ok"]}.get(status)
+        colour = {
+            AlignmentStatus.FAILED: COLORS["error"],
+            AlignmentStatus.ALIGNED: COLORS["ok"],
+        }.get(status)
         if colour:
             items[1].setForeground(QColor(colour))
         return items

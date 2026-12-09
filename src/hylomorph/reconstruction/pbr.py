@@ -57,9 +57,25 @@ PATCH_SIDES_M = (1.2, 0.7, 0.4)
 PATCH_SIDES_VOXELS = (40, 24, 14)
 
 NORMAL_STRENGTH = {
-    "brick": 5.0, "stone": 5.0, "roof_tile": 5.0, "wood": 3.5, "gravel": 4.0, "vegetation": 3.0,
-    "grass": 3.0, "concrete": 2.0, "plaster": 1.5, "asphalt": 2.0, "soil": 2.5, "sand": 1.5,
-    "tile": 1.5, "fabric": 2.0, "metal": 1.0, "plastic": 0.5, "glass": 0.2, "water": 0.3, "other": 2.0,
+    "brick": 5.0,
+    "stone": 5.0,
+    "roof_tile": 5.0,
+    "wood": 3.5,
+    "gravel": 4.0,
+    "vegetation": 3.0,
+    "grass": 3.0,
+    "concrete": 2.0,
+    "plaster": 1.5,
+    "asphalt": 2.0,
+    "soil": 2.5,
+    "sand": 1.5,
+    "tile": 1.5,
+    "fabric": 2.0,
+    "metal": 1.0,
+    "plastic": 0.5,
+    "glass": 0.2,
+    "water": 0.3,
+    "other": 2.0,
 }
 
 # Seconds: per material (search + quilting + maps), per photo read.
@@ -151,8 +167,17 @@ class _Candidate:
 
 
 def _candidates(
-    sites: SiteFeatures, mmap: MaterialMap, m: int, normals, flatness, cam_centres, up, side: float,
-    pixel_scale: dict[int, float], tree, max_flatness: float = MAX_FLATNESS,
+    sites: SiteFeatures,
+    mmap: MaterialMap,
+    m: int,
+    normals,
+    flatness,
+    cam_centres,
+    up,
+    side: float,
+    pixel_scale: dict[int, float],
+    tree,
+    max_flatness: float = MAX_FLATNESS,
 ) -> list[_Candidate]:
     label = mmap.label
     mine = label == m
@@ -164,20 +189,37 @@ def _candidates(
     idx = np.flatnonzero(ok)
     if len(idx) == 0:
         return []
-    density = sites.best_scale[idx] / sites.voxel * np.array([pixel_scale.get(int(v), 1.0) for v in sites.best_view[idx]])
+    density = (
+        sites.best_scale[idx]
+        / sites.voxel
+        * np.array([pixel_scale.get(int(v), 1.0) for v in sites.best_view[idx]])
+    )
     ray = cam_centres[sites.best_view[idx]] - sites.centres[idx]
-    facing = np.abs((ray * normals[idx]).sum(axis=1)) / np.maximum(np.linalg.norm(ray, axis=1), 1e-12)
+    facing = np.abs((ray * normals[idx]).sum(axis=1)) / np.maximum(
+        np.linalg.norm(ray, axis=1), 1e-12
+    )
     keep = (facing >= MIN_FACING) & (density * side >= MIN_PATCH_PX)
     idx, density, facing = idx[keep], density[keep], facing[keep]
-    score = mmap.confidence[idx].astype(np.float64) * np.minimum(density * side, MAX_PATCH_PX) * facing
+    score = (
+        mmap.confidence[idx].astype(np.float64) * np.minimum(density * side, MAX_PATCH_PX) * facing
+    )
     order = np.argsort(-score)[:CANDIDATES]
     out = []
     for i in order:
         s = int(idx[i])
         n = normals[s]
         u, v = _frame(n, up)
-        out.append(_Candidate(s, int(sites.best_view[s]), sites.centres[s].astype(np.float64), u, v, side,
-                              int(min(MAX_PATCH_PX, density[i] * side))))
+        out.append(
+            _Candidate(
+                s,
+                int(sites.best_view[s]),
+                sites.centres[s].astype(np.float64),
+                u,
+                v,
+                side,
+                int(min(MAX_PATCH_PX, density[i] * side)),
+            )
+        )
     return out
 
 
@@ -197,7 +239,9 @@ def _covered(c: _Candidate, sites: SiteFeatures, mmap: MaterialMap, m: int, tree
     return good.sum() >= COVERAGE * len(pts)
 
 
-def _sample_patch(c: _Candidate, image, camera, pose: np.ndarray, image_scale: float) -> np.ndarray | None:
+def _sample_patch(
+    c: _Candidate, image, camera, pose: np.ndarray, image_scale: float
+) -> np.ndarray | None:
     """(px, px, 3) float sRGB 0–1 of the square, rectified."""
     from scipy.ndimage import map_coordinates
 
@@ -213,7 +257,10 @@ def _sample_patch(c: _Candidate, image, camera, pose: np.ndarray, image_scale: f
     if xy[:, 0].min() < 0 or xy[:, 1].min() < 0 or xy[:, 0].max() > w - 1 or xy[:, 1].max() > h - 1:
         return None
     coords = [xy[:, 1] - 0.5, xy[:, 0] - 0.5]
-    out = np.stack([map_coordinates(image[..., ch], coords, order=1, mode="nearest") for ch in range(3)], axis=-1)
+    out = np.stack(
+        [map_coordinates(image[..., ch], coords, order=1, mode="nearest") for ch in range(3)],
+        axis=-1,
+    )
     return out.reshape(c.px, c.px, 3) / 255.0
 
 
@@ -262,8 +309,9 @@ def _min_cut(error: np.ndarray) -> np.ndarray:
     return path
 
 
-def quilt_tileable(sources: list[np.ndarray], out: int, block: int, rng: np.random.Generator,
-                   candidates: int = 300) -> np.ndarray:
+def quilt_tileable(
+    sources: list[np.ndarray], out: int, block: int, rng: np.random.Generator, candidates: int = 300
+) -> np.ndarray:
     """Tileable texture (about `out` px square) quilted from `sources` (float, each
     at least `block` px): blocks overlap by a sixth, are chosen to match
     what is already laid (and, on the torus, what wraps around), and are
@@ -325,7 +373,9 @@ def _resize(img: np.ndarray, out: int) -> np.ndarray:
     from scipy.ndimage import zoom
 
     f = out / img.shape[0]
-    return np.clip(zoom(img, (f, f, 1), order=1, grid_mode=True, mode="grid-wrap"), 0, 1)[:out, :out]
+    return np.clip(zoom(img, (f, f, 1), order=1, grid_mode=True, mode="grid-wrap"), 0, 1)[
+        :out, :out
+    ]
 
 
 def offset_blend_tileable(img: np.ndarray) -> np.ndarray:
@@ -425,7 +475,9 @@ def build_pbr(
     check(cancel_token)
 
     sides = (
-        [s / metres_per_unit for s in PATCH_SIDES_M] if metres_per_unit else [s * sites.voxel for s in PATCH_SIDES_VOXELS]
+        [s / metres_per_unit for s in PATCH_SIDES_M]
+        if metres_per_unit
+        else [s * sites.voxel for s in PATCH_SIDES_VOXELS]
     )
     rng = np.random.default_rng(0)
     photo_cache: dict[int, np.ndarray] = {}
@@ -443,16 +495,31 @@ def build_pbr(
     counts = mmap.counts()
     for m, material in enumerate(mmap.materials):
         check(cancel_token)
-        say(f"Material {m + 1}/{len(mmap.materials)}: {material.name} — looking for clean flat samples")
+        say(
+            f"Material {m + 1}/{len(mmap.materials)}: {material.name} — looking for clean flat samples"
+        )
         if counts[m] == 0:
             skipped.append(f"{material.name}: no points")
             continue
         patches: list[tuple[np.ndarray, float]] = []  # (linear patch, units per px)
-        attempts = [(side, MAX_FLATNESS) for side in sides] + [(side, 2 * MAX_FLATNESS) for side in sides[1:]]
+        attempts = [(side, MAX_FLATNESS) for side in sides] + [
+            (side, 2 * MAX_FLATNESS) for side in sides[1:]
+        ]
         for side, max_flat in attempts:
             accepted: list[np.ndarray] = []
-            for cand in _candidates(sites, mmap, m, normals, flatness, cam_centres, up, side, pixel_scale, tree,
-                                    max_flat):
+            for cand in _candidates(
+                sites,
+                mmap,
+                m,
+                normals,
+                flatness,
+                cam_centres,
+                up,
+                side,
+                pixel_scale,
+                tree,
+                max_flat,
+            ):
                 if len(patches) >= PATCHES_PER_MATERIAL:
                     break
                 if any(np.linalg.norm(cand.centre - a) < side for a in accepted):
@@ -460,8 +527,13 @@ def build_pbr(
                 if not _covered(cand, sites, mmap, m, tree):
                     continue
                 view = views[cand.view]
-                patch = _sample_patch(cand, photo(cand.view), view.camera, view.cam_from_world().matrix(),
-                                      pixel_scale[cand.view])
+                patch = _sample_patch(
+                    cand,
+                    photo(cand.view),
+                    view.camera,
+                    view.cam_from_world().matrix(),
+                    pixel_scale[cand.view],
+                )
                 if patch is None:
                     continue
                 accepted.append(cand.centre)
@@ -517,8 +589,12 @@ def _finish_material(material, patches, out_dir: Path, metres_per_unit, rng, say
     strength = NORMAL_STRENGTH.get(kind.key, 2.0)
     folder = out_dir / slug(material.name)
     folder.mkdir(parents=True, exist_ok=True)
-    maps = {"base_color": "basecolor.png", "normal": "normal.png", "roughness": "roughness.png",
-            "height": "height.png"}
+    maps = {
+        "base_color": "basecolor.png",
+        "normal": "normal.png",
+        "roughness": "roughness.png",
+        "height": "height.png",
+    }
     _save_png(folder / maps["base_color"], linear_to_srgb(tile))
     _save_png(folder / maps["normal"], normal_map(height, strength))
     _save_png(folder / maps["roughness"], roughness_map(height, kind.roughness))
@@ -527,16 +603,26 @@ def _finish_material(material, patches, out_dir: Path, metres_per_unit, rng, say
         maps["metallic"] = "metallic.png"
         _save_png(folder / maps["metallic"], np.full((64, 64), kind.metallic))
     preview = np.concatenate(
-        [linear_to_srgb(tile), normal_map(height, strength), np.repeat(roughness_map(height, kind.roughness)[..., None], 3, 2)],
+        [
+            linear_to_srgb(tile),
+            normal_map(height, strength),
+            np.repeat(roughness_map(height, kind.roughness)[..., None], 3, 2),
+        ],
         axis=1,
     )
     _save_png(folder / "preview.png", _resize_rect(preview, 256))
     pbr = PbrMaterial(
-        name=material.name, kind=kind.key, folder=folder.name,
+        name=material.name,
+        kind=kind.key,
+        folder=folder.name,
         base_color=tuple(float(c) for c in tile.reshape(-1, 3).mean(axis=0)),  # type: ignore[arg-type]
-        roughness=kind.roughness, metallic=kind.metallic, normal_strength=strength,
-        tile_size=float(tile_units), tile_size_m=float(tile_units * metres_per_unit) if metres_per_unit else None,
-        patches=len(patches), texel_mm=float(texel * metres_per_unit * 1000) if metres_per_unit else None,
+        roughness=kind.roughness,
+        metallic=kind.metallic,
+        normal_strength=strength,
+        tile_size=float(tile_units),
+        tile_size_m=float(tile_units * metres_per_unit) if metres_per_unit else None,
+        patches=len(patches),
+        texel_mm=float(texel * metres_per_unit * 1000) if metres_per_unit else None,
         maps=maps,
     )
     (folder / "material.json").write_text(json.dumps(asdict(pbr), indent=2))

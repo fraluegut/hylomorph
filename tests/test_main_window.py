@@ -53,8 +53,12 @@ def test_orthographic_toggle_and_center_view(qtbot) -> None:  # type: ignore[no-
     assert viewport.orthographic and window.act_orthographic.isChecked()
     assert gl.opts["fov"] < 1
     # the model keeps its size on screen
-    assert gl.opts["distance"] * math.tan(math.radians(gl.opts["fov"] / 2)) == pytest.approx(apparent)
-    assert all(math.isfinite(v) for v in gl.projectionMatrix((0, 0, 800, 600), (0, 0, 800, 600)).data())
+    assert gl.opts["distance"] * math.tan(math.radians(gl.opts["fov"] / 2)) == pytest.approx(
+        apparent
+    )
+    assert all(
+        math.isfinite(v) for v in gl.projectionMatrix((0, 0, 800, 600), (0, 0, 800, 600)).data()
+    )
 
     viewport.center_view((1.0, 2.0, 3.0))
     centre = gl.opts["center"]
@@ -70,7 +74,9 @@ def test_help_menu_links_the_repository(qtbot, monkeypatch):
     from hylomorph.ui import main_window as MW
 
     opened = []
-    monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda url: opened.append(url.toString()))
+    monkeypatch.setattr(
+        "PySide6.QtGui.QDesktopServices.openUrl", lambda url: opened.append(url.toString())
+    )
     window = MW.MainWindow()
     qtbot.addWidget(window)
     window.act_github.trigger()
@@ -122,7 +128,11 @@ def test_region_removed_stays_removed_and_fits_to_everything(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
     chunk = window.project.active_chunk
-    samples = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+    samples = sorted(
+        (Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob(
+            "*.JPG"
+        )
+    )
     chunk.add_photos(samples[:2])
     chunk.sparse_cloud_status = ReconstructionStatus.BUILT
     xyz = np.random.default_rng(0).normal(size=(500, 3))
@@ -140,7 +150,6 @@ def test_region_removed_stays_removed_and_fits_to_everything(qtbot):
     assert not chunk.region_removed and min(chunk.region_size) > 40  # the stray point is inside
     window.act_reset_region.trigger()
     assert max(chunk.region_size) < 20
-
 
 
 def test_adaptive_point_size_follows_the_gaps(qtbot):
@@ -163,7 +172,11 @@ def test_adaptive_point_size_follows_the_gaps(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
     chunk = window.project.active_chunk
-    samples = sorted((Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob("*.JPG"))
+    samples = sorted(
+        (Path(__file__).resolve().parents[1] / "src/hylomorph/resources/sample_photos").glob(
+            "*.JPG"
+        )
+    )
     chunk.add_photos(samples[:2])
     chunk.sparse_cloud_status = ReconstructionStatus.BUILT
     xyz = np.concatenate([dense, thin])
@@ -171,7 +184,11 @@ def test_adaptive_point_size_follows_the_gaps(qtbot):
     window.act_adaptive_points.setChecked(True)
     window.viewport.refresh(chunk, cloud, None, [])
     scatter = window.viewport._scatter
-    assert scatter.pxMode is False and isinstance(scatter.size, np.ndarray) and len(scatter.size) == len(scatter.pos)
+    assert (
+        scatter.pxMode is False
+        and isinstance(scatter.size, np.ndarray)
+        and len(scatter.size) == len(scatter.pos)
+    )
     window.act_adaptive_points.setChecked(False)
     assert window.viewport._scatter.pxMode is True
 
@@ -216,7 +233,9 @@ def test_material_shading_layout_and_toggle(qtbot):
 
     # Roughness and metallic of the model come from the detected materials.
     calls = []
-    window.viewport.set_material_source(lambda xyz: calls.append(len(xyz)) or np.tile(np.float32([0.2, 1.0]), (len(xyz), 1)))
+    window.viewport.set_material_source(
+        lambda xyz: calls.append(len(xyz)) or np.tile(np.float32([0.2, 1.0]), (len(xyz), 1))
+    )
     assert np.allclose(window.viewport._materials_of("t", vertices), [[0.2, 1.0]] * 4)
     window.viewport._materials_of("t", vertices)
     assert calls == [4]  # cached until the materials or the texture change
@@ -249,20 +268,41 @@ def test_material_shading_uses_the_pbr_normal_maps(qtbot, tmp_path):
     folder = tmp_path / "pbr"
     (folder / "metal").mkdir(parents=True)
     Image.fromarray(tile).save(folder / "metal" / "normal.png")
-    (folder / "materials.json").write_text(json.dumps({"materials": [
-        {"name": "Metal", "folder": "metal", "maps": {"normal": "normal.png"}, "tile_size": 0.5}]}))
+    (folder / "materials.json").write_text(
+        json.dumps(
+            {
+                "materials": [
+                    {
+                        "name": "Metal",
+                        "folder": "metal",
+                        "maps": {"normal": "normal.png"},
+                        "tile_size": 0.5,
+                    }
+                ]
+            }
+        )
+    )
 
     window = MainWindow()
     qtbot.addWidget(window)
     n = 4
     sites = M.SiteFeatures(
-        np.float32([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]), np.zeros((n, 4), np.float16),
-        np.ones(n, np.float32), np.zeros(n, np.int32), np.zeros((n, 2), np.float32), np.ones(n, np.float32),
-        1.0, ["a.jpg"])
+        np.float32([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]),
+        np.zeros((n, 4), np.float16),
+        np.ones(n, np.float32),
+        np.zeros(n, np.int32),
+        np.zeros((n, 2), np.float32),
+        np.ones(n, np.float32),
+        1.0,
+        ["a.jpg"],
+    )
     window._mat_sites = sites
     window._mat_map = M.MaterialMap(
-        [M.Material.of_kind("metal"), M.Material.of_kind("wood")], np.int16([0, 0, 1, M.UNKNOWN]),
-        np.float16([1.0, 0.2, 1.0, 0.0]), np.full(n, M.UNKNOWN, np.int16))
+        [M.Material.of_kind("metal"), M.Material.of_kind("wood")],
+        np.int16([0, 0, 1, M.UNKNOWN]),
+        np.float16([1.0, 0.2, 1.0, 0.0]),
+        np.full(n, M.UNKNOWN, np.int16),
+    )
     window.project.active_chunk.materials_pbr_dir = str(folder)
     window._update_material_source()
     assert window.viewport._detail_atlas.shape == (DETAIL_CELL, DETAIL_CELL, 4)

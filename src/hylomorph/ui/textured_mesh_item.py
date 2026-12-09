@@ -236,8 +236,11 @@ def detail_atlas(normal_maps: list[np.ndarray]) -> np.ndarray:
     pad = (DETAIL_CELL - DETAIL_INNER) // 2
     cells = []
     for nm in normal_maps:
-        img = np.asarray(Image.fromarray(np.ascontiguousarray(nm[..., :3])).resize(
-            (DETAIL_INNER, DETAIL_INNER), Image.Resampling.BILINEAR))
+        img = np.asarray(
+            Image.fromarray(np.ascontiguousarray(nm[..., :3])).resize(
+                (DETAIL_INNER, DETAIL_INNER), Image.Resampling.BILINEAR
+            )
+        )
         cells.append(np.pad(img, ((pad, pad), (pad, pad), (0, 0)), mode="wrap"))
     rgb = np.concatenate(cells, axis=1) if cells else np.zeros((DETAIL_CELL, 0, 3), np.uint8)
     return np.ascontiguousarray(np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)]))
@@ -269,9 +272,14 @@ class GLTexturedMeshItem(GLGraphicsItem):
             self.strength = float(strength)
         self.update()
 
-    def setMesh(self, corner_positions: np.ndarray, corner_uvs: np.ndarray,
-                corner_normals: np.ndarray | None = None, corner_material: np.ndarray | None = None,
-                corner_detail: np.ndarray | None = None) -> None:
+    def setMesh(
+        self,
+        corner_positions: np.ndarray,
+        corner_uvs: np.ndarray,
+        corner_normals: np.ndarray | None = None,
+        corner_material: np.ndarray | None = None,
+        corner_detail: np.ndarray | None = None,
+    ) -> None:
         """`corner_positions` (n, 3) and `corner_uvs` (n, 2), three
         consecutive rows per triangle; UVs with v=0 at the image's top row.
         For material shading: `corner_normals` (n, 3; default: each
@@ -280,14 +288,21 @@ class GLTexturedMeshItem(GLGraphicsItem):
         same for a triangle's three corners)."""
         n = len(corner_positions)
         normals = face_normals(corner_positions) if corner_normals is None else corner_normals
-        material = (np.tile(np.float32([DEFAULT_ROUGHNESS, DEFAULT_METALLIC]), (n, 1))
-                    if corner_material is None else corner_material)
-        detail = np.tile(np.float32([-1.0, 0.0]), (n, 1)) if corner_detail is None else corner_detail
+        material = (
+            np.tile(np.float32([DEFAULT_ROUGHNESS, DEFAULT_METALLIC]), (n, 1))
+            if corner_material is None
+            else corner_material
+        )
+        detail = (
+            np.tile(np.float32([-1.0, 0.0]), (n, 1)) if corner_detail is None else corner_detail
+        )
         self._vertices = np.ascontiguousarray(
-            np.concatenate([corner_positions, corner_uvs, normals, material, detail], axis=1), dtype=np.float32
+            np.concatenate([corner_positions, corner_uvs, normals, material, detail], axis=1),
+            dtype=np.float32,
         )
         self._need_vbo = True
         self.update()
+
     def set_detail(self, atlas: np.ndarray | None) -> None:
         """The materials' normal maps (`detail_atlas`), or None."""
         self._detail_image = atlas
@@ -309,7 +324,17 @@ class GLTexturedMeshItem(GLGraphicsItem):
                 self._texture = GL.glGenTextures(1)
             GL.glBindTexture(GL.GL_TEXTURE_2D, self._texture)
             h, w = self._image.shape[:2]
-            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, w, h, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, self._image)
+            GL.glTexImage2D(
+                GL.GL_TEXTURE_2D,
+                0,
+                GL.GL_RGBA,
+                w,
+                h,
+                0,
+                GL.GL_RGBA,
+                GL.GL_UNSIGNED_BYTE,
+                self._image,
+            )
             min_filter = GL.GL_LINEAR
             try:
                 GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
@@ -329,8 +354,17 @@ class GLTexturedMeshItem(GLGraphicsItem):
                     self._detail_texture = GL.glGenTextures(1)
                 GL.glBindTexture(GL.GL_TEXTURE_2D, self._detail_texture)
                 h, w = self._detail_image.shape[:2]
-                GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, w, h, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE,
-                                self._detail_image)
+                GL.glTexImage2D(
+                    GL.GL_TEXTURE_2D,
+                    0,
+                    GL.GL_RGBA,
+                    w,
+                    h,
+                    0,
+                    GL.GL_RGBA,
+                    GL.GL_UNSIGNED_BYTE,
+                    self._detail_image,
+                )
                 min_filter = GL.GL_LINEAR
                 try:
                     GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
@@ -365,15 +399,26 @@ class GLTexturedMeshItem(GLGraphicsItem):
         else:
             header = ""
         if shading:
-            vertex = _PBR_VERTEX.format(attr="in" if core else "attribute", vary_out="out" if core else "varying")
+            vertex = _PBR_VERTEX.format(
+                attr="in" if core else "attribute", vary_out="out" if core else "varying"
+            )
             # gradients of the continuous coordinate, not of fract(): no
             # seam where the tile repeats (legacy GLSL: plain sampling)
-            grad = ("textureGrad(u_detail, uv, dFdx(c) * scale, dFdy(c) * scale)" if core
-                    else "texture2D(u_detail, uv)")
+            grad = (
+                "textureGrad(u_detail, uv, dFdx(c) * scale, dFdy(c) * scale)"
+                if core
+                else "texture2D(u_detail, uv)"
+            )
             fragment = _PBR_FRAGMENT.format(
-                vary_in="in" if core else "varying", out_decl="out vec4 fragColor;" if core else "",
-                texture="texture" if core else "texture2D", out="fragColor" if core else "gl_FragColor",
-                grad=grad, inner=DETAIL_INNER, cell=DETAIL_CELL, fade_from=f"{DETAIL_FADE_FROM:.1f}")
+                vary_in="in" if core else "varying",
+                out_decl="out vec4 fragColor;" if core else "",
+                texture="texture" if core else "texture2D",
+                out="fragColor" if core else "gl_FragColor",
+                grad=grad,
+                inner=DETAIL_INNER,
+                cell=DETAIL_CELL,
+                fade_from=f"{DETAIL_FADE_FROM:.1f}",
+            )
         elif core:
             vertex = _VERTEX.format(attr="in", vary_out="out")
             fragment = _FRAGMENT_CORE
@@ -433,16 +478,32 @@ class GLTexturedMeshItem(GLGraphicsItem):
             if self.shading:
                 modelview = self.modelViewMatrix()
                 normal = np.array(modelview.normalMatrix().data(), dtype=np.float32)
-                GL.glUniformMatrix4fv(GL.glGetUniformLocation(program, "u_modelview"), 1, False,
-                                      np.array(modelview.data(), dtype=np.float32))
-                GL.glUniformMatrix3fv(GL.glGetUniformLocation(program, "u_normal"), 1, False, normal)
-                GL.glUniform3fv(GL.glGetUniformLocation(program, "u_up"), 1, self._eye_direction((0.0, 0.0, 1.0)))
-                GL.glUniform3fv(GL.glGetUniformLocation(program, "u_sun"), 1, self._eye_direction(SUN_DIRECTION))
-                GL.glUniform1f(GL.glGetUniformLocation(program, "u_strength"), SHADING_GAIN * self.strength)
+                GL.glUniformMatrix4fv(
+                    GL.glGetUniformLocation(program, "u_modelview"),
+                    1,
+                    False,
+                    np.array(modelview.data(), dtype=np.float32),
+                )
+                GL.glUniformMatrix3fv(
+                    GL.glGetUniformLocation(program, "u_normal"), 1, False, normal
+                )
+                GL.glUniform3fv(
+                    GL.glGetUniformLocation(program, "u_up"),
+                    1,
+                    self._eye_direction((0.0, 0.0, 1.0)),
+                )
+                GL.glUniform3fv(
+                    GL.glGetUniformLocation(program, "u_sun"), 1, self._eye_direction(SUN_DIRECTION)
+                )
+                GL.glUniform1f(
+                    GL.glGetUniformLocation(program, "u_strength"), SHADING_GAIN * self.strength
+                )
                 GL.glUniform1i(GL.glGetUniformLocation(program, "u_texture"), 0)
                 GL.glUniform1i(GL.glGetUniformLocation(program, "u_detail"), 1)
-                GL.glUniform1f(GL.glGetUniformLocation(program, "u_cells"),
-                               float(self._detail_cells) if detail else 0.0)
+                GL.glUniform1f(
+                    GL.glGetUniformLocation(program, "u_cells"),
+                    float(self._detail_cells) if detail else 0.0,
+                )
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, self._vertices.shape[0])
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         if detail:

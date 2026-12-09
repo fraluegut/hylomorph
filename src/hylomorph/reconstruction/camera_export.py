@@ -80,7 +80,9 @@ class CameraShot:
         return math.degrees(2 * math.atan(self.height / (2 * self.focal_px)))
 
 
-def shots_from_model(model_dir: Path, image_dir: Path | None, transform: np.ndarray | None = None) -> list[CameraShot]:
+def shots_from_model(
+    model_dir: Path, image_dir: Path | None, transform: np.ndarray | None = None
+) -> list[CameraShot]:
     """Cameras of a COLMAP model, sorted by photo name, in the programs'
     convention; `transform` (4x4, similarity) maps the model's frame to the
     exported one."""
@@ -100,12 +102,28 @@ def shots_from_model(model_dir: Path, image_dir: Path | None, transform: np.ndar
         m[:3, :3] /= scale  # keep the rotation orthonormal; the scale moves only the position
         params = list(cam.params)
         model = cam.model.name if hasattr(cam.model, "name") else str(cam.model)
-        if model in ("SIMPLE_PINHOLE", "SIMPLE_RADIAL", "RADIAL", "SIMPLE_RADIAL_FISHEYE", "RADIAL_FISHEYE"):
+        if model in (
+            "SIMPLE_PINHOLE",
+            "SIMPLE_RADIAL",
+            "RADIAL",
+            "SIMPLE_RADIAL_FISHEYE",
+            "RADIAL_FISHEYE",
+        ):
             f, cx, cy = params[0], params[1], params[2]
         else:
             f, cx, cy = (params[0] + params[1]) / 2, params[2], params[3]
-        shots.append(CameraShot(img.name, m, int(cam.width), int(cam.height), float(f), float(cx), float(cy),
-                                Path(image_dir) / img.name if image_dir else None))
+        shots.append(
+            CameraShot(
+                img.name,
+                m,
+                int(cam.width),
+                int(cam.height),
+                float(f),
+                float(cx),
+                float(cy),
+                Path(image_dir) / img.name if image_dir else None,
+            )
+        )
     return shots
 
 
@@ -120,56 +138,102 @@ def _safe(name: str) -> str:
     return out if out and not out[0].isdigit() else f"cam_{out}"
 
 
-def write_usd(shots: list[CameraShot], path: Path, points: np.ndarray | None = None,
-              metres_per_unit: float | None = None) -> Path:
-    lines = ["#usda 1.0", "(", '    defaultPrim = "Scene"', "    upAxis = \"Z\"",
-             f"    metersPerUnit = {metres_per_unit or 1.0:.9g}", "    startTimeCode = 1",
-             f"    endTimeCode = {max(len(shots), 1)}", "    timeCodesPerSecond = 24", ")", "",
-             'def Xform "Scene"', "{", '    def Xform "Cameras"', "    {"]
+def write_usd(
+    shots: list[CameraShot],
+    path: Path,
+    points: np.ndarray | None = None,
+    metres_per_unit: float | None = None,
+) -> Path:
+    lines = [
+        "#usda 1.0",
+        "(",
+        '    defaultPrim = "Scene"',
+        '    upAxis = "Z"',
+        f"    metersPerUnit = {metres_per_unit or 1.0:.9g}",
+        "    startTimeCode = 1",
+        f"    endTimeCode = {max(len(shots), 1)}",
+        "    timeCodesPerSecond = 24",
+        ")",
+        "",
+        'def Xform "Scene"',
+        "{",
+        '    def Xform "Cameras"',
+        "    {",
+    ]
     used: set[str] = set()
 
     def camera_body(shot: CameraShot, indent: str) -> list[str]:
         sx, sy = shot.shift
-        return [f"{indent}float focalLength = {shot.focal_mm:.6g}",
-                f"{indent}float horizontalAperture = {FILM_WIDTH_MM:.6g}",
-                f"{indent}float verticalAperture = {shot.film_height_mm:.6g}",
-                f"{indent}float horizontalApertureOffset = {sx * FILM_WIDTH_MM:.6g}",
-                f"{indent}float verticalApertureOffset = {sy * FILM_WIDTH_MM:.6g}",
-                f'{indent}token projection = "perspective"']
+        return [
+            f"{indent}float focalLength = {shot.focal_mm:.6g}",
+            f"{indent}float horizontalAperture = {FILM_WIDTH_MM:.6g}",
+            f"{indent}float verticalAperture = {shot.film_height_mm:.6g}",
+            f"{indent}float horizontalApertureOffset = {sx * FILM_WIDTH_MM:.6g}",
+            f"{indent}float verticalApertureOffset = {sy * FILM_WIDTH_MM:.6g}",
+            f'{indent}token projection = "perspective"',
+        ]
 
     for shot in shots:
         name = _safe(shot.name)
         while name in used:
             name += "_"
         used.add(name)
-        lines += [f'        def Camera "{name}"', "        {",
-                  f'            custom string hylomorph:photo = "{shot.name}"',
-                  f"            matrix4d xformOp:transform = {_usd_matrix(shot.world_from_cam)}",
-                  '            uniform token[] xformOpOrder = ["xformOp:transform"]']
+        lines += [
+            f'        def Camera "{name}"',
+            "        {",
+            f'            custom string hylomorph:photo = "{shot.name}"',
+            f"            matrix4d xformOp:transform = {_usd_matrix(shot.world_from_cam)}",
+            '            uniform token[] xformOpOrder = ["xformOp:transform"]',
+        ]
         lines += camera_body(shot, "            ")
         lines += ["        }"]
     lines += ["    }"]
     if shots:
-        lines += ['    def Camera "AnimatedCamera"', "    {", "        matrix4d xformOp:transform.timeSamples = {"]
-        lines += [f"            {k + 1}: {_usd_matrix(s.world_from_cam)}," for k, s in enumerate(shots)]
-        lines += ["        }", '        uniform token[] xformOpOrder = ["xformOp:transform"]',
-                  "        float focalLength.timeSamples = {"]
+        lines += [
+            '    def Camera "AnimatedCamera"',
+            "    {",
+            "        matrix4d xformOp:transform.timeSamples = {",
+        ]
+        lines += [
+            f"            {k + 1}: {_usd_matrix(s.world_from_cam)}," for k, s in enumerate(shots)
+        ]
+        lines += [
+            "        }",
+            '        uniform token[] xformOpOrder = ["xformOp:transform"]',
+            "        float focalLength.timeSamples = {",
+        ]
         lines += [f"            {k + 1}: {s.focal_mm:.6g}," for k, s in enumerate(shots)]
         lines += ["        }"] + camera_body(shots[0], "        ")[1:] + ["    }"]
     if points is not None and len(points):
         pts = ", ".join(f"({x:.6g}, {y:.6g}, {z:.6g})" for x, y, z in np.asarray(points)[:200_000])
-        lines += ['    def Points "TiePoints"', "    {", f"        point3f[] points = [{pts}]",
-                  "        float[] widths = [0.01]", '        uniform token widths:interpolation = "constant"', "    }"]
+        lines += [
+            '    def Points "TiePoints"',
+            "    {",
+            f"        point3f[] points = [{pts}]",
+            "        float[] widths = [0.01]",
+            '        uniform token widths:interpolation = "constant"',
+            "    }",
+        ]
     lines += ["}", ""]
     path.write_text("\n".join(lines))
     return path
 
 
 def write_blender(shots: list[CameraShot], path: Path) -> Path:
-    data = [{"name": s.name, "matrix": s.world_from_cam.tolist(), "lens": s.focal_mm, "sensor": FILM_WIDTH_MM,
-             "shift": s.shift, "width": s.width, "height": s.height,
-             "image": str(s.image_path) if s.image_path else None} for s in shots]
-    script = f'''# Hylomorph cameras for Blender: run from the Scripting tab (Run Script).
+    data = [
+        {
+            "name": s.name,
+            "matrix": s.world_from_cam.tolist(),
+            "lens": s.focal_mm,
+            "sensor": FILM_WIDTH_MM,
+            "shift": s.shift,
+            "width": s.width,
+            "height": s.height,
+            "image": str(s.image_path) if s.image_path else None,
+        }
+        for s in shots
+    ]
+    script = f"""# Hylomorph cameras for Blender: run from the Scripting tab (Run Script).
 # Creates one camera per photo in the collection "Hylomorph cameras" and an
 # animated camera stepping through them (frame 1 = first photo).
 import bpy
@@ -217,7 +281,7 @@ if SHOTS:
     scene.camera = animated
     scene.frame_start, scene.frame_end = 1, len(SHOTS)
     scene.render.resolution_x, scene.render.resolution_y = SHOTS[0]["width"], SHOTS[0]["height"]
-'''
+"""
     path.write_text(script)
     return path
 
@@ -240,7 +304,9 @@ def write_nuke(shots: list[CameraShot], folder: Path) -> list[Path]:
     for k, s in enumerate(shots, start=1):
         m = s.world_from_cam
         rx, ry, rz = _euler_zxy(m[:3, :3])
-        lines.append(f"{k} {m[0, 3]:.9g} {m[1, 3]:.9g} {m[2, 3]:.9g} {rx:.9g} {ry:.9g} {rz:.9g} {s.vertical_fov:.9g}")
+        lines.append(
+            f"{k} {m[0, 3]:.9g} {m[1, 3]:.9g} {m[2, 3]:.9g} {rx:.9g} {ry:.9g} {rz:.9g} {s.vertical_fov:.9g}"
+        )
     chan.write_text("\n".join(lines) + "\n")
     info = folder / "camera_nuke.txt"
     if shots:
@@ -251,7 +317,9 @@ def write_nuke(shots: list[CameraShot], folder: Path) -> list[Path]:
             f"focal length from the chan file's field of view ({s.focal_mm:.3f} mm on the first frame),\n"
             f"window translate {2 * s.shift[0]:.6f} {2 * s.shift[1]:.6f}.\n"
             f"Format: {s.width}x{s.height}. Frames 1-{len(shots)}, in photo name order:\n"
-            + "\n".join(f"{k}: {sh.name}" for k, sh in enumerate(shots, start=1)) + "\n")
+            + "\n".join(f"{k}: {sh.name}" for k, sh in enumerate(shots, start=1))
+            + "\n"
+        )
     return [chan, info]
 
 
@@ -282,7 +350,11 @@ def export_cameras(
     written: list[Path] = []
     if "USD" in s.formats:
         rec = pycolmap.Reconstruction(model)
-        pts = np.array([p.xyz for p in rec.points3D.values()]) if rec.num_points3D() else np.zeros((0, 3))
+        pts = (
+            np.array([p.xyz for p in rec.points3D.values()])
+            if rec.num_points3D()
+            else np.zeros((0, 3))
+        )
         if transform is not None and len(pts):
             pts = pts @ transform[:3, :3].T + transform[:3, 3]
         written.append(write_usd(shots, folder / "cameras.usda", pts, s.metres_per_unit))

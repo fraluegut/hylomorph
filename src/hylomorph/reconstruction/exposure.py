@@ -53,7 +53,9 @@ def photo_gains(
         with Image.open(path) as im:
             small = im.convert("RGB")
             scale = min(1.0, SAMPLE_SIZE / max(small.size))
-            small = small.resize((max(1, int(small.width * scale)), max(1, int(small.height * scale))))
+            small = small.resize(
+                (max(1, int(small.width * scale)), max(1, int(small.height * scale)))
+            )
             arr = to_linear(np.asarray(small, dtype=np.float32) / 255.0)
         sx, sy = arr.shape[1] / image.camera.width, arr.shape[0] / image.camera.height
         values = {}
@@ -79,7 +81,12 @@ def gains_from_samples(samples: dict[int, dict[int, np.ndarray]]) -> dict[int, n
             counts[pid] = counts.get(pid, 0) + 1
     gains = {}
     for photo, values in samples.items():
-        logs = [np.log(np.maximum(v, 1e-4)) - sums[pid] / counts[pid]
-                for pid, v in values.items() if counts[pid] >= MIN_TRACK]
-        gains[photo] = np.exp(np.median(np.array(logs), axis=0)) if len(logs) >= MIN_POINTS else np.ones(3)
+        logs = [
+            np.log(np.maximum(v, 1e-4)) - sums[pid] / counts[pid]
+            for pid, v in values.items()
+            if counts[pid] >= MIN_TRACK
+        ]
+        gains[photo] = (
+            np.exp(np.median(np.array(logs), axis=0)) if len(logs) >= MIN_POINTS else np.ones(3)
+        )
     return gains

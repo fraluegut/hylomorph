@@ -25,8 +25,11 @@ class PhotoStats:
     distance: float  # median distance to its points (same units)
 
 
-def photo_stats(model_dir: str | Path, original_widths: dict[str, int] | None = None,
-                metres_per_unit: float | None = None) -> dict[str, PhotoStats]:
+def photo_stats(
+    model_dir: str | Path,
+    original_widths: dict[str, int] | None = None,
+    metres_per_unit: float | None = None,
+) -> dict[str, PhotoStats]:
     """Image name (as COLMAP has it) -> PhotoStats. `original_widths`:
     name -> the original photo's width, when the alignment ran on reduced
     copies."""
@@ -39,7 +42,11 @@ def photo_stats(model_dir: str | Path, original_widths: dict[str, int] | None = 
     for image in rec.images.values():
         if not image.has_pose:
             continue
-        observed = [(p.xy, xyz[p.point3D_id]) for p in image.points2D if p.has_point3D() and p.point3D_id in xyz]
+        observed = [
+            (p.xy, xyz[p.point3D_id])
+            for p in image.points2D
+            if p.has_point3D() and p.point3D_id in xyz
+        ]
         if not observed:
             out[image.name] = PhotoStats(0, 0.0, 0.0, 0.0, 0.0)
             continue
@@ -57,5 +64,7 @@ def photo_stats(model_dir: str | Path, original_widths: dict[str, int] | None = 
         camera = image.camera
         width = (original_widths or {}).get(image.name) or camera.width
         pixel = depth / (camera.mean_focal_length() * width / camera.width) * scale
-        out[image.name] = PhotoStats(len(observed), error, float(tracks.mean()), pixel, depth * scale)
+        out[image.name] = PhotoStats(
+            len(observed), error, float(tracks.mean()), pixel, depth * scale
+        )
     return out

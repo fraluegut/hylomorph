@@ -36,8 +36,11 @@ class SplatItem(GLImageItem):
     space)."""
 
     def __init__(self, renderer, cloud_to_item: np.ndarray, background=(0.08, 0.09, 0.11)) -> None:
-        super().__init__(np.zeros((2, 2, 4), np.uint8), smooth=True,
-                         glOptions={GL.GL_DEPTH_TEST: False, GL.GL_BLEND: False, GL.GL_CULL_FACE: False})
+        super().__init__(
+            np.zeros((2, 2, 4), np.uint8),
+            smooth=True,
+            glOptions={GL.GL_DEPTH_TEST: False, GL.GL_BLEND: False, GL.GL_CULL_FACE: False},
+        )
         self.renderer = renderer
         self.cloud_to_item = np.asarray(cloud_to_item, dtype=np.float64)
         self.background = background
@@ -95,7 +98,9 @@ class SplatItem(GLImageItem):
         if key != self._key:
             moving = self._key is not None and key[:2] == self._key[:2]
             started = time.perf_counter()
-            rgb = self.renderer.render(viewmat, fx, fx, width / 2, height / 2, width, height, self.background)
+            rgb = self.renderer.render(
+                viewmat, fx, fx, width / 2, height / 2, width, height, self.background
+            )
             self.last_ms = (time.perf_counter() - started) * 1000
             rgba = np.empty((height, width, 4), np.uint8)
             rgba[..., :3] = rgb

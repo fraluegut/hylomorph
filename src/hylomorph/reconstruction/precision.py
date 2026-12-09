@@ -88,22 +88,39 @@ class PrecisionMap:
 
     def save(self, path: Path) -> None:
         np.savez_compressed(
-            path, views=self.views, gsd=self.gsd, gsd_best=self.gsd_best, angle=self.angle, noise=self.noise,
-            precision=self.precision, sigma_px=self.sigma_px, cloud_path=self.cloud_path,
+            path,
+            views=self.views,
+            gsd=self.gsd,
+            gsd_best=self.gsd_best,
+            angle=self.angle,
+            noise=self.noise,
+            precision=self.precision,
+            sigma_px=self.sigma_px,
+            cloud_path=self.cloud_path,
         )
 
     @classmethod
     def load(cls, path: Path) -> PrecisionMap:
         d = np.load(path)
-        return cls(d["views"], d["gsd"], d["gsd_best"], d["angle"], d["noise"], d["precision"],
-                   float(d["sigma_px"]), str(d["cloud_path"]))
+        return cls(
+            d["views"],
+            d["gsd"],
+            d["gsd_best"],
+            d["angle"],
+            d["noise"],
+            d["precision"],
+            float(d["sigma_px"]),
+            str(d["cloud_path"]),
+        )
 
 
 def estimate_seconds(points: int, images: int) -> float:
     return 3.0 + images * PER_IMAGE_S * min(1.0, points / 250_000 + 0.2) + points * 6e-6
 
 
-def triangulation_sigma(gsd: np.ndarray, angle_deg: np.ndarray, views: np.ndarray, sigma_px: float) -> np.ndarray:
+def triangulation_sigma(
+    gsd: np.ndarray, angle_deg: np.ndarray, views: np.ndarray, sigma_px: float
+) -> np.ndarray:
     """1σ position error from pixel size, ray spread and view count."""
     gsd = np.asarray(gsd, dtype=np.float64)
     half = np.radians(np.maximum(np.asarray(angle_deg, dtype=np.float64), MIN_ANGLE_DEG)) / 2
@@ -190,7 +207,12 @@ def analyse(
         if len(front) == 0:
             continue
         px = np.asarray(camera.img_from_cam(cam[front]), dtype=np.float64)
-        inside = (px[:, 0] >= 0) & (px[:, 0] < camera.width) & (px[:, 1] >= 0) & (px[:, 1] < camera.height)
+        inside = (
+            (px[:, 0] >= 0)
+            & (px[:, 0] < camera.width)
+            & (px[:, 1] >= 0)
+            & (px[:, 1] < camera.height)
+        )
         idx, px, depth = front[inside], px[inside], cam[front[inside], 2]
         if len(idx) == 0:
             continue
@@ -208,7 +230,11 @@ def analyse(
         if normals is not None:
             visible &= np.abs((ray * normals[idx]).sum(axis=1)) > MIN_FACING
         idx, ray, depth = idx[visible], ray[visible], depth[visible]
-        coarser = max(camera.width, camera.height) / matching_size if matching_size and matching_size > 0 else 1.0
+        coarser = (
+            max(camera.width, camera.height) / matching_size
+            if matching_size and matching_size > 0
+            else 1.0
+        )
         gsd = depth / camera.mean_focal_length() * max(coarser, 1.0)
         views[idx] += 1
         inv_gsd_sum[idx] += 1.0 / gsd
@@ -247,13 +273,23 @@ def analyse(
 # ------------------------------------------------------------------ display
 
 #: Good (green) → fair (yellow) → poor (red).
-_STOPS = np.array([[0.15, 0.70, 0.35], [0.55, 0.82, 0.30], [0.98, 0.85, 0.25], [0.97, 0.50, 0.20], [0.86, 0.18, 0.20]])
+_STOPS = np.array(
+    [
+        [0.15, 0.70, 0.35],
+        [0.55, 0.82, 0.30],
+        [0.98, 0.85, 0.25],
+        [0.97, 0.50, 0.20],
+        [0.86, 0.18, 0.20],
+    ]
+)
 UNSEEN_COLOR = (0.35, 0.35, 0.40)
 
 
 def colormap(t: np.ndarray) -> np.ndarray:
     """t in [0, 1] (0 = good) → RGB."""
-    t = np.clip(np.nan_to_num(np.asarray(t, dtype=np.float64), nan=1.0), 0.0, 1.0) * (len(_STOPS) - 1)
+    t = np.clip(np.nan_to_num(np.asarray(t, dtype=np.float64), nan=1.0), 0.0, 1.0) * (
+        len(_STOPS) - 1
+    )
     i = np.minimum(t.astype(np.int64), len(_STOPS) - 2)
     f = (t - i)[:, None]
     return _STOPS[i] * (1 - f) + _STOPS[i + 1] * f
@@ -276,7 +312,9 @@ def scale_for(measure: str, values: np.ndarray) -> tuple[float, float, bool]:
     return float(lo), float(hi), True
 
 
-def normalised(measure: str, values: np.ndarray, scale: tuple[float, float, bool] | None = None) -> np.ndarray:
+def normalised(
+    measure: str, values: np.ndarray, scale: tuple[float, float, bool] | None = None
+) -> np.ndarray:
     good, bad, log = scale or scale_for(measure, values)
     v = np.asarray(values, dtype=np.float64)
     if log:
@@ -287,8 +325,12 @@ def normalised(measure: str, values: np.ndarray, scale: tuple[float, float, bool
     return np.where(np.isfinite(v), t, 1.0)
 
 
-def colors(measure: str, values: np.ndarray, scale: tuple[float, float, bool] | None = None,
-           unseen: np.ndarray | None = None) -> np.ndarray:
+def colors(
+    measure: str,
+    values: np.ndarray,
+    scale: tuple[float, float, bool] | None = None,
+    unseen: np.ndarray | None = None,
+) -> np.ndarray:
     """(n, 4) float RGBA."""
     rgb = colormap(normalised(measure, values, scale))
     if unseen is not None:
@@ -296,17 +338,27 @@ def colors(measure: str, values: np.ndarray, scale: tuple[float, float, bool] | 
     return np.concatenate([rgb, np.ones((len(rgb), 1))], axis=1).astype(np.float32)
 
 
-def bands(measure: str, values: np.ndarray, metres_per_unit: float | None) -> list[tuple[str, float, tuple]]:
+def bands(
+    measure: str, values: np.ndarray, metres_per_unit: float | None
+) -> list[tuple[str, float, tuple]]:
     """Shares of the points in a few quality bands: (label, share, colour)."""
     v = np.asarray(values, dtype=np.float64)
     n = max(len(v), 1)
     out: list[tuple[str, float, tuple]] = []
     if measure == "views":
-        edges = [(0, 1, "not seen"), (1, 2, "1 photo"), (2, 3, "2 photos"), (3, 6, "3–5 photos"),
-                 (6, 12, "6–11 photos"), (12, np.inf, "12+ photos")]
+        edges = [
+            (0, 1, "not seen"),
+            (1, 2, "1 photo"),
+            (2, 3, "2 photos"),
+            (3, 6, "3–5 photos"),
+            (6, 12, "6–11 photos"),
+            (12, np.inf, "12+ photos"),
+        ]
         for lo, hi, label in edges:
             share = float(((v >= lo) & (v < hi)).sum()) / n
-            colour = UNSEEN_COLOR if hi <= 1 else tuple(colormap(normalised("views", np.array([lo])))[0])
+            colour = (
+                UNSEEN_COLOR if hi <= 1 else tuple(colormap(normalised("views", np.array([lo])))[0])
+            )
             out.append((label, share, colour))
         return out
     if measure == "angle":
@@ -314,7 +366,13 @@ def bands(measure: str, values: np.ndarray, metres_per_unit: float | None) -> li
         for lo, hi in edges:
             share = float(((v >= lo) & (v < hi)).sum()) / n
             label = f"{lo}°–{hi}°" if hi <= 180 else f"over {lo}°"
-            out.append((label, share, tuple(colormap(normalised("angle", np.array([(lo + min(hi, 60)) / 2])))[0])))
+            out.append(
+                (
+                    label,
+                    share,
+                    tuple(colormap(normalised("angle", np.array([(lo + min(hi, 60)) / 2])))[0]),
+                )
+            )
         return out
     # lengths: nice edges in mm when the scale is known, else relative
     finite = v[np.isfinite(v)]
@@ -328,14 +386,21 @@ def bands(measure: str, values: np.ndarray, metres_per_unit: float | None) -> li
                 continue
             label = _mm(lo) + "–" + _mm(hi) if np.isfinite(hi) else "over " + _mm(lo)
             mid = (lo + (hi if np.isfinite(hi) else lo * 2)) / 2 / (metres_per_unit * 1000)
-            out.append((label, share, tuple(colormap(normalised(measure, np.array([mid]), scale))[0])))
+            out.append(
+                (label, share, tuple(colormap(normalised(measure, np.array([mid]), scale))[0]))
+            )
     else:
         scale = scale_for(measure, v)
         qs = np.percentile(finite, [0, 25, 50, 75, 100]) if len(finite) else np.zeros(5)
         for lo, hi in pairwise(qs):
             mid = np.sqrt(max(lo, 1e-12) * max(hi, 1e-12))
-            out.append((f"{lo:.3g}–{hi:.3g} units", 0.25 * len(finite) / n,
-                        tuple(colormap(normalised(measure, np.array([mid]), scale))[0])))
+            out.append(
+                (
+                    f"{lo:.3g}–{hi:.3g} units",
+                    0.25 * len(finite) / n,
+                    tuple(colormap(normalised(measure, np.array([mid]), scale))[0]),
+                )
+            )
     missing = float((~np.isfinite(v)).sum()) / n
     if missing >= 0.0005:
         out.append(("unknown (under 2 photos)", missing, UNSEEN_COLOR))
@@ -346,7 +411,9 @@ def _mm(value: float) -> str:
     return f"{value / 10:g} cm" if value >= 10 else f"{value:g} mm"
 
 
-def vertex_values(map_: PrecisionMap, xyz: np.ndarray, vertices: np.ndarray, measure: str) -> np.ndarray:
+def vertex_values(
+    map_: PrecisionMap, xyz: np.ndarray, vertices: np.ndarray, measure: str
+) -> np.ndarray:
     """A measure on mesh vertices: median of the nearest cloud points, or
     for "model_distance" the distance to the nearest point."""
     from scipy.spatial import cKDTree

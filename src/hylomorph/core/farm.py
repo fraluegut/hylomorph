@@ -62,7 +62,9 @@ def command(project: Path, jobs_file: Path, results: Path, settings: FarmSetting
     return [*exe, "run", str(project), "--batch", str(jobs_file), "--json", str(results), "-q"]
 
 
-def prepare(project: Path, jobs: list[batch.BatchJob], settings: FarmSettings, folder: Path | None = None) -> FarmJob:
+def prepare(
+    project: Path, jobs: list[batch.BatchJob], settings: FarmSettings, folder: Path | None = None
+) -> FarmJob:
     """Write the batch and the farm's files; submit when the farm's
     command is available and `settings.submit` asks for it."""
     project = Path(project).resolve()
@@ -77,26 +79,41 @@ def prepare(project: Path, jobs: list[batch.BatchJob], settings: FarmSettings, f
     if settings.farm == "Deadline":
         job_info = folder / "job_info.job"
         plugin_info = folder / "plugin_info.job"
-        lines = ["Plugin=CommandLine", f"Name={settings.name}", f"Priority={settings.priority}",
-                 f"OutputDirectory0={project.parent}", "MachineLimit=1"]
+        lines = [
+            "Plugin=CommandLine",
+            f"Name={settings.name}",
+            f"Priority={settings.priority}",
+            f"OutputDirectory0={project.parent}",
+            "MachineLimit=1",
+        ]
         if settings.pool:
             lines.append(f"Pool={settings.pool}")
         job_info.write_text("\n".join(lines) + "\n")
-        plugin_info.write_text(f"Executable={cmd[0]}\nArguments={subprocess.list2cmdline(cmd[1:])}\n"
-                               "Shell=default\nShellExecute=False\nStartupDirectory=\n")
+        plugin_info.write_text(
+            f"Executable={cmd[0]}\nArguments={subprocess.list2cmdline(cmd[1:])}\n"
+            "Shell=default\nShellExecute=False\nStartupDirectory=\n"
+        )
         files += [job_info, plugin_info]
         tool = shutil.which("deadlinecommand")
         submit_cmd = [tool, str(job_info), str(plugin_info)] if tool else None
     elif settings.farm == "SLURM":
         script = folder / "submit.sbatch"
-        directives = [f"#SBATCH --job-name={settings.name}", f"#SBATCH --time={settings.hours}:00:00",
-                      f"#SBATCH --output={folder}/slurm-%j.log"]
+        directives = [
+            f"#SBATCH --job-name={settings.name}",
+            f"#SBATCH --time={settings.hours}:00:00",
+            f"#SBATCH --output={folder}/slurm-%j.log",
+        ]
         if settings.gpus:
             directives.append(f"#SBATCH --gres=gpu:{settings.gpus}")
         if settings.pool:
             directives.append(f"#SBATCH --partition={settings.pool}")
-        script.write_text("#!/bin/bash\n" + "\n".join(directives) + "\n\nexport QT_QPA_PLATFORM=offscreen\n"
-                          + shlex.join(cmd) + "\n")
+        script.write_text(
+            "#!/bin/bash\n"
+            + "\n".join(directives)
+            + "\n\nexport QT_QPA_PLATFORM=offscreen\n"
+            + shlex.join(cmd)
+            + "\n"
+        )
         script.chmod(0o755)
         files.append(script)
         tool = shutil.which("sbatch")
@@ -106,7 +123,9 @@ def prepare(project: Path, jobs: list[batch.BatchJob], settings: FarmSettings, f
         sh.write_text("#!/bin/sh\nexport QT_QPA_PLATFORM=offscreen\n" + shlex.join(cmd) + "\n")
         sh.chmod(0o755)
         bat = folder / "run.bat"
-        bat.write_text("@echo off\r\nset QT_QPA_PLATFORM=offscreen\r\n" + subprocess.list2cmdline(cmd) + "\r\n")
+        bat.write_text(
+            "@echo off\r\nset QT_QPA_PLATFORM=offscreen\r\n" + subprocess.list2cmdline(cmd) + "\r\n"
+        )
         files += [sh, bat]
     submitted, output = False, ""
     if settings.submit and submit_cmd is not None:
@@ -114,6 +133,8 @@ def prepare(project: Path, jobs: list[batch.BatchJob], settings: FarmSettings, f
         submitted = done.returncode == 0
         output = (done.stdout + done.stderr).strip()
     elif settings.submit and settings.farm != "Shell script":
-        output = f"{'deadlinecommand' if settings.farm == 'Deadline' else 'sbatch'} is not on this machine's PATH: " \
-                 "submit the files from a machine that has it."
+        output = (
+            f"{'deadlinecommand' if settings.farm == 'Deadline' else 'sbatch'} is not on this machine's PATH: "
+            "submit the files from a machine that has it."
+        )
     return FarmJob(folder, files, cmd, submitted, output)

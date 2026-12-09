@@ -71,14 +71,23 @@ def find_corners(path: Path, board: tuple[int, int]) -> tuple[np.ndarray | None,
     h, w = grey.shape
     # find on a reduced copy (fast), refine on the full photo
     scale = min(1.0, 1600 / max(w, h))
-    small = cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else grey
+    small = (
+        cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        if scale < 1
+        else grey
+    )
     flags = cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE
     found, corners = cv2.findChessboardCorners(small, board, flags=flags)
     if not found:
         return None, (w, h)
     corners = corners.reshape(-1, 2) / scale
-    refined = cv2.cornerSubPix(grey, corners.reshape(-1, 1, 2).astype(np.float32), (11, 11), (-1, -1),
-                               (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.01))
+    refined = cv2.cornerSubPix(
+        grey,
+        corners.reshape(-1, 1, 2).astype(np.float32),
+        (11, 11),
+        (-1, -1),
+        (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.01),
+    )
     return refined.reshape(-1, 2), (w, h)
 
 
@@ -113,17 +122,33 @@ def calibrate(
             image_points.append(corners.astype(np.float32))
         say(f"Looking for the board: {k}/{len(photos)} photos, found in {len(image_points)}…")
     if len(image_points) < 3:
-        raise ValueError(f"The {cols}×{rows} board was found in {len(image_points)} photo(s); at least 3 are "
-                         "needed (more, from varied angles, is better). Check the number of inner corners.")
+        raise ValueError(
+            f"The {cols}×{rows} board was found in {len(image_points)} photo(s); at least 3 are "
+            "needed (more, from varied angles, is better). Check the number of inner corners."
+        )
     say(f"Fitting the lens to {len(image_points)} photos…")
     flags = cv2.CALIB_FIX_K3
-    rms, k, dist, _r, _t = cv2.calibrateCamera(object_points, image_points, size, None, None, flags=flags)
+    rms, k, dist, _r, _t = cv2.calibrateCamera(
+        object_points, image_points, size, None, None, flags=flags
+    )
     d = dist.reshape(-1)
-    params = [float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2]),
-              float(d[0]), float(d[1]), float(d[2]), float(d[3])]
-    say(f"Done: focal {params[0]:.1f} px, distortion k1 {params[4]:.4f}, k2 {params[5]:.4f}, "
-        f"reprojection error {rms:.2f} px.")
-    return LensCalibration(size[0], size[1], params, float(rms), len(image_points), camera[0], camera[1])
+    params = [
+        float(k[0, 0]),
+        float(k[1, 1]),
+        float(k[0, 2]),
+        float(k[1, 2]),
+        float(d[0]),
+        float(d[1]),
+        float(d[2]),
+        float(d[3]),
+    ]
+    say(
+        f"Done: focal {params[0]:.1f} px, distortion k1 {params[4]:.4f}, k2 {params[5]:.4f}, "
+        f"reprojection error {rms:.2f} px."
+    )
+    return LensCalibration(
+        size[0], size[1], params, float(rms), len(image_points), camera[0], camera[1]
+    )
 
 
 def render_board(board: tuple[int, int], square_px: int = 60) -> np.ndarray:

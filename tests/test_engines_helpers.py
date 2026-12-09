@@ -10,7 +10,9 @@ from hylomorph.engines.colmap.sfm import SparsePointCloud, staged_names
 
 
 def test_windows_paths_translate_to_wsl() -> None:
-    assert windows_to_wsl("C:\\Users\\Ana\\Imágenes\\a b.JPG") == Path("/mnt/c/Users/Ana/Imágenes/a b.JPG")
+    assert windows_to_wsl("C:\\Users\\Ana\\Imágenes\\a b.JPG") == Path(
+        "/mnt/c/Users/Ana/Imágenes/a b.JPG"
+    )
     assert windows_to_wsl('"D:\\fotos\\x.jpg"') == Path("/mnt/d/fotos/x.jpg")
     assert windows_to_wsl("\\\\wsl.localhost\\Ubuntu\\home\\ana") == Path("/home/ana")
     assert windows_to_wsl("/home/ana/x.jpg") == Path("/home/ana/x.jpg")
@@ -28,8 +30,19 @@ def test_point_cloud_subset_and_len() -> None:
 
 
 def test_read_binary_ply(tmp_path: Path) -> None:
-    dtype = np.dtype([("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("nx", "<f4"), ("ny", "<f4"), ("nz", "<f4"),
-                      ("red", "u1"), ("green", "u1"), ("blue", "u1")])
+    dtype = np.dtype(
+        [
+            ("x", "<f4"),
+            ("y", "<f4"),
+            ("z", "<f4"),
+            ("nx", "<f4"),
+            ("ny", "<f4"),
+            ("nz", "<f4"),
+            ("red", "u1"),
+            ("green", "u1"),
+            ("blue", "u1"),
+        ]
+    )
     data = np.zeros(2, dtype=dtype)
     data["x"], data["nz"], data["red"] = [1.5, -2.0], [1.0, -1.0], [255, 7]
     header = (
@@ -60,12 +73,21 @@ def test_native_log_lines_become_progress() -> None:
     from hylomorph.engines.native_log import _ProgressTranslator, format_native_line
 
     line = "I20261203 11:22:18.681730 140622514083520 patch_match.cc:210] Processing view 3 / 148 for DJI_0066.JPG"
-    assert format_native_line(line) == "11:22:18  COLMAP   patch_match.cc: Processing view 3 / 148 for DJI_0066.JPG"
+    assert (
+        format_native_line(line)
+        == "11:22:18  COLMAP   patch_match.cc: Processing view 3 / 148 for DJI_0066.JPG"
+    )
     assert "WARNING" in format_native_line("W20261203 11:22:18.1 1 x.cc:1] careful")
     translate = _ProgressTranslator()
     assert translate("Processed file [10/154]").startswith("Extracting features: 10/154 photos")
-    assert translate("Registering image #5 (num_reg_frames=12)").startswith("Structure-from-Motion: 12/154 photos")
+    assert translate("Registering image #5 (num_reg_frames=12)").startswith(
+        "Structure-from-Motion: 12/154 photos"
+    )
     assert translate("Processing block [2/3, 1/3]").startswith("Matching (exhaustive): 4/9 blocks")
-    assert translate("Processing view 3 / 148 for x.JPG").startswith("Patch-match stereo: 3/148 photos")
-    assert translate("Fusing image [7/148] with index 6").startswith("Fusing depth maps: 7/148 photos")
+    assert translate("Processing view 3 / 148 for x.JPG").startswith(
+        "Patch-match stereo: 3/148 photos"
+    )
+    assert translate("Fusing image [7/148] with index 6").startswith(
+        "Fusing depth maps: 7/148 photos"
+    )
     assert translate("Reading workspace...") is None

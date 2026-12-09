@@ -100,27 +100,37 @@ class _Sam:
             self.embeddings = self.model.get_image_embeddings(inputs["pixel_values"])
         self.size = tile.shape[:2]
 
-    def masks(self, points: np.ndarray, pred_iou: float = PRED_IOU,
-              stability: float = STABILITY) -> list[list[tuple[np.ndarray, float]]]:
+    def masks(
+        self, points: np.ndarray, pred_iou: float = PRED_IOU, stability: float = STABILITY
+    ) -> list[list[tuple[np.ndarray, float]]]:
         """Per point (x, y) of the tile: those of SAM's three masks (tile-sized
         bool) confident and stable enough, with their scores, best first."""
         torch = self.torch
         out: list = []
         h, w = self.size
         for k in range(0, len(points), PROMPT_BATCH):
-            pts = points[k:k + PROMPT_BATCH]
-            inputs = self.processor(input_points=[[[[float(x), float(y)]] for x, y in pts]],
-                                    input_labels=[[[1] for _ in pts]], original_sizes=[[h, w]],
-                                    return_tensors="pt").to(self.device)
+            pts = points[k : k + PROMPT_BATCH]
+            inputs = self.processor(
+                input_points=[[[[float(x), float(y)]] for x, y in pts]],
+                input_labels=[[[1] for _ in pts]],
+                original_sizes=[[h, w]],
+                return_tensors="pt",
+            ).to(self.device)
             with torch.no_grad():
-                res = self.model(image_embeddings=self.embeddings, input_points=inputs["input_points"],
-                                 input_labels=inputs["input_labels"], multimask_output=True)
+                res = self.model(
+                    image_embeddings=self.embeddings,
+                    input_points=inputs["input_points"],
+                    input_labels=inputs["input_labels"],
+                    multimask_output=True,
+                )
                 logits = res.pred_masks[0]  # (n, 3, 256, 256)
                 iou = res.iou_scores[0]  # (n, 3)
                 hi, lo = (logits > 1).sum((-1, -2)).float(), (logits > -1).sum((-1, -2)).float()
                 good = ((iou >= pred_iou) & (hi / lo.clamp(min=1) >= stability)).cpu().numpy()
                 # SAM 2 sees the tile squashed to a square: back to its size
-                up = torch.nn.functional.interpolate(logits, size=(h, w), mode="bilinear", align_corners=False)
+                up = torch.nn.functional.interpolate(
+                    logits, size=(h, w), mode="bilinear", align_corners=False
+                )
                 up = (up > 0).cpu().numpy()
                 iou = iou.cpu().numpy()
             for i in range(len(pts)):
@@ -129,8 +139,9 @@ class _Sam:
         return out
 
 
-def _stone(mask: np.ndarray, x0: int, y0: int, scale: float, at_edge: tuple,
-           masonry: np.ndarray) -> tuple[np.ndarray, Box, float] | None:
+def _stone(
+    mask: np.ndarray, x0: int, y0: int, scale: float, at_edge: tuple, masonry: np.ndarray
+) -> tuple[np.ndarray, Box, float] | None:
     """(mask cut to its box, box in the view, solidity) when a tile's mask
     looks like a stone, else None."""
     import cv2
@@ -151,7 +162,7 @@ def _stone(mask: np.ndarray, x0: int, y0: int, scale: float, at_edge: tuple,
     if n > 2:  # its main piece
         m = lab == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     box = (int(c0 + x0), int(r0 + y0), int(c1 + x0), int(r1 + y0))
-    if (~masonry[box[1]:box[3], box[0]:box[2]][m]).mean() > OFF_MASONRY:
+    if (~masonry[box[1] : box[3], box[0] : box[2]][m]).mean() > OFF_MASONRY:
         return None
     contours, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     hull = cv2.contourArea(cv2.convexHull(max(contours, key=cv2.contourArea)))
@@ -161,9 +172,14 @@ def _stone(mask: np.ndarray, x0: int, y0: int, scale: float, at_edge: tuple,
     return m, box, solidity
 
 
-def find_stones(colour: np.ndarray, valid: np.ndarray, masonry: np.ndarray, scale: float,
-                progress: Callable[[str], None] | None = None,
-                cancel_token: CancelToken | None = None) -> list[tuple[np.ndarray, Box, float]]:
+def find_stones(
+    colour: np.ndarray,
+    valid: np.ndarray,
+    masonry: np.ndarray,
+    scale: float,
+    progress: Callable[[str], None] | None = None,
+    cancel_token: CancelToken | None = None,
+) -> list[tuple[np.ndarray, Box, float]]:
     """(mask cut to its box, box, score) of each stone of the masonry
     (a bool map of the view: where stones may be) of a rendered view of
     `scale` metres a pixel."""
@@ -174,13 +190,17 @@ def find_stones(colour: np.ndarray, valid: np.ndarray, masonry: np.ndarray, scal
     h, w = valid.shape
     masonry = masonry & valid
     image = np.where(valid[..., None], colour, 255).astype(np.uint8)
-    tiles = [t for t in _tiles(h, w, scale) if masonry[t[1]:t[1] + t[2], t[0]:t[0] + t[2]].mean() > 0.05]
+    tiles = [
+        t
+        for t in _tiles(h, w, scale)
+        if masonry[t[1] : t[1] + t[2], t[0] : t[0] + t[2]].mean() > 0.05
+    ]
     sam = _Sam()
     found: list[tuple[float, np.ndarray, Box]] = []
     for k, (x0, y0, side) in enumerate(tiles):
         check(cancel_token)
         say(f"Stones: tile {k + 1}/{len(tiles)}…")
-        sam.embed(image[y0:y0 + side, x0:x0 + side])
+        sam.embed(image[y0 : y0 + side, x0 : x0 + side])
         g = (np.arange(GRID) + 0.5) * side / GRID
         pts = np.array([(x, y) for y in g for x in g])
         inside = masonry[y0 + pts[:, 1].astype(int), x0 + pts[:, 0].astype(int)]
@@ -219,13 +239,17 @@ def find_stones(colour: np.ndarray, valid: np.ndarray, masonry: np.ndarray, scal
         nearest = np.abs(seeds[:, None, :] - centres[None]).max(-1).argmin(1) if len(seeds) else []
         for t, (x0, y0, side) in enumerate(near):
             check(cancel_token)
-            mine = [s for s, n in zip(seeds, nearest, strict=True) if n == t and owner[s[0], s[1]] == 0]
+            mine = [
+                s for s, n in zip(seeds, nearest, strict=True) if n == t and owner[s[0], s[1]] == 0
+            ]
             if not mine:
                 continue
-            sam.embed(image[y0:y0 + side, x0:x0 + side])
+            sam.embed(image[y0 : y0 + side, x0 : x0 + side])
             pts = np.array([(s[1] - x0, s[0] - y0) for s in mine], float)
             edge = (y0 > 0, y0 + side < h, x0 > 0, x0 + side < w)
-            for options, (sy, sx) in zip(sam.masks(pts, FILL_IOU, FILL_STABILITY), mine, strict=True):
+            for options, (sy, sx) in zip(
+                sam.masks(pts, FILL_IOU, FILL_STABILITY), mine, strict=True
+            ):
                 for m, score in options:
                     if owner[sy, sx] or not m[sy - y0, sx - x0]:
                         break

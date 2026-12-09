@@ -52,16 +52,38 @@ from hylomorph.reconstruction import enhance
 
 VARIANTS: dict[str, tuple[str, enhance.EnhanceSettings | None]] = {
     "A": ("Control (originals)", None),
-    "B": ("Denoise (SCUNet)", enhance.EnhanceSettings(illumination=False, denoise="SCUNet (real noise)")),
-    "C": ("Deblur (Restormer motion)", enhance.EnhanceSettings(illumination=False, deblur="Restormer (motion blur)",
-                                                               allow_risky=True)),
-    "D": ("Super-resolution ×2", enhance.EnhanceSettings(illumination=False, super_resolution="Real-ESRGAN ×2",
-                                                         allow_risky=True)),
-    "E": ("Super-resolution ×4", enhance.EnhanceSettings(illumination=False, super_resolution="Real-ESRGAN ×4",
-                                                         allow_risky=True)),
+    "B": (
+        "Denoise (SCUNet)",
+        enhance.EnhanceSettings(illumination=False, denoise="SCUNet (real noise)"),
+    ),
+    "C": (
+        "Deblur (Restormer motion)",
+        enhance.EnhanceSettings(
+            illumination=False, deblur="Restormer (motion blur)", allow_risky=True
+        ),
+    ),
+    "D": (
+        "Super-resolution ×2",
+        enhance.EnhanceSettings(
+            illumination=False, super_resolution="Real-ESRGAN ×2", allow_risky=True
+        ),
+    ),
+    "E": (
+        "Super-resolution ×4",
+        enhance.EnhanceSettings(
+            illumination=False, super_resolution="Real-ESRGAN ×4", allow_risky=True
+        ),
+    ),
     "F": ("Illumination", enhance.EnhanceSettings(illumination=True)),
-    "G": ("Combination", enhance.EnhanceSettings(illumination=True, denoise="SCUNet (real noise)",
-                                                 deblur="Restormer (motion blur)", allow_risky=True)),
+    "G": (
+        "Combination",
+        enhance.EnhanceSettings(
+            illumination=True,
+            denoise="SCUNet (real noise)",
+            deblur="Restormer (motion blur)",
+            allow_risky=True,
+        ),
+    ),
 }
 #: Points kept per cloud for the distances.
 SAMPLE = 200_000
@@ -138,7 +160,9 @@ def database_counts(database: Path) -> tuple[int, int]:
     gc.collect()
     with sqlite3.connect(str(database)) as db:
         features = db.execute("SELECT COALESCE(SUM(rows), 0) FROM keypoints").fetchone()[0]
-        matches = db.execute("SELECT COALESCE(SUM(rows), 0) FROM two_view_geometries WHERE config >= 2").fetchone()[0]
+        matches = db.execute(
+            "SELECT COALESCE(SUM(rows), 0) FROM two_view_geometries WHERE config >= 2"
+        ).fetchone()[0]
     return int(features), int(matches)
 
 
@@ -192,7 +216,7 @@ def cloud_distances(test: np.ndarray, reference: np.ndarray, threshold: float) -
     to_test, _ = cKDTree(test).query(reference, workers=-1)
     return {
         "chamfer": float((to_ref.mean() + to_test.mean()) / 2),
-        "rmse": float(np.sqrt((to_ref ** 2).mean())),
+        "rmse": float(np.sqrt((to_ref**2).mean())),
         "completeness": float((to_test <= tau).mean()),
         "accuracy": float((to_ref <= tau).mean()),
     }
@@ -250,11 +274,15 @@ def run(
                 # Same size as the variants' input, so only the enhancement differs.
                 from hylomorph.core.photo_sets import create_photo_set
 
-                photo_set = create_photo_set(base, directory / key / "photos", s.work_size, cancel_token=cancel_token)
+                photo_set = create_photo_set(
+                    base, directory / key / "photos", s.work_size, cancel_token=cancel_token
+                )
                 out.steps = f"resized to {s.work_size} px"
             elif variant is not None:
                 variant = enhance.EnhanceSettings(**{**asdict(variant), "work_size": s.work_size})
-                done = enhance.enhance_chunk(base, directory / key / "photos", variant, say, cancel_token)
+                done = enhance.enhance_chunk(
+                    base, directory / key / "photos", variant, say, cancel_token
+                )
                 photo_set = done.photo_set
                 out.steps, out.enhance_seconds = done.steps, round(done.seconds, 1)
                 out.enhance_vram_mb = round(done.peak_vram_mb, 1)
@@ -265,8 +293,17 @@ def run(
             for r in range(max(1, s.repeats)):
                 say(f"Variant {key}: alignment {r + 1}/{max(1, s.repeats)}…")
                 gc.collect()  # close the last run's database before the next one opens its own
-                runs.append(sfm.align_photos(base, directory / key / f"alignment_{r + 1}", staging, say, align,
-                                             photo_set, cancel_token))
+                runs.append(
+                    sfm.align_photos(
+                        base,
+                        directory / key / f"alignment_{r + 1}",
+                        staging,
+                        say,
+                        align,
+                        photo_set,
+                        cancel_token,
+                    )
+                )
             out.align_seconds = round((time.monotonic() - started) / len(runs), 1)
             counts = [run.cameras_aligned for run in runs]
             aligned = sorted(runs, key=lambda run: run.cameras_aligned)[(len(runs) - 1) // 2]
@@ -284,8 +321,15 @@ def run(
             cloud = aligned.point_cloud.xyz
             if s.dense_quality:
                 started = time.monotonic()
-                dense = mvs.dense_reconstruct(base, aligned.model_dir, aligned.image_dir, directory / key / "dense",
-                                              say, mvs.DenseSettings(quality=s.dense_quality), cancel_token)
+                dense = mvs.dense_reconstruct(
+                    base,
+                    aligned.model_dir,
+                    aligned.image_dir,
+                    directory / key / "dense",
+                    say,
+                    mvs.DenseSettings(quality=s.dense_quality),
+                    cancel_token,
+                )
                 out.dense_seconds = round(time.monotonic() - started, 1)
                 out.dense_points = dense.point_count
                 cloud = mvs.read_ply_points(dense.fused_ply_path).xyz
@@ -317,15 +361,36 @@ def _write(directory: Path, results: list[VariantResult], s: BenchmarkSettings) 
         writer.writeheader()
         writer.writerows(rows)
     json_path = directory / "benchmark.json"
-    json_path.write_text(json.dumps({"settings": asdict(s), "variants": rows,
-                                     "reference": s.reference or "control (variant A)"}, indent=1, default=str))
-    return BenchmarkResult(directory, csv_path, json_path, results, s.reference or "control (variant A)")
+    json_path.write_text(
+        json.dumps(
+            {
+                "settings": asdict(s),
+                "variants": rows,
+                "reference": s.reference or "control (variant A)",
+            },
+            indent=1,
+            default=str,
+        )
+    )
+    return BenchmarkResult(
+        directory, csv_path, json_path, results, s.reference or "control (variant A)"
+    )
 
 
-__all__ = ["VARIANTS", "BenchmarkResult", "BenchmarkSettings", "VariantResult", "cloud_distances", "fit_to", "run"]
+__all__ = [
+    "VARIANTS",
+    "BenchmarkResult",
+    "BenchmarkSettings",
+    "VariantResult",
+    "cloud_distances",
+    "fit_to",
+    "run",
+]
 
 
-def estimate_parts(chunk, s: BenchmarkSettings, dense_seconds_per_unit: float | None = None) -> dict[str, float]:
+def estimate_parts(
+    chunk, s: BenchmarkSettings, dense_seconds_per_unit: float | None = None
+) -> dict[str, float]:
     """Seconds per part of a comparison, before this PC's correction:
     each variant's photos made, aligned `repeats` times and (when asked)
     built into a dense cloud, from the stages' own time models."""
@@ -343,13 +408,23 @@ def estimate_parts(chunk, s: BenchmarkSettings, dense_seconds_per_unit: float | 
         if settings is None:  # the control: the photos resized only
             making += n * enhance.PHOTO_IO_S
         else:
-            making += enhance.estimate_seconds(replace(settings, work_size=s.work_size), n, width, height)
+            making += enhance.estimate_seconds(
+                replace(settings, work_size=s.work_size), n, width, height
+            )
             if settings.super_resolution in enhance.MODELS:
                 sr = enhance.MODELS[settings.super_resolution].scale
         size = round(longest * scale * sr)
-        aligning += max(1, s.repeats) * sum(estimates.align_parts(
-            chunk, sfm.ACCURACY_PRESETS.get(s.accuracy, -1), s.max_num_features, "Auto", "Incremental",
-            photo_max_size=size, copy_needed=False).values())
+        aligning += max(1, s.repeats) * sum(
+            estimates.align_parts(
+                chunk,
+                sfm.ACCURACY_PRESETS.get(s.accuracy, -1),
+                s.max_num_features,
+                "Auto",
+                "Incremental",
+                photo_max_size=size,
+                copy_needed=False,
+            ).values()
+        )
         if s.dense_quality and s.dense_quality in mvs.QUALITY_PRESETS:
             w, h = round(width * scale * sr), round(height * scale * sr)
             per_unit = dense_seconds_per_unit or mvs.DEFAULT_SECONDS_PER_UNIT

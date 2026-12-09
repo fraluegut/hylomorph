@@ -66,10 +66,21 @@ VOCABULARY: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("Column", "structure", ("a column", "a pilaster")),
     ("Cornice", "structure", ("a cornice", "eaves", "a roof edge")),
     ("Moulding", "ornament", ("a moulding", "a carved moulding")),
-    ("Ornament", "ornament", ("floral carved ornament", "a carved relief", "decorative scrollwork",
-                              "a coat of arms")),
-    ("Door leaf", "opening", ("a wooden door leaf", "one leaf of a wooden door", "wooden planks of a door")),
-    ("Kick plate", "opening", ("a metal kick plate on a door", "a metal sheet at the bottom of a door")),
+    (
+        "Ornament",
+        "ornament",
+        ("floral carved ornament", "a carved relief", "decorative scrollwork", "a coat of arms"),
+    ),
+    (
+        "Door leaf",
+        "opening",
+        ("a wooden door leaf", "one leaf of a wooden door", "wooden planks of a door"),
+    ),
+    (
+        "Kick plate",
+        "opening",
+        ("a metal kick plate on a door", "a metal sheet at the bottom of a door"),
+    ),
     ("Door", "opening", ("a door", "a double door", "a garage door")),
     ("Window", "opening", ("a window", "a window pane")),
     ("Knob", "fixture", ("a round door knob", "a metal door knob")),
@@ -126,8 +137,8 @@ def overlap(a: np.ndarray, abox: Box, b: np.ndarray, bbox: Box) -> int:
     x1, y1 = min(abox[2], bbox[2]), min(abox[3], bbox[3])
     if x0 >= x1 or y0 >= y1:
         return 0
-    pa = a[y0 - abox[1]:y1 - abox[1], x0 - abox[0]:x1 - abox[0]]
-    pb = b[y0 - bbox[1]:y1 - bbox[1], x0 - bbox[0]:x1 - bbox[0]]
+    pa = a[y0 - abox[1] : y1 - abox[1], x0 - abox[0] : x1 - abox[0]]
+    pb = b[y0 - bbox[1] : y1 - bbox[1], x0 - bbox[0] : x1 - bbox[0]]
     return int((pa & pb).sum())
 
 
@@ -139,7 +150,9 @@ def relief_image(normal: np.ndarray, valid: np.ndarray) -> np.ndarray:
     contrast raised (joints and edges stand out), paper outside."""
     import cv2
 
-    sm = np.dstack([cv2.GaussianBlur(normal[..., k].astype(np.float32), (0, 0), 1.5) for k in range(3)])
+    sm = np.dstack(
+        [cv2.GaussianBlur(normal[..., k].astype(np.float32), (0, 0), 1.5) for k in range(3)]
+    )
     light = np.array([-1.0, 1.0, 1.0], np.float32) / np.sqrt(3)
     shade = np.clip((sm @ light) * np.sqrt(3), 0, 1)
     shade = cv2.createCLAHE(3.0, (8, 8)).apply((shade * 255).astype(np.uint8))
@@ -152,8 +165,13 @@ def _tiles(h: int, w: int) -> list[tuple[int, int, int, int]]:
     return [(0, 0, w, h)] + [(x0, y0, tw, th) for y0 in (0, h - th) for x0 in (0, w - tw)]
 
 
-def propose(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray, say: Callable[[str], None],
-            cancel_token: CancelToken | None = None) -> list[tuple[np.ndarray, Box, float, str]]:
+def propose(
+    colour: np.ndarray,
+    valid: np.ndarray,
+    normal: np.ndarray,
+    say: Callable[[str], None],
+    cancel_token: CancelToken | None = None,
+) -> list[tuple[np.ndarray, Box, float, str]]:
     """(mask cut to its box, box, score, source) proposals of SAM 2 over
     the whole view and its tiles, on colours and relief."""
     from PIL import Image
@@ -161,19 +179,25 @@ def propose(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray, say: Call
     from hylomorph.ai import sam
 
     h, w = valid.shape
-    images = {"colour": np.where(valid[..., None], colour, 255).astype(np.uint8),
-              "relief": relief_image(normal, valid)}
+    images = {
+        "colour": np.where(valid[..., None], colour, 255).astype(np.uint8),
+        "relief": relief_image(normal, valid),
+    }
     out = []
     tiles = _tiles(h, w)
     for k, (x0, y0, tw, th) in enumerate(tiles):
         for source, img in images.items():
             check(cancel_token)
             say(f"Shapes: cutting the view into objects ({source}, part {k + 1}/{len(tiles)})…")
-            crop = img[y0:y0 + th, x0:x0 + tw]
+            crop = img[y0 : y0 + th, x0 : x0 + tw]
             for m, score in sam.generate(Image.fromarray(crop), PRED_IOU, STABILITY):
                 if k > 0:  # a tile: drop cuts its inner edges truncate
-                    edges = [(m[0].any() and y0 > 0), (m[-1].any() and y0 + th < h),
-                             (m[:, 0].any() and x0 > 0), (m[:, -1].any() and x0 + tw < w)]
+                    edges = [
+                        (m[0].any() and y0 > 0),
+                        (m[-1].any() and y0 + th < h),
+                        (m[:, 0].any() and x0 > 0),
+                        (m[:, -1].any() and x0 + tw < w),
+                    ]
                     if any(edges):
                         continue
                 cut = _crop(m, x0, y0)
@@ -202,9 +226,12 @@ def _clean(mask: np.ndarray) -> np.ndarray:
     inv = (~m).astype(np.uint8)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
     small = stats[:, cv2.CC_STAT_AREA] < 0.01 * m.sum()
-    touches = (stats[:, cv2.CC_STAT_LEFT] == 0) | (stats[:, cv2.CC_STAT_TOP] == 0) | \
-              (stats[:, cv2.CC_STAT_LEFT] + stats[:, cv2.CC_STAT_WIDTH] == m.shape[1]) | \
-              (stats[:, cv2.CC_STAT_TOP] + stats[:, cv2.CC_STAT_HEIGHT] == m.shape[0])
+    touches = (
+        (stats[:, cv2.CC_STAT_LEFT] == 0)
+        | (stats[:, cv2.CC_STAT_TOP] == 0)
+        | (stats[:, cv2.CC_STAT_LEFT] + stats[:, cv2.CC_STAT_WIDTH] == m.shape[1])
+        | (stats[:, cv2.CC_STAT_TOP] + stats[:, cv2.CC_STAT_HEIGHT] == m.shape[0])
+    )
     fill = small & ~touches
     fill[0] = False
     return m | fill[labels]
@@ -313,8 +340,11 @@ def _fit_form(mask: np.ndarray) -> tuple[str, np.ndarray]:
     area = max(float(mask.sum()), 1.0)
     rect = cv2.minAreaRect(c)
     (cx, cy), (rw, rh), angle = rect
-    if rw * rh > 0 and area / (rw * rh) >= RECT_FILL and \
-            _deviation(c, cv2.boxPoints(rect)) <= max(4.0, FORM_TOLERANCE * min(rw, rh)):
+    if (
+        rw * rh > 0
+        and area / (rw * rh) >= RECT_FILL
+        and _deviation(c, cv2.boxPoints(rect)) <= max(4.0, FORM_TOLERANCE * min(rw, rh))
+    ):
         # level: the nearest multiple of 90° within LEVEL_DEGREES
         near = round(angle / 90) * 90
         if abs(angle - near) <= LEVEL_DEGREES:
@@ -328,16 +358,22 @@ def _fit_form(mask: np.ndarray) -> tuple[str, np.ndarray]:
             inside = np.zeros_like(mask, np.uint8)
             cv2.ellipse(inside, ((ex, ey), (ea, eb), eang), 1, -1)
             iou = (inside.astype(bool) & mask).sum() / max((inside.astype(bool) | mask).sum(), 1)
-            ell_pts = cv2.ellipse2Poly((int(ex), int(ey)), (int(ea / 2), int(eb / 2)), int(eang), 0, 360, 5)
-            if iou >= ELLIPSE_FILL and _deviation(c, ell_pts) <= max(4.0, FORM_TOLERANCE * min(ea, eb)):
+            ell_pts = cv2.ellipse2Poly(
+                (int(ex), int(ey)), (int(ea / 2), int(eb / 2)), int(eang), 0, 360, 5
+            )
+            if iou >= ELLIPSE_FILL and _deviation(c, ell_pts) <= max(
+                4.0, FORM_TOLERANCE * min(ea, eb)
+            ):
                 t = np.linspace(0, 2 * np.pi, 48, endpoint=False)
                 if min(ea, eb) / max(ea, eb) >= ROUND:
                     r = (ea + eb) / 4
                     return "circle", np.stack([ex + r * np.cos(t), ey + r * np.sin(t)], axis=1)
                 a, b, th = ea / 2, eb / 2, np.radians(eang)
                 x, y = a * np.cos(t), b * np.sin(t)
-                return "ellipse", np.stack([ex + x * np.cos(th) - y * np.sin(th),
-                                            ey + x * np.sin(th) + y * np.cos(th)], axis=1)
+                return "ellipse", np.stack(
+                    [ex + x * np.cos(th) - y * np.sin(th), ey + x * np.sin(th) + y * np.cos(th)],
+                    axis=1,
+                )
     # smoothed along the outline (the mask's pixel steps), then simplified
     # finely: curves stay curves, straight runs become single edges
     pts = c.reshape(-1, 2).astype(np.float64)
@@ -373,14 +409,16 @@ def name_shapes(shapes: list[Shape], colour: np.ndarray, say: Callable[[str], No
         cx0, cy0, cx1, cy1 = max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad)
         crop = colour[cy0:cy1, cx0:cx1].astype(np.float32)
         own = np.zeros(crop.shape[:2], bool)
-        own[y0 - cy0:y1 - cy0, x0 - cx0:x1 - cx0] = s.mask
+        own[y0 - cy0 : y1 - cy0, x0 - cx0 : x1 - cx0] = s.mask
         own = own[..., None]
         crops.append(np.where(own, crop, crop * 0.25 + 255 * 0.75).astype(np.uint8))
     with torch.no_grad():
         emb = backbones.image_embeddings(crops)
         texts = [f"a photo of {p}" for _n, _k, prompts in VOCABULARY for p in prompts]
-        owner = torch.tensor([i for i, (_n, _k, prompts) in enumerate(VOCABULARY) for _ in prompts],
-                             device=emb.device)
+        owner = torch.tensor(
+            [i for i, (_n, _k, prompts) in enumerate(VOCABULARY) for _ in prompts],
+            device=emb.device,
+        )
         sims = emb @ backbones.text_embeddings(texts).T
         per = torch.full((len(emb), len(VOCABULARY)), -1.0, device=sims.device)
         per = per.scatter_reduce(1, owner.expand(len(sims), -1), sims, reduce="amax")
@@ -425,7 +463,10 @@ def add_stones(shapes: list[Shape], stones: list) -> list[Shape]:
                     continue
                 area = int(m.sum())
                 small = min(area, s.area)
-                if inter / (area + s.area - inter) > SAME_IOU or MAX_CROSSING * small < inter < INSIDE * small:
+                if (
+                    inter / (area + s.area - inter) > SAME_IOU
+                    or MAX_CROSSING * small < inter < INSIDE * small
+                ):
                     drop = True
                     break
         if not drop:
@@ -433,8 +474,21 @@ def add_stones(shapes: list[Shape], stones: list) -> list[Shape]:
     next_id = max((s.id for s in shapes), default=-1) + 1
     for k, (m, box, q) in enumerate(stones):
         form, poly = fit_form(m, box[:2])
-        kept.append(Shape(next_id + k, m, box, poly, form, int(m.sum()), float(q), "stones",
-                          name="Ashlar", kind="structure", name_score=1.0))
+        kept.append(
+            Shape(
+                next_id + k,
+                m,
+                box,
+                poly,
+                form,
+                int(m.sum()),
+                float(q),
+                "stones",
+                name="Ashlar",
+                kind="structure",
+                name_score=1.0,
+            )
+        )
     nest(kept)
     return kept
 
@@ -442,9 +496,14 @@ def add_stones(shapes: list[Shape], stones: list) -> list[Shape]:
 # -------------------------------------------------------------------- entry
 
 
-def find_shapes(colour: np.ndarray, valid: np.ndarray, normal: np.ndarray,
-                progress: Callable[[str], None] | None = None,
-                cancel_token: CancelToken | None = None, proposals: list | None = None) -> list[Shape]:
+def find_shapes(
+    colour: np.ndarray,
+    valid: np.ndarray,
+    normal: np.ndarray,
+    progress: Callable[[str], None] | None = None,
+    cancel_token: CancelToken | None = None,
+    proposals: list | None = None,
+) -> list[Shape]:
     """The closed shapes of a rendered view, nested and named."""
     say = progress or (lambda _m: None)
     started = time.monotonic()

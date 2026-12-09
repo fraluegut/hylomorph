@@ -50,15 +50,26 @@ PORTS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "Export Orthomosaic": (("ortho",), None),
 }
 
-TYPE_NAMES = {"photos": "photos", "sparse": "tie points", "dense": "dense cloud", "mesh": "model",
-              "textured": "textured model", "dem": "DEM", "ortho": "orthomosaic", "precision": "precision map",
-              "splats": "Gaussian splats"}
+TYPE_NAMES = {
+    "photos": "photos",
+    "sparse": "tie points",
+    "dense": "dense cloud",
+    "mesh": "model",
+    "textured": "textured model",
+    "dem": "DEM",
+    "ortho": "orthomosaic",
+    "precision": "precision map",
+    "splats": "Gaussian splats",
+}
 
 #: The setting the link decides: kind -> (setting, {input type: value}).
 SOURCE: dict[str, tuple[str, dict[str, str]]] = {
     "Build Model": ("source", {"dense": "Dense cloud", "sparse": "Sparse cloud"}),
     "Build DEM": ("source", {"dense": "Dense cloud", "mesh": "Mesh"}),
-    "Build Orthomosaic": ("surface", {"dem": "DEM", "mesh": "Mesh", "dense": "Dense cloud", "sparse": "Plane"}),
+    "Build Orthomosaic": (
+        "surface",
+        {"dem": "DEM", "mesh": "Mesh", "dense": "Dense cloud", "sparse": "Plane"},
+    ),
 }
 
 #: Engines per stage: key -> (shown name, the engine name the record keeps).
@@ -183,7 +194,9 @@ class Graph:
                 out.append(f"{node.kind} needs an input ({accepted})")
         return out
 
-    def layout(self, heights: dict[str, float] | None = None, column: float = 300.0, gap: float = 40.0) -> None:
+    def layout(
+        self, heights: dict[str, float] | None = None, column: float = 300.0, gap: float = 40.0
+    ) -> None:
         """Columns by depth, nodes in a column one under another (`heights`:
         node id -> drawn height, for the gaps; 130 when not given)."""
         columns: dict[int, list[Node]] = {}
@@ -206,7 +219,9 @@ class Graph:
             parts.append([current.kind, current.engine, self.settings(current)])
             current = self.nodes.get(current.input) if current.input else None
         parts.append(photos)
-        return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:10]
+        return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[
+            :10
+        ]
 
     # -- state from the processing record ---------------------------------
 
@@ -215,16 +230,24 @@ class Graph:
         edited (manual edits after it)}."""
         out: dict[str, dict[str, Any]] = {}
         last_input = max((i for i, s in enumerate(steps) if s.get("input")), default=-1)
-        manual_after = [i for i, s in enumerate(steps) if not s.get("replayable") and not s.get("input")]
+        manual_after = [
+            i for i, s in enumerate(steps) if not s.get("replayable") and not s.get("input")
+        ]
         for node in self.order():
             if node.kind == "Photos":
-                out[node.id] = {"state": DONE if photo_count else NOT_RUN, "step": None, "index": last_input,
-                                "edited": False}
+                out[node.id] = {
+                    "state": DONE if photo_count else NOT_RUN,
+                    "step": None,
+                    "index": last_input,
+                    "edited": False,
+                }
                 continue
             if node.kind.startswith("Export"):
                 out[node.id] = {"state": ALWAYS, "step": None, "index": -1, "edited": False}
                 continue
-            index = max((i for i, s in enumerate(steps) if s.get("stage") == node.kind), default=None)
+            index = max(
+                (i for i, s in enumerate(steps) if s.get("stage") == node.kind), default=None
+            )
             if index is None:
                 out[node.id] = {"state": NOT_RUN, "step": None, "index": -1, "edited": False}
                 continue
@@ -238,7 +261,12 @@ class Graph:
                 and _settings_match(self.settings(node), step.get("settings", {}))
             )
             edited = any(i > index for i in manual_after)
-            out[node.id] = {"state": DONE if fresh else OUTDATED, "step": step, "index": index, "edited": edited}
+            out[node.id] = {
+                "state": DONE if fresh else OUTDATED,
+                "step": step,
+                "index": index,
+                "edited": edited,
+            }
         return out
 
     def run_plan(self, targets: Iterable[str], states: dict[str, dict[str, Any]]) -> list[Node]:
@@ -316,19 +344,33 @@ def _settings_match(wanted: dict[str, Any], recorded: dict[str, Any]) -> bool:
 
 TEMPLATES: dict[str, list[tuple[str, str | None, dict[str, Any]]]] = {
     # (kind, upstream kind, settings)
-    "3D model (textured)": [("Photos", None, {}), ("Align Photos", "Photos", {}),
-                            ("Build Dense Cloud", "Align Photos", {}), ("Build Model", "Build Dense Cloud", {}),
-                            ("Build Texture", "Build Model", {})],
-    "Light model (clean)": [("Photos", None, {}), ("Align Photos", "Photos", {}),
-                            ("Build Dense Cloud", "Align Photos", {}), ("Clean Model", "Build Dense Cloud", {}),
-                            ("Build Texture", "Clean Model", {})],
-    "Drone map (DEM + orthomosaic)": [("Photos", None, {}), ("Align Photos", "Photos", {}),
-                                      ("Build Dense Cloud", "Align Photos", {"quality": "Low"}),
-                                      ("Build DEM", "Build Dense Cloud", {}),
-                                      ("Build Orthomosaic", "Build DEM", {}),
-                                      ("Analyse Precision", "Build Dense Cloud", {})],
-    "Quick orthomosaic (plane, no dense cloud)": [("Photos", None, {}), ("Align Photos", "Photos", {}),
-                                                  ("Build Orthomosaic", "Align Photos", {})],
+    "3D model (textured)": [
+        ("Photos", None, {}),
+        ("Align Photos", "Photos", {}),
+        ("Build Dense Cloud", "Align Photos", {}),
+        ("Build Model", "Build Dense Cloud", {}),
+        ("Build Texture", "Build Model", {}),
+    ],
+    "Light model (clean)": [
+        ("Photos", None, {}),
+        ("Align Photos", "Photos", {}),
+        ("Build Dense Cloud", "Align Photos", {}),
+        ("Clean Model", "Build Dense Cloud", {}),
+        ("Build Texture", "Clean Model", {}),
+    ],
+    "Drone map (DEM + orthomosaic)": [
+        ("Photos", None, {}),
+        ("Align Photos", "Photos", {}),
+        ("Build Dense Cloud", "Align Photos", {"quality": "Low"}),
+        ("Build DEM", "Build Dense Cloud", {}),
+        ("Build Orthomosaic", "Build DEM", {}),
+        ("Analyse Precision", "Build Dense Cloud", {}),
+    ],
+    "Quick orthomosaic (plane, no dense cloud)": [
+        ("Photos", None, {}),
+        ("Align Photos", "Photos", {}),
+        ("Build Orthomosaic", "Align Photos", {}),
+    ],
 }
 
 
@@ -341,11 +383,17 @@ def templates_dir() -> Path:
 def user_templates() -> dict[str, Path]:
     """Graphs saved as templates by the user: name -> file."""
     folder = templates_dir()
-    return {p.stem.replace("_", " "): p for p in sorted(folder.glob("*.json"))} if folder.is_dir() else {}
+    return (
+        {p.stem.replace("_", " "): p for p in sorted(folder.glob("*.json"))}
+        if folder.is_dir()
+        else {}
+    )
 
 
 def save_template(graph: Graph, name: str) -> Path:
-    safe = "_".join("".join(c if c.isalnum() or c == "-" else " " for c in name).split()) or "template"
+    safe = (
+        "_".join("".join(c if c.isalnum() or c == "-" else " " for c in name).split()) or "template"
+    )
     path = templates_dir() / f"{safe}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     graph.save(path)

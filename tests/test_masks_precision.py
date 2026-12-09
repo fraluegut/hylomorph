@@ -59,7 +59,9 @@ def test_masks_from_files_with_template_and_resize(tmp_path: Path):
     keep = got[first.id]
     assert keep.shape == (48, 64)  # resized to the photo
     assert keep[:, :30].sum() == 0 and keep[:, 34:].all()
-    inverted = M.from_files(chunk, folder, "{filename}_mask.png", chunk.images, invert=True)[first.id]
+    inverted = M.from_files(chunk, folder, "{filename}_mask.png", chunk.images, invert=True)[
+        first.id
+    ]
     assert np.array_equal(inverted, ~keep)
 
 
@@ -77,7 +79,9 @@ def test_import_keeps_untouched_photos_and_combines(tmp_path: Path):
     top = np.zeros((48, 64), np.uint8)
     top[:24] = 255
     PILImage.fromarray(top).save(folder / f"{chunk.images[a].path.stem}.png")
-    result = M.import_masks(chunk, "From File", tmp_path / "set2", "Union", folder=folder, template="{filename}.png")
+    result = M.import_masks(
+        chunk, "From File", tmp_path / "set2", "Union", folder=folder, template="{filename}.png"
+    )
     assert result.changed == 1 and result.photos == 2 and result.missing == 1
     merged = M.load_mask(tmp_path / "set2", a)
     assert merged[:24, :32].all() and not merged[24:].any() and not merged[:, 32:].any()
@@ -94,7 +98,12 @@ def test_write_colmap_masks_matches_the_processed_image_size(tmp_path: Path):
     reduced = tmp_path / "reduced"
     reduced.mkdir()
     PILImage.new("RGB", (32, 24)).save(reduced / "IMG_0.jpg")
-    assert M.write_colmap_masks(chunk, tmp_path / "m", tmp_path / "out", {"IMG_0.jpg": image_id}, reduced) == 1
+    assert (
+        M.write_colmap_masks(
+            chunk, tmp_path / "m", tmp_path / "out", {"IMG_0.jpg": image_id}, reduced
+        )
+        == 1
+    )
     with PILImage.open(tmp_path / "out" / "IMG_0.jpg.png") as im:
         assert im.size == (32, 24)
         arr = np.asarray(im)
@@ -111,7 +120,9 @@ def test_box_mesh_is_closed():
 
 def test_triangulation_sigma_behaves():
     gsd = np.full(4, 0.01)
-    sigma = P.triangulation_sigma(gsd, np.array([30.0, 30.0, 3.0, 30.0]), np.array([2, 5, 5, 1]), 0.5)
+    sigma = P.triangulation_sigma(
+        gsd, np.array([30.0, 30.0, 3.0, 30.0]), np.array([2, 5, 5, 1]), 0.5
+    )
     assert sigma[1] < sigma[0]  # more views
     assert sigma[2] > sigma[1] * 3  # narrow angle: poor depth
     assert np.isinf(sigma[3])  # one photo cannot triangulate
@@ -145,8 +156,20 @@ def test_bands_and_colours():
 
 def test_precision_map_round_trip(tmp_path: Path):
     n = 5
-    m = P.PrecisionMap(np.arange(n, dtype=np.int16), np.ones(n, np.float32), np.ones(n, np.float32),
-                       np.full(n, 20, np.float32), np.zeros(n, np.float32), np.ones(n, np.float32), 0.6, "/x.ply")
+    m = P.PrecisionMap(
+        np.arange(n, dtype=np.int16),
+        np.ones(n, np.float32),
+        np.ones(n, np.float32),
+        np.full(n, 20, np.float32),
+        np.zeros(n, np.float32),
+        np.ones(n, np.float32),
+        0.6,
+        "/x.ply",
+    )
     m.save(tmp_path / "p.npz")
     back = P.PrecisionMap.load(tmp_path / "p.npz")
-    assert back.cloud_path == "/x.ply" and back.sigma_px == pytest.approx(0.6) and np.array_equal(back.views, m.views)
+    assert (
+        back.cloud_path == "/x.ply"
+        and back.sigma_px == pytest.approx(0.6)
+        and np.array_equal(back.views, m.views)
+    )

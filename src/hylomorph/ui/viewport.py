@@ -77,7 +77,9 @@ def adaptive_point_sizes(xyz: np.ndarray) -> np.ndarray:
         return np.full(len(xyz), 1e-3, dtype=np.float32)
     dist = cKDTree(xyz).query(xyz, k=POINT_SIZE_K + 1, workers=-1)[0][:, -1]
     typical = float(np.median(dist))
-    return (np.clip(dist, typical / POINT_SIZE_CAP, typical * POINT_SIZE_CAP) * POINT_SIZE_FILL).astype(np.float32)
+    return (
+        np.clip(dist, typical / POINT_SIZE_CAP, typical * POINT_SIZE_CAP) * POINT_SIZE_FILL
+    ).astype(np.float32)
 
 
 #: What the viewport shows, like Metashape's toolbar view buttons:
@@ -86,8 +88,12 @@ def adaptive_point_sizes(xyz: np.ndarray) -> np.ndarray:
 DISPLAY_MODES = ("tie_points", "dense_cloud", "solid", "textured", "splats")
 #: Fly mode keys: key -> (forward, right, up) direction.
 FLY_KEYS: dict[int, tuple[int, int, int]] = {
-    Qt.Key.Key_W: (1, 0, 0), Qt.Key.Key_S: (-1, 0, 0), Qt.Key.Key_D: (0, 1, 0), Qt.Key.Key_A: (0, -1, 0),
-    Qt.Key.Key_E: (0, 0, 1), Qt.Key.Key_Q: (0, 0, -1),
+    Qt.Key.Key_W: (1, 0, 0),
+    Qt.Key.Key_S: (-1, 0, 0),
+    Qt.Key.Key_D: (0, 1, 0),
+    Qt.Key.Key_A: (0, -1, 0),
+    Qt.Key.Key_E: (0, 0, 1),
+    Qt.Key.Key_Q: (0, 0, -1),
 }
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
@@ -149,7 +155,20 @@ RING_ACTIVE_COLOR = (1.0, 0.85, 0.2, 1.0)
 CORNER_SIGNS = np.array(
     [[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], dtype=np.float32
 )
-_BOX_EDGES = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]
+_BOX_EDGES = [
+    (0, 1),
+    (2, 3),
+    (4, 5),
+    (6, 7),
+    (0, 2),
+    (1, 3),
+    (4, 6),
+    (5, 7),
+    (0, 4),
+    (1, 5),
+    (2, 6),
+    (3, 7),
+]
 
 
 def rotation_for_up_axis(up_axis: str) -> np.ndarray:
@@ -408,18 +427,34 @@ class Viewport(QWidget):
             return
 
         mesh_path = chunk.mesh_path if chunk.mesh_status == ReconstructionStatus.BUILT else None
-        splats_path = (chunk.splats_path if chunk.splats_status == ReconstructionStatus.BUILT and chunk.splats_path
-                       and Path(chunk.splats_path).exists() else None)
+        splats_path = (
+            chunk.splats_path
+            if chunk.splats_status == ReconstructionStatus.BUILT
+            and chunk.splats_path
+            and Path(chunk.splats_path).exists()
+            else None
+        )
         sparse = sparse_cloud if chunk.sparse_cloud_status == ReconstructionStatus.BUILT else None
         dense = dense_cloud if chunk.dense_cloud_status == ReconstructionStatus.BUILT else None
         sparse = sparse if sparse is not None and len(sparse) > 0 else None
         dense = dense if dense is not None and len(dense) > 0 else None
 
         mode = self.display_mode
-        show_splats = mode == "splats" and splats_path is not None and (sparse is not None or dense is not None)
+        show_splats = (
+            mode == "splats"
+            and splats_path is not None
+            and (sparse is not None or dense is not None)
+        )
         show_mesh = mode in ("solid", "textured") and mesh_path is not None
-        cloud = (dense if mode == "dense_cloud" else sparse if mode == "tie_points"
-                 else (sparse or dense) if show_splats else None)
+        cloud = (
+            dense
+            if mode == "dense_cloud"
+            else sparse
+            if mode == "tie_points"
+            else (sparse or dense)
+            if show_splats
+            else None
+        )
         if not show_mesh and cloud is None:  # requested view not built: best available
             show_mesh = mesh_path is not None
             cloud = None if show_mesh else (dense or sparse)
@@ -432,8 +467,10 @@ class Viewport(QWidget):
         self._source_cloud = cloud
         #: Which cloud is drawn ("dense" / "sparse" / None), so deleting
         #: selected points edits that one.
-        self.displayed_cloud_kind = "dense" if cloud is not None and cloud is dense else (
-            "sparse" if cloud is not None else None
+        self.displayed_cloud_kind = (
+            "dense"
+            if cloud is not None and cloud is dense
+            else ("sparse" if cloud is not None else None)
         )
         # Switching views must not re-frame the camera; a new alignment must.
         if self._render_geometry(key=(chunk.id, chunk.up_axis, id(sparse_cloud))):
@@ -453,7 +490,11 @@ class Viewport(QWidget):
             )
 
     def set_overlay_visibility(
-        self, *, cameras: bool | None = None, trackball: bool | None = None, region: bool | None = None
+        self,
+        *,
+        cameras: bool | None = None,
+        trackball: bool | None = None,
+        region: bool | None = None,
     ) -> None:
         if cameras is not None:
             self.show_cameras = cameras
@@ -487,7 +528,10 @@ class Viewport(QWidget):
     def reset_view(self) -> None:
         elevation, azimuth = self._home_view
         self.gl_view.setCameraPosition(
-            pos=Vector(0, 0, 0), distance=self._fitting_distance(), elevation=elevation, azimuth=azimuth
+            pos=Vector(0, 0, 0),
+            distance=self._fitting_distance(),
+            elevation=elevation,
+            azimuth=azimuth,
         )
         self._update_gimbal()
 
@@ -521,7 +565,9 @@ class Viewport(QWidget):
         """(center, size) of the region if set, else of the geometry —
         display space, axis-aligned."""
         if self._region_center is not None and self._region_half is not None:
-            return tuple(float(v) for v in self._region_center), tuple(float(v) for v in self._region_half * 2)
+            return tuple(float(v) for v in self._region_center), tuple(
+                float(v) for v in self._region_half * 2
+            )
         pts = self._model_points()
         if pts is None:
             return None
@@ -558,9 +604,17 @@ class Viewport(QWidget):
         matrix = self._model_matrix()
         transform = Transform3D(*matrix.flatten().tolist())
         for item in (
-            self._scatter, self._mesh_item, self._frustum_lines, self._frustum_selected, self._measure_line,
+            self._scatter,
+            self._mesh_item,
+            self._frustum_lines,
+            self._frustum_selected,
+            self._measure_line,
             self._splat_item,
-            self._measure_marks, self._marker_dots, *self._marker_labels, *self._tex_items, *self._plan_items,
+            self._measure_marks,
+            self._marker_dots,
+            *self._marker_labels,
+            *self._tex_items,
+            *self._plan_items,
         ):
             if item is not None:
                 item.setTransform(transform)
@@ -580,7 +634,9 @@ class Viewport(QWidget):
         elif mesh is not None:
             self._origin = (mesh[0] @ self._up_rotation.T).mean(axis=0)
         else:
-            self._origin = (np.asarray(self._source_cloud.xyz, dtype=np.float32) @ self._up_rotation.T).mean(axis=0)
+            self._origin = (
+                np.asarray(self._source_cloud.xyz, dtype=np.float32) @ self._up_rotation.T
+            ).mean(axis=0)
 
         pts = self._model_points(mesh)
         self._spread = max(float(np.percentile(np.abs(pts), 98)) if pts is not None else 1.0, 1e-3)
@@ -670,9 +726,11 @@ class Viewport(QWidget):
             return
         from hylomorph.ui.splat_item import SplatItem
 
-        background = np.array([int(self._background[k:k + 2], 16) for k in (1, 3, 5)]) / 255.0
+        background = np.array([int(self._background[k : k + 2], 16) for k in (1, 3, 5)]) / 255.0
         if self._splat_item is None:
-            self._splat_item = SplatItem(self._splat_renderer, self._cloud_to_model(), tuple(background))
+            self._splat_item = SplatItem(
+                self._splat_renderer, self._cloud_to_model(), tuple(background)
+            )
             self.gl_view.addItem(self._splat_item)
         else:
             self._splat_item.cloud_to_item = self._cloud_to_model()
@@ -693,7 +751,7 @@ class Viewport(QWidget):
             return
         from hylomorph.ui.splat_item import SplatItem
 
-        background = np.array([int(self._background[k:k + 2], 16) for k in (1, 3, 5)]) / 255.0
+        background = np.array([int(self._background[k : k + 2], 16) for k in (1, 3, 5)]) / 255.0
         if self._splat_path != self.LIVE or self._splat_item is None:
             if self._splat_item is not None:
                 self.gl_view.removeItem(self._splat_item)
@@ -728,7 +786,9 @@ class Viewport(QWidget):
         self._model_rotation, self._model_translation = np.eye(3), np.zeros(3)
         self.displayed_cloud_kind = None
         shown, self.show_region = self.show_region, False
-        blocked = self.blockSignals(True)  # nothing drawn here is the chunk's: no region or ground edits
+        blocked = self.blockSignals(
+            True
+        )  # nothing drawn here is the chunk's: no region or ground edits
         try:
             self._render_geometry(key=self._fitted_key)
         finally:
@@ -736,10 +796,17 @@ class Viewport(QWidget):
             self.blockSignals(blocked)
         # Sparse clouds carry far-off points, and the mapper rescales its
         # model as it grows: frame the cameras and most of the points.
-        centres = self._to_model(np.array([p.center for p in live.poses], np.float32)) if live.poses else None
+        centres = (
+            self._to_model(np.array([p.center for p in live.poses], np.float32))
+            if live.poses
+            else None
+        )
         bulk = np.linalg.norm(self._to_model(np.asarray(live.cloud.xyz, np.float32)), axis=1)
-        spread = max(float(np.percentile(bulk, 75)),
-                     float(np.linalg.norm(centres, axis=1).max()) if centres is not None else 0.0, 1e-3)
+        spread = max(
+            float(np.percentile(bulk, 75)),
+            float(np.linalg.norm(centres, axis=1).max()) if centres is not None else 0.0,
+            1e-3,
+        )
         self._spread = spread
         if self._grid is not None:
             self._grid.setSize(spread * 4, spread * 4)
@@ -830,7 +897,9 @@ class Viewport(QWidget):
         speed = self._spread * 0.6 * self._fly_speed_factor * (4.0 if self._fly_fast else 1.0)
         step = move / norm * speed * dt
         c = self.gl_view.opts["center"]
-        self.gl_view.setCameraPosition(pos=Vector(c.x() + step[0], c.y() + step[1], c.z() + step[2]))
+        self.gl_view.setCameraPosition(
+            pos=Vector(c.x() + step[0], c.y() + step[1], c.z() + step[2])
+        )
         self._schedule_gimbal_update()
 
     def _fly_turn(self, dx: float, dy: float) -> None:
@@ -891,7 +960,11 @@ class Viewport(QWidget):
     def _region_mask(self, points: np.ndarray) -> np.ndarray | None:
         if self._region_center is None or self._region_half is None or points.size == 0:
             return None
-        return points_in_box(self._model_to_display(points.astype(np.float64)), self._region_center, self._region_half)
+        return points_in_box(
+            self._model_to_display(points.astype(np.float64)),
+            self._region_center,
+            self._region_half,
+        )
 
     def _display_mask(self, points: np.ndarray) -> np.ndarray | None:
         """What is drawn (model space): inside the region and, with a
@@ -912,9 +985,9 @@ class Viewport(QWidget):
             if point_cloud.normals is not None:
                 # Shade by the point normals (dense clouds have them) with a
                 # light from above, two-sided: grey points then show relief.
-                normals = point_cloud.normals.astype(np.float32) @ (self._model_rotation @ self._up_rotation).T.astype(
-                    np.float32
-                )
+                normals = point_cloud.normals.astype(np.float32) @ (
+                    self._model_rotation @ self._up_rotation
+                ).T.astype(np.float32)
                 light = np.array([-0.3, 0.35, 0.89], dtype=np.float32)
                 light /= np.linalg.norm(light)
                 shade = 0.45 + 0.6 * np.abs(normals @ light)
@@ -946,11 +1019,20 @@ class Viewport(QWidget):
             # for what is shown; a thinned display gets wider points.
             key = (id(point_cloud), len(point_cloud))
             if self._point_size_cache is None or self._point_size_cache[0] != key:
-                self._point_size_cache = (key, adaptive_point_sizes(
-                    self._to_model(np.asarray(point_cloud.xyz, dtype=np.float32))))
-            thinning = len(point_cloud) / max(len(original_indices), 1) if mask is None else (
-                int(mask.sum()) / max(len(original_indices), 1))
-            size = self._point_size_cache[1][original_indices] * np.float32(max(thinning, 1.0) ** 0.5)
+                self._point_size_cache = (
+                    key,
+                    adaptive_point_sizes(
+                        self._to_model(np.asarray(point_cloud.xyz, dtype=np.float32))
+                    ),
+                )
+            thinning = (
+                len(point_cloud) / max(len(original_indices), 1)
+                if mask is None
+                else (int(mask.sum()) / max(len(original_indices), 1))
+            )
+            size = self._point_size_cache[1][original_indices] * np.float32(
+                max(thinning, 1.0) ** 0.5
+            )
             px_mode = False
         else:
             # Dense clouds need small points or they merge into a blob.
@@ -1011,7 +1093,10 @@ class Viewport(QWidget):
         mesh_data = gl.MeshData(vertexes=vertices, faces=faces, faceColors=face_colors)
         if self._mesh_item is None:
             self._mesh_item = gl.GLMeshItem(
-                meshdata=mesh_data, smooth=False, shader=lighting.SHADER_NAME, drawEdges=self.wireframe,
+                meshdata=mesh_data,
+                smooth=False,
+                shader=lighting.SHADER_NAME,
+                drawEdges=self.wireframe,
                 edgeColor=(0.05, 0.05, 0.07, 0.6),
             )
             self.gl_view.addItem(self._mesh_item)
@@ -1111,8 +1196,18 @@ class Viewport(QWidget):
         if self._texture_cache is None or self._texture_cache[0] != directory:
             try:
                 data = np.load(Path(directory) / "viewport.npz")
-                page = data["face_page"] if "face_page" in data else np.zeros(len(data["faces"]), np.int16)
-                self._texture_cache = (directory, data["vertices"], data["faces"], data["uvs"], page)
+                page = (
+                    data["face_page"]
+                    if "face_page" in data
+                    else np.zeros(len(data["faces"]), np.int16)
+                )
+                self._texture_cache = (
+                    directory,
+                    data["vertices"],
+                    data["faces"],
+                    data["uvs"],
+                    page,
+                )
             except (OSError, KeyError, ValueError):
                 return False
         _, vertices, faces, uvs, face_page = self._texture_cache
@@ -1134,14 +1229,22 @@ class Viewport(QWidget):
             self._tex_items = []
             for page in range(pages):
                 name = "texture.png" if page == 0 else f"texture_{page}.png"
-                image = QImage(str(Path(directory) / name)).convertToFormat(QImage.Format.Format_RGBA8888)
+                image = QImage(str(Path(directory) / name)).convertToFormat(
+                    QImage.Format.Format_RGBA8888
+                )
                 if image.isNull():
                     return False
                 w, h = image.width(), image.height()
-                pixels = np.frombuffer(image.constBits(), dtype=np.uint8, count=w * h * 4).reshape(h, w, 4)
+                pixels = np.frombuffer(image.constBits(), dtype=np.uint8, count=w * h * 4).reshape(
+                    h, w, 4
+                )
                 if not self.show_colors:  # greyscale texture (Rec. 709 luminance)
-                    grey = pixels[..., :3].astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-                    pixels = np.dstack([np.repeat(grey[..., None], 3, axis=2).astype(np.uint8), pixels[..., 3]])
+                    grey = pixels[..., :3].astype(np.float32) @ np.array(
+                        [0.2126, 0.7152, 0.0722], np.float32
+                    )
+                    pixels = np.dstack(
+                        [np.repeat(grey[..., None], 3, axis=2).astype(np.uint8), pixels[..., 3]]
+                    )
                 item = GLTexturedMeshItem()
                 item.setTexture(pixels.copy())
                 item.set_detail(self._detail_atlas)
@@ -1150,21 +1253,29 @@ class Viewport(QWidget):
             self._uploaded_texture_dir = (directory, self.show_colors)
             self._apply_model_transform()
         vertex_normals = smooth_normals(vertices, faces) if self.material_shading else None
-        vertex_material = (self._materials_of(directory, self._texture_cache[1])
-                           if self.material_shading else None)
+        vertex_material = (
+            self._materials_of(directory, self._texture_cache[1]) if self.material_shading else None
+        )
         for page, item in enumerate(self._tex_items):
             sel = face_page == page
             corner_uvs = uvs[sel].reshape(-1, 2).copy()
             corner_uvs[:, 1] = 1.0 - corner_uvs[:, 1]  # OBJ v-up -> image rows
-            corner_normals = vertex_normals[faces[sel]].reshape(-1, 3) if vertex_normals is not None else None
+            corner_normals = (
+                vertex_normals[faces[sel]].reshape(-1, 3) if vertex_normals is not None else None
+            )
             corner_material = corner_detail = None
             if vertex_material is not None:
                 corners = vertex_material[faces[sel]]  # (m, 3, 2 or 4)
                 corner_material = corners[..., :2].reshape(-1, 2)
                 if corners.shape[2] >= 4:
                     corner_detail = face_detail(corners[..., 2:4])
-            item.setMesh(vertices[faces[sel]].reshape(-1, 3), corner_uvs, corner_normals, corner_material,
-                         corner_detail)
+            item.setMesh(
+                vertices[faces[sel]].reshape(-1, 3),
+                corner_uvs,
+                corner_normals,
+                corner_material,
+                corner_detail,
+            )
             item.set_shading(self.material_shading, self._light_strength)
             item.show()
         for item in (self._scatter, self._mesh_item):
@@ -1195,7 +1306,12 @@ class Viewport(QWidget):
             half_w = depth * pose.width / (2 * pose.focal)
             half_h = depth * pose.height / (2 * pose.focal)
             cam_corners = np.array(
-                [[-half_w, -half_h, depth], [half_w, -half_h, depth], [half_w, half_h, depth], [-half_w, half_h, depth]],
+                [
+                    [-half_w, -half_h, depth],
+                    [half_w, -half_h, depth],
+                    [half_w, half_h, depth],
+                    [-half_w, half_h, depth],
+                ],
                 dtype=np.float32,
             )
             base = cam_corners @ rot.T + apex
@@ -1204,12 +1320,16 @@ class Viewport(QWidget):
                 target += [apex, base[i], base[i], base[(i + 1) % 4]]
             apexes.append(apex)
             self._add_thumbnail(pose, rot, apex, depth, half_w, half_h)
-        self._camera_apex = ([p.image_name for p in self._camera_poses], np.asarray(apexes, dtype=np.float64))
+        self._camera_apex = (
+            [p.image_name for p in self._camera_poses],
+            np.asarray(apexes, dtype=np.float64),
+        )
         if chosen:
             spos = np.asarray(chosen, dtype=np.float32)
             if self._frustum_selected is None:
-                self._frustum_selected = gl.GLLinePlotItem(pos=spos, color=SELECTED_FRUSTUM_COLOR, width=3.5,
-                                                           mode="lines")
+                self._frustum_selected = gl.GLLinePlotItem(
+                    pos=spos, color=SELECTED_FRUSTUM_COLOR, width=3.5, mode="lines"
+                )
                 self.gl_view.addItem(self._frustum_selected)
             else:
                 self._frustum_selected.setData(pos=spos)
@@ -1221,7 +1341,9 @@ class Viewport(QWidget):
 
         pos = np.asarray(segments, dtype=np.float32)
         if self._frustum_lines is None:
-            self._frustum_lines = gl.GLLinePlotItem(pos=pos, color=FRUSTUM_COLOR, width=1.5, mode="lines")
+            self._frustum_lines = gl.GLLinePlotItem(
+                pos=pos, color=FRUSTUM_COLOR, width=1.5, mode="lines"
+            )
             self.gl_view.addItem(self._frustum_lines)
         else:
             self._frustum_lines.setData(pos=pos)
@@ -1229,7 +1351,13 @@ class Viewport(QWidget):
         self._apply_model_transform()
 
     def _add_thumbnail(
-        self, pose: CameraPose, rot: np.ndarray, apex: np.ndarray, depth: float, half_w: float, half_h: float
+        self,
+        pose: CameraPose,
+        rot: np.ndarray,
+        apex: np.ndarray,
+        depth: float,
+        half_w: float,
+        half_h: float,
     ) -> None:
         data = self._thumbnail(pose.image_name)
         if data is None:
@@ -1238,7 +1366,12 @@ class Viewport(QWidget):
         # Local image-item coords (u, v) in [0,tw]x[0,th] -> camera coords on
         # the frustum base (x right, y down, z = depth) -> model space.
         local_to_cam = np.array(
-            [[2 * half_w / tw, 0, 0, -half_w], [0, 2 * half_h / th, 0, -half_h], [0, 0, 0, depth], [0, 0, 0, 1]],
+            [
+                [2 * half_w / tw, 0, 0, -half_w],
+                [0, 2 * half_h / th, 0, -half_h],
+                [0, 0, 0, depth],
+                [0, 0, 0, 1],
+            ],
             dtype=np.float64,
         )
         cam_to_model = np.eye(4)
@@ -1295,7 +1428,8 @@ class Viewport(QWidget):
         self._background = background
         if self._splat_item is not None:
             self._splat_item.set_background(
-                tuple(np.array([int(background[k:k + 2], 16) for k in (1, 3, 5)]) / 255.0))
+                tuple(np.array([int(background[k : k + 2], 16) for k in (1, 3, 5)]) / 255.0)
+            )
 
     def _thumbnail(self, image_name: str) -> np.ndarray | None:
         if image_name in self._thumb_cache:
@@ -1342,13 +1476,17 @@ class Viewport(QWidget):
         _center, _radius, rings = self._gimbal_geometry()
         if not self._rings:
             for pts, color in zip(rings, RING_COLORS, strict=True):
-                ring = gl.GLLinePlotItem(pos=pts.astype(np.float32), color=color, width=2, mode="line_strip")
+                ring = gl.GLLinePlotItem(
+                    pos=pts.astype(np.float32), color=color, width=2, mode="line_strip"
+                )
                 ring.setGLOptions("translucent")
                 self.gl_view.addItem(ring)
                 self._rings.append(ring)
         for axis, (ring, pts) in enumerate(zip(self._rings, rings, strict=True)):
             color = RING_ACTIVE_COLOR if axis == self._ring_axis else RING_COLORS[axis]
-            ring.setData(pos=pts.astype(np.float32), color=color, width=3 if axis == self._ring_axis else 2)
+            ring.setData(
+                pos=pts.astype(np.float32), color=color, width=3 if axis == self._ring_axis else 2
+            )
             ring.show()
 
     def _schedule_gimbal_update(self) -> None:
@@ -1405,7 +1543,9 @@ class Viewport(QWidget):
             angle = -angle
         delta = axis_rotation(self._ring_axis, angle)
         self._model_rotation = delta @ self._model_rotation
-        self._model_translation = delta @ (self._model_translation - self._ring_center) + self._ring_center
+        self._model_translation = (
+            delta @ (self._model_translation - self._ring_center) + self._ring_center
+        )
         self._ring_last_mouse = QPointF(pos)
         self._apply_model_transform()
         return True
@@ -1415,7 +1555,9 @@ class Viewport(QWidget):
             return False
         self._ring_axis = None
         self._update_gimbal()
-        self.model_transform_changed.emit(self._model_rotation.tolist(), self._model_translation.tolist())
+        self.model_transform_changed.emit(
+            self._model_rotation.tolist(), self._model_translation.tolist()
+        )
         if self._region_center is not None:
             self._draw_geometry()  # the object turned inside the region box
         return True
@@ -1436,7 +1578,10 @@ class Viewport(QWidget):
         else:
             lo, hi = np.percentile(pts, 2, axis=0), np.percentile(pts, 98, axis=0)
             margin = 0.55
-        self._region_center, self._region_half = (lo + hi) / 2.0, np.maximum((hi - lo) * margin, 1e-6)
+        self._region_center, self._region_half = (
+            (lo + hi) / 2.0,
+            np.maximum((hi - lo) * margin, 1e-6),
+        )
         self._emit_region()
 
     def _emit_region(self) -> None:
@@ -1464,9 +1609,13 @@ class Viewport(QWidget):
         colors = np.array([HANDLE_COLOR] * 8 + [MOVE_HANDLE_COLOR], dtype=np.float32)
         sizes = np.array([11.0] * 8 + [14.0], dtype=np.float32)
         if self._region_lines is None:
-            self._region_lines = gl.GLLinePlotItem(pos=lines, color=REGION_COLOR, width=2, mode="lines")
+            self._region_lines = gl.GLLinePlotItem(
+                pos=lines, color=REGION_COLOR, width=2, mode="lines"
+            )
             self.gl_view.addItem(self._region_lines)
-            self._region_handles = gl.GLScatterPlotItem(pos=handles, color=colors, size=sizes, pxMode=True)
+            self._region_handles = gl.GLScatterPlotItem(
+                pos=handles, color=colors, size=sizes, pxMode=True
+            )
             self.gl_view.addItem(self._region_handles)
         else:
             self._region_lines.setData(pos=lines)
@@ -1551,9 +1700,13 @@ class Viewport(QWidget):
         handles = self._ground_handle_points().astype(np.float32)
         size = 20.0 if self._ground_hover or self._ground_drag is not None else 15.0
         r, z = self._ground_radius(), self._ground_level
-        square = np.array([[r, r, z], [-r, r, z], [-r, -r, z], [r, -r, z], [r, r, z]], dtype=np.float32)
+        square = np.array(
+            [[r, r, z], [-r, r, z], [-r, -r, z], [r, -r, z], [r, r, z]], dtype=np.float32
+        )
         if self._ground_frame is None:
-            self._ground_frame = gl.GLLinePlotItem(pos=square, color=GROUND_HANDLE_COLOR, width=2, mode="line_strip")
+            self._ground_frame = gl.GLLinePlotItem(
+                pos=square, color=GROUND_HANDLE_COLOR, width=2, mode="line_strip"
+            )
             self.gl_view.addItem(self._ground_frame)
         else:
             self._ground_frame.setData(pos=square)
@@ -1612,7 +1765,9 @@ class Viewport(QWidget):
         length2 = float(axis @ axis)
         if not visible.all() or length2 < 4.0:  # looking straight down: z has no screen direction
             return True
-        self._ground_level = start_level + float(np.array([delta.x(), delta.y()]) @ axis) / length2 * self._spread
+        self._ground_level = (
+            start_level + float(np.array([delta.x(), delta.y()]) @ axis) / length2 * self._spread
+        )
         self._update_ground()
         return True
 
@@ -1651,7 +1806,9 @@ class Viewport(QWidget):
         depth = -(view @ np.append(anchor, 1.0))[2]
         # pyqtgraph's fov is horizontal (see GLViewWidget.projectionMatrix).
         w = max(self.gl_view.width(), 1)
-        units_per_px = 2.0 * max(depth, 1e-6) * np.tan(np.radians(self.gl_view.opts["fov"]) / 2.0) / w
+        units_per_px = (
+            2.0 * max(depth, 1e-6) * np.tan(np.radians(self.gl_view.opts["fov"]) / 2.0) / w
+        )
         return (right * dx - up * dy) * units_per_px
 
     # -------------------------------------------------------- box selection
@@ -1675,7 +1832,9 @@ class Viewport(QWidget):
             return None
         camera = self.gl_view.cameraPosition()
         eye = np.array([camera.x(), camera.y(), camera.z()])
-        depth = np.linalg.norm(self._model_to_display(np.asarray(pts)[near].astype(np.float64)) - eye, axis=1)
+        depth = np.linalg.norm(
+            self._model_to_display(np.asarray(pts)[near].astype(np.float64)) - eye, axis=1
+        )
         return np.asarray(pts)[near[int(np.argmin(depth))]].astype(np.float64)
 
     def _measure_press(self, event) -> bool:
@@ -1689,7 +1848,9 @@ class Viewport(QWidget):
         self._measure_points.append(point)
         self._draw_measurement()
         if len(self._measure_points) == 2:
-            self.measured.emit(float(np.linalg.norm(self._measure_points[1] - self._measure_points[0])))
+            self.measured.emit(
+                float(np.linalg.norm(self._measure_points[1] - self._measure_points[0]))
+            )
         return True
 
     def clear_measurement(self) -> None:
@@ -1704,9 +1865,13 @@ class Viewport(QWidget):
             return
         pts = np.asarray(self._measure_points, dtype=np.float32)
         if self._measure_marks is None:
-            self._measure_marks = gl.GLScatterPlotItem(pos=pts, color=MEASURE_COLOR, size=12, pxMode=True)
+            self._measure_marks = gl.GLScatterPlotItem(
+                pos=pts, color=MEASURE_COLOR, size=12, pxMode=True
+            )
             self._measure_marks.setGLOptions("opaque")
-            self._measure_line = gl.GLLinePlotItem(pos=pts, color=MEASURE_COLOR, width=3, mode="line_strip")
+            self._measure_line = gl.GLLinePlotItem(
+                pos=pts, color=MEASURE_COLOR, width=3, mode="line_strip"
+            )
             self._measure_line.setGLOptions("opaque")
             self.gl_view.addItem(self._measure_line)
             self.gl_view.addItem(self._measure_marks)
@@ -1735,19 +1900,28 @@ class Viewport(QWidget):
             self.gl_view.addItem(self._marker_dots)
         self._marker_dots.setData(pos=pts, color=colors)
         self._marker_dots.show()
-        for (xyz, label, rgba) in markers:
+        for xyz, label, rgba in markers:
             font = QFont()
             font.setBold(True)
-            text = gl.GLTextItem(pos=np.asarray(xyz, dtype=np.float32), text=f"  {label}",
-                                 color=tuple(int(255 * c) for c in rgba), font=font)
+            text = gl.GLTextItem(
+                pos=np.asarray(xyz, dtype=np.float32),
+                text=f"  {label}",
+                color=tuple(int(255 * c) for c in rgba),
+                font=font,
+            )
             self.gl_view.addItem(text)
             self._marker_labels.append(text)
         self._apply_model_transform()
 
     # ------------------------------------------------------------ floor plan
 
-    def set_plan_overlay(self, walls: list[tuple[np.ndarray, bool]], openings: np.ndarray, plane: np.ndarray | None,
-                         opacity: float) -> None:
+    def set_plan_overlay(
+        self,
+        walls: list[tuple[np.ndarray, bool]],
+        openings: np.ndarray,
+        plane: np.ndarray | None,
+        opacity: float,
+    ) -> None:
         """A floor plan over the model, in cloud coordinates: walls as
         prisms ((8, 3): the footprint at the bottom, then at the top;
         measured or not), openings as (k, 2, 3) segments and the cutting
@@ -1758,31 +1932,55 @@ class Viewport(QWidget):
         a = float(np.clip(opacity, 0.0, 1.0))
         if walls:
             corners = self._to_model(np.concatenate([w for w, _m in walls]).astype(np.float32))
-            box = np.array([[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-                            *[[i, (i + 1) % 4, (i + 1) % 4 + 4] for i in range(4)],
-                            *[[i, (i + 1) % 4 + 4, i + 4] for i in range(4)]])
+            box = np.array(
+                [
+                    [0, 2, 1],
+                    [0, 3, 2],
+                    [4, 5, 6],
+                    [4, 6, 7],
+                    *[[i, (i + 1) % 4, (i + 1) % 4 + 4] for i in range(4)],
+                    *[[i, (i + 1) % 4 + 4, i + 4] for i in range(4)],
+                ]
+            )
             faces = np.concatenate([box + 8 * k for k in range(len(walls))])
-            colours = np.concatenate([np.tile(PLAN_WALL_COLOR if m else PLAN_WALL_DEFAULT_COLOR, (len(box), 1))
-                                      for _w, m in walls]).astype(np.float32)
+            colours = np.concatenate(
+                [
+                    np.tile(PLAN_WALL_COLOR if m else PLAN_WALL_DEFAULT_COLOR, (len(box), 1))
+                    for _w, m in walls
+                ]
+            ).astype(np.float32)
             colours[:, 3] = a
-            item = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=corners, faces=faces, faceColors=colours),
-                                 smooth=False, drawEdges=a > 0, edgeColor=(0.1, 0.05, 0.02, min(1.0, a + 0.2)))
+            item = gl.GLMeshItem(
+                meshdata=gl.MeshData(vertexes=corners, faces=faces, faceColors=colours),
+                smooth=False,
+                drawEdges=a > 0,
+                edgeColor=(0.1, 0.05, 0.02, min(1.0, a + 0.2)),
+            )
             item.setGLOptions("translucent" if a < 1 else "opaque")
             self._plan_items.append(item)
         if len(openings):
             segs = self._to_model(np.asarray(openings, dtype=np.float32).reshape(-1, 3))
-            item = gl.GLLinePlotItem(pos=segs, color=(*PLAN_OPENING_COLOR[:3], max(a, 0.4)), width=3, mode="lines")
+            item = gl.GLLinePlotItem(
+                pos=segs, color=(*PLAN_OPENING_COLOR[:3], max(a, 0.4)), width=3, mode="lines"
+            )
             item.setGLOptions("translucent")
             self._plan_items.append(item)
         if plane is not None:
             quad = self._to_model(np.asarray(plane, dtype=np.float32))
-            fill = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=quad, faces=np.array([[0, 1, 2], [0, 2, 3]]),
-                                                      faceColors=np.tile((*PLAN_PLANE_COLOR[:3], 0.12 * a + 0.04),
-                                                                         (2, 1)).astype(np.float32)),
-                                 smooth=False)
+            fill = gl.GLMeshItem(
+                meshdata=gl.MeshData(
+                    vertexes=quad,
+                    faces=np.array([[0, 1, 2], [0, 2, 3]]),
+                    faceColors=np.tile((*PLAN_PLANE_COLOR[:3], 0.12 * a + 0.04), (2, 1)).astype(
+                        np.float32
+                    ),
+                ),
+                smooth=False,
+            )
             fill.setGLOptions("translucent")
-            outline = gl.GLLinePlotItem(pos=np.r_[quad, quad[:1]], color=PLAN_PLANE_COLOR, width=1.5,
-                                        mode="line_strip")
+            outline = gl.GLLinePlotItem(
+                pos=np.r_[quad, quad[:1]], color=PLAN_PLANE_COLOR, width=1.5, mode="line_strip"
+            )
             outline.setGLOptions("translucent")
             self._plan_items += [fill, outline]
         for item in self._plan_items:
@@ -1797,7 +1995,10 @@ class Viewport(QWidget):
         if point is not None and normal is not None:
             n = np.asarray(normal, dtype=np.float64) @ self._up_rotation.T.astype(np.float64)
             n /= max(np.linalg.norm(n), 1e-12)
-            section = (self._to_model(np.asarray(point, dtype=np.float32)[None])[0].astype(np.float64), n)
+            section = (
+                self._to_model(np.asarray(point, dtype=np.float32)[None])[0].astype(np.float64),
+                n,
+            )
         if section is None and self._section is None:
             return
         self._section = section
@@ -1819,7 +2020,9 @@ class Viewport(QWidget):
             return None
         camera = self.gl_view.cameraPosition()
         eye = np.array([camera.x(), camera.y(), camera.z()])
-        depth = np.linalg.norm(self._model_to_display(self._displayed_xyz[near].astype(np.float64)) - eye, axis=1)
+        depth = np.linalg.norm(
+            self._model_to_display(self._displayed_xyz[near].astype(np.float64)) - eye, axis=1
+        )
         return int(self._displayed_original_indices[near[int(np.argmin(depth))]])
 
     def _pick_press(self, event) -> bool:
@@ -1848,7 +2051,10 @@ class Viewport(QWidget):
         if not self._painting:
             return False
         pos = event.position()
-        if self._paint_last is not None and np.hypot(pos.x() - self._paint_last.x(), pos.y() - self._paint_last.y()) < 6:
+        if (
+            self._paint_last is not None
+            and np.hypot(pos.x() - self._paint_last.x(), pos.y() - self._paint_last.y()) < 6
+        ):
             return True
         self._paint_last = pos
         index = self._point_under(pos, 10.0)
@@ -1866,7 +2072,10 @@ class Viewport(QWidget):
     def _box_select_press(self, event) -> bool:
         if not (
             event.button() == Qt.MouseButton.LeftButton
-            and (self.tool_mode == "select" or event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            and (
+                self.tool_mode == "select"
+                or event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            )
             and self._displayed_xyz is not None
         ):
             return False
@@ -1879,7 +2088,9 @@ class Viewport(QWidget):
     def _box_select_move(self, event) -> bool:
         if not self._box_selecting:
             return False
-        self._rubber_band.setGeometry(QRect(self._rubber_band_origin, event.position().toPoint()).normalized())
+        self._rubber_band.setGeometry(
+            QRect(self._rubber_band_origin, event.position().toPoint()).normalized()
+        )
         return True
 
     def _box_select_release(self, event) -> bool:
@@ -1906,7 +2117,9 @@ class Viewport(QWidget):
     def _project_model_to_screen(self, xyz: np.ndarray):
         return self._project_display_to_screen(self._model_to_display(xyz.astype(np.float64)))
 
-    def _project_display_to_screen(self, xyz: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    def _project_display_to_screen(
+        self, xyz: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
         """Display space -> widget-pixel coordinates, using the GL view's
         actual projection and view matrices so hit-testing matches what is
         drawn."""
@@ -1970,7 +2183,11 @@ class Viewport(QWidget):
         return int(self._selected_mask.sum())
 
     def _refresh_selection_colors(self) -> None:
-        if self._scatter is None or self._displayed_base_rgba is None or self._selected_mask is None:
+        if (
+            self._scatter is None
+            or self._displayed_base_rgba is None
+            or self._selected_mask is None
+        ):
             return
         rgba = self._displayed_base_rgba.copy()
         rgba[self._selected_mask] = np.array(self._selection_color, dtype=np.float32)
@@ -1981,7 +2198,9 @@ class Viewport(QWidget):
             return
         if not self._selected_mask.any():
             return
-        self.points_delete_requested.emit(self._displayed_original_indices[self._selected_mask].tolist())
+        self.points_delete_requested.emit(
+            self._displayed_original_indices[self._selected_mask].tolist()
+        )
 
     # --------------------------------------------------------------- events
 
@@ -2050,16 +2269,26 @@ class Viewport(QWidget):
         pan_buttons = Qt.MouseButton.RightButton | Qt.MouseButton.MiddleButton
         if etype == event.Type.MouseButtonPress and event.button() & pan_buttons:
             self._pan_last = event.position()
-            self._right_press = event.position() if event.button() == Qt.MouseButton.RightButton else None
+            self._right_press = (
+                event.position() if event.button() == Qt.MouseButton.RightButton else None
+            )
             return True
-        if etype == event.Type.MouseMove and self._pan_last is not None and event.buttons() & pan_buttons:
+        if (
+            etype == event.Type.MouseMove
+            and self._pan_last is not None
+            and event.buttons() & pan_buttons
+        ):
             pos = event.position()
             diff = pos - self._pan_last
             self._pan_last = pos
             self.gl_view.pan(diff.x(), diff.y(), 0, relative="view")
             self._schedule_gimbal_update()
             return True
-        if etype == event.Type.MouseButtonRelease and event.button() & pan_buttons and self._pan_last is not None:
+        if (
+            etype == event.Type.MouseButtonRelease
+            and event.button() & pan_buttons
+            and self._pan_last is not None
+        ):
             if not event.buttons() & pan_buttons:
                 self._pan_last = None
             start, self._right_press = self._right_press, None
@@ -2077,14 +2306,18 @@ class Viewport(QWidget):
         # leak into the menu.
         menu = QMenu(self.window())
         point = self._nearest_model_point(pos)
-        here = menu.addAction("Center View Here", lambda: self.center_view(self._model_to_display(point)))
+        here = menu.addAction(
+            "Center View Here", lambda: self.center_view(self._model_to_display(point))
+        )
         here.setEnabled(point is not None)
         if point is None:
             here.setToolTip("No point or model under the cursor")
         menu.addAction("Center View", lambda: self.center_view(None))
         menu.addAction("Reset View", self.reset_view)
         menu.addSeparator()
-        ortho = menu.addAction("Orthographic\t5", lambda: self.set_orthographic(not self.orthographic))
+        ortho = menu.addAction(
+            "Orthographic\t5", lambda: self.set_orthographic(not self.orthographic)
+        )
         ortho.setCheckable(True)
         ortho.setChecked(self.orthographic)
         views = menu.addMenu("Predefined Views")
@@ -2103,7 +2336,9 @@ class Viewport(QWidget):
         distance; None: the middle of the region (or of the model)."""
         if display_point is None:
             bounds = self.current_bounds()
-            display_point = np.asarray(bounds[0], dtype=np.float64) if bounds is not None else np.zeros(3)
+            display_point = (
+                np.asarray(bounds[0], dtype=np.float64) if bounds is not None else np.zeros(3)
+            )
         x, y, z = (float(v) for v in display_point)
         self.gl_view.setCameraPosition(pos=Vector(x, y, z))
         self._schedule_gimbal_update()
@@ -2142,9 +2377,14 @@ class Viewport(QWidget):
         r = near * np.tan(0.5 * np.radians(opts["fov"]))
         t = r * h / w
         matrix = QMatrix4x4()
-        matrix.frustum(r * ((region[0] - x0) * (2.0 / w) - 1), r * ((region[0] + region[2] - x0) * (2.0 / w) - 1),
-                       t * ((region[1] - y0) * (2.0 / h) - 1), t * ((region[1] + region[3] - y0) * (2.0 / h) - 1),
-                       near, far)
+        matrix.frustum(
+            r * ((region[0] - x0) * (2.0 / w) - 1),
+            r * ((region[0] + region[2] - x0) * (2.0 / w) - 1),
+            t * ((region[1] - y0) * (2.0 / h) - 1),
+            t * ((region[1] + region[3] - y0) * (2.0 / h) - 1),
+            near,
+            far,
+        )
         return matrix
 
     def _apparent_distance(self) -> float:
@@ -2153,8 +2393,11 @@ class Viewport(QWidget):
         opts = self.gl_view.opts
         if not self.orthographic:
             return float(opts["distance"])
-        return float(opts["distance"]) * np.tan(np.radians(opts["fov"]) / 2) / np.tan(
-            np.radians(self._perspective_fov) / 2)
+        return (
+            float(opts["distance"])
+            * np.tan(np.radians(opts["fov"]) / 2)
+            / np.tan(np.radians(self._perspective_fov) / 2)
+        )
 
     def _fitting_distance(self) -> float:
         """Camera distance that frames the model, in either projection."""
@@ -2170,8 +2413,12 @@ class Viewport(QWidget):
         region."""
         if self._region_center is None or self._region_half is None:
             return None
-        signs = np.array([[1 if k & (1 << i) else -1 for i in range(3)] for k in range(8)], dtype=np.float64)
-        display = np.asarray(self._region_center, dtype=np.float64) + signs * np.asarray(self._region_half, dtype=np.float64)
+        signs = np.array(
+            [[1 if k & (1 << i) else -1 for i in range(3)] for k in range(8)], dtype=np.float64
+        )
+        display = np.asarray(self._region_center, dtype=np.float64) + signs * np.asarray(
+            self._region_half, dtype=np.float64
+        )
         model = (display - self._model_translation) @ self._model_rotation  # inverse rotation
         return (model + self._origin) @ self._up_rotation.astype(np.float64)
 
@@ -2207,7 +2454,8 @@ class Viewport(QWidget):
         paths = [
             Path(url.toLocalFile())
             for url in event.mimeData().urls()
-            if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES | VIDEO_SUFFIXES
+            if url.isLocalFile()
+            and Path(url.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES | VIDEO_SUFFIXES
         ]
         if not paths:
             return

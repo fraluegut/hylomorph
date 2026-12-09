@@ -19,7 +19,7 @@ def _wall(h=300, w=600, course=50, stone=100):
         off = (stone // 2) * (r % 2)
         for x0 in range(-off, w, stone):
             n += 1
-            lab[y0 + 2:y0 + course - 2, max(0, x0 + 2):max(0, x0 + stone - 2)] = n
+            lab[y0 + 2 : y0 + course - 2, max(0, x0 + 2) : max(0, x0 + stone - 2)] = n
     return lab
 
 
@@ -38,7 +38,7 @@ class _FakeSam:
 
     def masks(self, points, pred_iou=st.PRED_IOU, stability=st.STABILITY):
         out = []
-        view = self.lab[self.y0:self.y0 + self.side, self.x0:self.x0 + self.side]
+        view = self.lab[self.y0 : self.y0 + self.side, self.x0 : self.x0 + self.side]
         for x, y in points.astype(int):
             n = view[y, x]
             if n == 0:
@@ -56,7 +56,7 @@ def test_tiles_cover_the_view_overlapping():
     assert side == 300
     cover = np.zeros((700, 1300), int)
     for x0, y0, s in tiles:
-        cover[y0:y0 + s, x0:x0 + s] += 1
+        cover[y0 : y0 + s, x0 : x0 + s] += 1
     assert cover.min() >= 1 and cover[150:550, 150:1150].min() >= 2
 
 
@@ -69,7 +69,9 @@ def test_a_stone_is_whole_stone_sized_compact_and_in_the_masonry():
     cut = np.zeros_like(m)
     cut[0:50, 100:200] = True  # truncated by the tile's top
     assert st._stone(cut, 0, 0, SCALE, edges, masonry) is None
-    assert st._stone(cut, 0, 0, SCALE, (False, True, True, True), masonry) is not None  # the view's own edge
+    assert (
+        st._stone(cut, 0, 0, SCALE, (False, True, True, True), masonry) is not None
+    )  # the view's own edge
     tiny = np.zeros_like(m)
     tiny[100:104, 100:200] = True  # a strip of mortar
     assert st._stone(tiny, 0, 0, SCALE, edges, masonry) is None
@@ -136,13 +138,37 @@ def test_stones_join_the_shapes_nested_in_their_wall():
     shapes = []
     for k, (m, name, kind) in enumerate([(wall, "Wall", "structure"), (door, "Door", "opening")]):
         c, box = sh._crop(m)
-        shapes.append(sh.Shape(k, c, box, np.zeros((4, 2)), "rectangle", int(c.sum()), 0.9, "colour",
-                               name=name, kind=kind))
+        shapes.append(
+            sh.Shape(
+                k,
+                c,
+                box,
+                np.zeros((4, 2)),
+                "rectangle",
+                int(c.sum()),
+                0.9,
+                "colour",
+                name=name,
+                kind=kind,
+            )
+        )
     dup = np.zeros((h, w), bool)
     dup[20:60, 20:100] = True
     c, box = sh._crop(dup)
-    shapes.append(sh.Shape(2, c, box, np.zeros((4, 2)), "rectangle", int(c.sum()), 0.9, "colour",
-                           name="Ashlar", kind="structure"))
+    shapes.append(
+        sh.Shape(
+            2,
+            c,
+            box,
+            np.zeros((4, 2)),
+            "rectangle",
+            int(c.sum()),
+            0.9,
+            "colour",
+            name="Ashlar",
+            kind="structure",
+        )
+    )
     sh.nest(shapes)
     masonry = sh.masonry_map(shapes, np.ones((h, w), bool))
     assert not masonry[100, 150] and masonry[30, 30]
