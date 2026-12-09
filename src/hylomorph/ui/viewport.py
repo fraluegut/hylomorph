@@ -135,6 +135,10 @@ _UP_AXIS_ROTATIONS: dict[str, np.ndarray] = {
 }
 
 THUMB_SIZE = 96
+#: Up to this many aligned cameras every frustum carries its photo; above
+#: it only the selected ones do. Each photo is its own texture and draw
+#: call: a thousand of them took 90 ms a frame, the frustums alone 3 ms.
+THUMBNAILS_FOR_ALL_UP_TO = 150
 HANDLE_PICK_RADIUS_PX = 14
 RING_PICK_RADIUS_PX = 8
 GIMBAL_RADIUS_FRACTION = 0.22  # of camera distance, so it keeps a constant on-screen size
@@ -314,7 +318,8 @@ class Viewport(QWidget):
         self._selected_cameras: set[str] = set()
         self._camera_apex: tuple[list[str], np.ndarray] = ([], np.zeros((0, 3)))
         self._click_pos = None
-        self._thumb_items: list[tuple[gl.GLImageItem, np.ndarray]] = []  # (item, local->model)
+        #: image name -> (item, local->model, the thumbnail it shows)
+        self._thumb_items: dict[str, tuple[gl.GLImageItem, np.ndarray, np.ndarray]] = {}
         self._rings: list[gl.GLLinePlotItem] = []
         self._region_lines: gl.GLLinePlotItem | None = None
         self._region_handles: gl.GLScatterPlotItem | None = None
@@ -618,7 +623,7 @@ class Viewport(QWidget):
         ):
             if item is not None:
                 item.setTransform(transform)
-        for item, local in self._thumb_items:
+        for item, local, _data in self._thumb_items.values():
             item.setTransform(Transform3D(*(matrix @ local).flatten().tolist()))
 
     # ------------------------------------------------------------- geometry
@@ -1286,10 +1291,8 @@ class Viewport(QWidget):
     # -------------------------------------------------------------- cameras
 
     def _update_cameras(self) -> None:
-        for item, _local in self._thumb_items:
-            self.gl_view.removeItem(item)
-        self._thumb_items = []
         if not (self.show_cameras and self._camera_poses):
+            self._keep_thumbnails(set())
             for item in (self._frustum_lines, self._frustum_selected):
                 if item is not None:
                     item.hide()
@@ -1300,6 +1303,14 @@ class Viewport(QWidget):
         segments: list[np.ndarray] = []
         chosen: list[np.ndarray] = []
         apexes = []
+        if len(self._camera_poses) <= THUMBNAILS_FOR_ALL_UP_TO:
+            with_photo = {p.image_name for p in self._camera_poses}
+        else:
+            with_photo = {
+                p.image_name for p in self._camera_poses if p.image_name in self._selected_cameras
+            }
+            with_photo = set(sorted(with_photo)[:THUMBNAILS_FOR_ALL_UP_TO])
+        kept: set[str] = set()
         for pose in self._camera_poses:
             rot = self._up_rotation @ np.asarray(pose.world_from_cam, dtype=np.float32)
             apex = self._to_model(np.asarray([pose.center], dtype=np.float32))[0]
@@ -1319,7 +1330,11 @@ class Viewport(QWidget):
             for i in range(4):
                 target += [apex, base[i], base[i], base[(i + 1) % 4]]
             apexes.append(apex)
-            self._add_thumbnail(pose, rot, apex, depth, half_w, half_h)
+            if pose.image_name in with_photo and self._add_thumbnail(
+                pose, rot, apex, depth, half_w, half_h
+            ):
+                kept.add(pose.image_name)
+        self._keep_thumbnails(kept)
         self._camera_apex = (
             [p.image_name for p in self._camera_poses],
             np.asarray(apexes, dtype=np.float64),
@@ -1358,10 +1373,13 @@ class Viewport(QWidget):
         depth: float,
         half_w: float,
         half_h: float,
-    ) -> None:
+    ) -> bool:
+        """Put this camera's photo on its frustum; False if not ready yet.
+        An item already showing the same photo in the same place is kept:
+        a new selection must not re-upload a thousand textures."""
         data = self._thumbnail(pose.image_name)
         if data is None:
-            return
+            return False
         tw, th = data.shape[0], data.shape[1]
         # Local image-item coords (u, v) in [0,tw]x[0,th] -> camera coords on
         # the frustum base (x right, y down, z = depth) -> model space.
@@ -1377,9 +1395,21 @@ class Viewport(QWidget):
         cam_to_model = np.eye(4)
         cam_to_model[:3, :3] = rot
         cam_to_model[:3, 3] = apex
+        local = cam_to_model @ local_to_cam
+        old = self._thumb_items.get(pose.image_name)
+        if old is not None:
+            if old[2] is data and np.array_equal(old[1], local):
+                return True
+            self.gl_view.removeItem(old[0])
         item = gl.GLImageItem(data, smooth=True)
         self.gl_view.addItem(item)
-        self._thumb_items.append((item, cam_to_model @ local_to_cam))
+        self._thumb_items[pose.image_name] = (item, local, data)
+        return True
+
+    def _keep_thumbnails(self, names: set[str]) -> None:
+        """Take every camera photo off the view but these."""
+        for name in [n for n in self._thumb_items if n not in names]:
+            self.gl_view.removeItem(self._thumb_items.pop(name)[0])
 
     def _on_thumbnails_ready(self) -> None:
         if self._camera_poses and self.show_cameras and self._stack.currentWidget() is self.gl_view:
