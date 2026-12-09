@@ -541,7 +541,12 @@ class MainWindow(
             if shortcut:
                 action.setShortcut(QKeySequence(shortcut))
             if slot:
-                action.triggered.connect(slot)
+                # triggered(checked) would land in a slot's first optional
+                # argument (a path, a settings object…): only a checkable
+                # action passes it on.
+                action.triggered.connect(
+                    slot if checkable else (lambda _checked=False, s=slot: s())
+                )
             action.setCheckable(checkable)
             action.setEnabled(enabled)
             if tip or shortcut:
