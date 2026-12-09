@@ -21,7 +21,7 @@ import numpy as np
 from hylomorph.core.chunk import Chunk, PhotoSet, ReconstructionStatus, staged_names
 from hylomorph.core.exceptions import EngineNotAvailableError
 from hylomorph.core.image import AlignmentStatus, Image
-from hylomorph.core.paths import is_slow_mount
+from hylomorph.core.paths import is_slow_mount, link_or_copy
 from hylomorph.engines.cancel import CancelToken, check, colmap_token
 
 ProgressCallback = Callable[[str], None]
@@ -816,7 +816,7 @@ def _stage_images(
         if is_slow_mount(source):
             to_copy.append((image, target))
         else:
-            target.symlink_to(source)
+            link_or_copy(target, source)
 
     started = time.monotonic()
     for i, (image, target) in enumerate(to_copy, start=1):

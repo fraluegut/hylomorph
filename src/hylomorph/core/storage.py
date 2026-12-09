@@ -9,6 +9,8 @@ candidates: only these versioned outputs inside the project's data folder.
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -36,10 +38,20 @@ CANDIDATE_GLOBS = (
 )
 
 
+#: An absolute path as a project stores it: /…, C:\… or C:/…, \\server\….
+_ABSOLUTE = re.compile(r"^(/|[A-Za-z]:[\\/]|\\\\)")
+
+
+def _key(path: str | Path) -> str:
+    """A path in the form to compare: normalised, the case folded where
+    the system ignores it (Windows), with the system's separator."""
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
 def _paths_in(value: Any, found: set[str]) -> None:
     if isinstance(value, str):
-        if value.startswith("/"):
-            found.add(value.rstrip("/"))
+        if _ABSOLUTE.match(value):
+            found.add(_key(value))
     elif isinstance(value, dict):
         for item in value.values():
             _paths_in(item, found)
@@ -48,19 +60,25 @@ def _paths_in(value: Any, found: set[str]) -> None:
             _paths_in(item, found)
 
 
+def _inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
 def unreferenced(root: Path, states: list[dict[str, Any]]) -> list[Path]:
     references: set[str] = set()
     for state in states:
         _paths_in(state, references)
     chosen: list[Path] = []
+    chosen_keys: list[str] = []
     for pattern in CANDIDATE_GLOBS:
         for candidate in sorted(root.glob(pattern)):
-            text = str(candidate)
-            if any(text.startswith(str(parent) + "/") for parent in chosen):
+            key = _key(candidate)
+            if any(_inside(key, parent) for parent in chosen_keys):
                 continue  # inside a folder that is going anyway
-            if any(ref == text or ref.startswith(text + "/") for ref in references):
+            if any(_inside(ref, key) for ref in references):
                 continue
             chosen.append(candidate)
+            chosen_keys.append(key)
     return chosen
 
 

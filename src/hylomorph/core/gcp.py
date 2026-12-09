@@ -343,7 +343,7 @@ def crs_label(epsg: int | None) -> str:
 
 
 def export_errors_csv(results: list[MarkerResult], path: Path) -> Path:
-    with path.open("w", newline="") as f:
+    with path.open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
         w.writerow(
             [

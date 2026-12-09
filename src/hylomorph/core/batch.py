@@ -234,12 +234,13 @@ def _show(name: str, value: Any) -> str:
 
 def save_jobs(path: Path, jobs: list[BatchJob]) -> None:
     Path(path).write_text(
-        json.dumps({"hylomorph_batch": 1, "jobs": [asdict(j) for j in jobs]}, indent=1)
+        json.dumps({"hylomorph_batch": 1, "jobs": [asdict(j) for j in jobs]}, indent=1),
+        encoding="utf-8",
     )
 
 
 def load_jobs(path: Path) -> list[BatchJob]:
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or "jobs" not in data:
         raise ValueError("Not a Hylomorph batch file")
     return [BatchJob(**job) for job in data["jobs"]]

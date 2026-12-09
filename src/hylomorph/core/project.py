@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 from datetime import UTC, datetime
@@ -209,8 +210,8 @@ def _repoint_links(folder: Path, old: str, new: str) -> int:
     for link in folder.rglob("*"):
         if not link.is_symlink():
             continue
-        target = str(link.readlink())
-        if target == old or target.startswith(old + "/"):
+        target = str(link.readlink()).removeprefix("\\\\?\\")  # Windows' long-path form
+        if target == old or target.startswith((old + "/", old + "\\")):
             link.unlink()
             link.symlink_to(new + target[len(old) :])
             changed += 1
@@ -227,10 +228,12 @@ def _repair_scratch_links(data_dir: Path) -> int:
     for link in data_dir.rglob("*"):
         if not link.is_symlink() or link.exists():
             continue
-        target = str(link.readlink())
+        target = str(link.readlink()).removeprefix("\\\\?\\")  # Windows' long-path form
         if not target.startswith(prefix):
             continue
-        rest = target[len(prefix) :].partition("/")[2]
+        # past the scratch folder's own name, whatever the separator
+        parts = re.split(r"[\\/]", target[len(prefix) :], maxsplit=1)
+        rest = parts[1] if len(parts) > 1 else ""
         fixed = data_dir / rest
         if rest and fixed.exists():
             link.unlink()

@@ -581,7 +581,7 @@ def export_stack_svg(
         ),
         "</svg>",
     ]
-    path.write_text("\n".join(lines))
+    path.write_text("\n".join(lines), encoding="utf-8")
     return path
 
 
@@ -633,7 +633,7 @@ def export_stack_dxf(path: Path, polygons: list[np.ndarray]) -> Path:
             out += ["0", "VERTEX", "8", "PLAN", "10", f"{x:.4f}", "20", f"{y:.4f}", "30", "0.0"]
         out += ["0", "SEQEND", "8", "PLAN"]
     out += ["0", "ENDSEC", "0", "EOF"]
-    path.write_text("\n".join(out) + "\n")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
     return path
 
 
@@ -766,7 +766,7 @@ def export_svg(
         f"{f'  ·  1:{scale}' if units == 'm' else ''}  ·  {_esc(s.name)}, {what}</text></g>"
     )
     lines.append("</svg>")
-    path.write_text("\n".join(lines))
+    path.write_text("\n".join(lines), encoding="utf-8")
     return path
 
 
@@ -890,7 +890,7 @@ def export_dxf(
             ]
         out += ["0", "SEQEND", "8", f"SYMBOL_{cls.upper()}"]
     out += ["0", "ENDSEC", "0", "EOF"]
-    path.write_text("\n".join(out) + "\n")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
     return path
 
 

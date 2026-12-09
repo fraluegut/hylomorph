@@ -526,5 +526,5 @@ def contours_geojson(lines: list[Contour], path, epsg: int | None = None) -> Non
     data: dict = {"type": "FeatureCollection", "features": features}
     if epsg:
         data["crs"] = {"type": "name", "properties": {"name": f"urn:ogc:def:crs:EPSG::{epsg}"}}
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f)

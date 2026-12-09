@@ -401,11 +401,11 @@ def build_flow(
 
 
 def save_flow(path: Path, flow: dict[str, Any]) -> None:
-    Path(path).write_text(json.dumps(flow, indent=1, ensure_ascii=False))
+    Path(path).write_text(json.dumps(flow, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
 def load_flow(path: Path) -> dict[str, Any]:
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise ValueError("Not a Hylomorph processing flow")
     if int(data.get("format_version", 0)) > FORMAT_VERSION:
