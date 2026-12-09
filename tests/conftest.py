@@ -6,3 +6,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # go to a throwaway folder, not the user's ~/.config.
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="hylomorph_test_config_")
 os.environ["APPDATA"] = os.environ["XDG_CONFIG_HOME"]  # the same on Windows
+
+# No test imports photos to have them aligned behind its back (the quick
+# look after import); the tests of that turn it on themselves.
+from PySide6.QtCore import QSettings
+
+QSettings("Hylomorph", "Hylomorph Studio").setValue("workflow/quick_look_after_import", False)

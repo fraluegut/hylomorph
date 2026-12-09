@@ -588,6 +588,14 @@ class MainWindow(
             tip="Align only the photos added since the last alignment, into it: the cameras already aligned "
             "stay where they are, so the region, scale and markers stay valid",
         )
+        self.act_quick_look = make(
+            "Quick Look After Import",
+            checkable=True,
+            tip="After photos are imported into an unaligned chunk, align them the quick way in the "
+            "background (the window stays usable), so there is something to look at in minutes",
+        )
+        self.act_quick_look.setChecked(self._quick_look_enabled())
+        self.act_quick_look.toggled.connect(self._set_quick_look)
         self.act_enhance = make(
             "Enhance Photos (AI)…",
             self._enhance_photos,
@@ -1292,6 +1300,7 @@ class MainWindow(
         workflow_menu.addActions(
             [self.act_import_photos, self.act_add_folder, self.act_import_video]
         )
+        workflow_menu.addAction(self.act_quick_look)
         workflow_menu.addSeparator()
         workflow_menu.addAction(self.act_enhance)
         # Processing order: tie points -> dense cloud -> model -> texture.
@@ -1905,6 +1914,7 @@ class MainWindow(
         logger.info("Imported %d photo(s)", len(added))
         self._commit(f"Add {len(added)} photo(s)")
         self._refresh_all()
+        self._quick_look()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -1977,6 +1987,7 @@ class MainWindow(
             "act_center_view",
             "act_orthographic",
             "act_exit",
+            "act_quick_look",
             "act_check_updates",
             "act_github",
         }

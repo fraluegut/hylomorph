@@ -41,6 +41,7 @@ class StagesMixin(WindowPart):
         log_dir: Path | None = None,
         step: tuple[str, object, dict | None] | None = None,
         live=None,
+        background: bool = False,
     ) -> None:
         """Run an engine stage off the GUI thread, with a progress dialog
         (overall bar from the time estimate, step bar from real counts),
@@ -52,7 +53,8 @@ class StagesMixin(WindowPart):
         revises the time left as the parts go by, and each part learns
         its own factor. `live`: a GUI-side handler for what the stage sends
         to its `preview` callback (the model as it forms); the viewport's
-        live picture is let go when the stage ends.
+        live picture is let go when the stage ends. `background`: no progress
+        window at first, only the status-bar button that opens it.
         """
         if self._stage_thread is not None:
             QMessageBox.information(self, label, "Another stage is already running.")
@@ -119,7 +121,10 @@ class StagesMixin(WindowPart):
         )
         self._progress.cancel_requested.connect(self._cancel_stage)
         self._progress.summary.connect(self._show_stage_summary)
-        self._progress.show()
+        if background:
+            self._show_stage_summary(label)
+        else:
+            self._progress.show()
         self._step_started = time.monotonic()
 
         self._stage_thread.started.connect(self._stage_worker.run)
