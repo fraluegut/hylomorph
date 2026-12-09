@@ -76,6 +76,11 @@ def test_open_corrupt_file_raises(tmp_path: Path) -> None:
         Project.open(bad)
 
 
+def _target(link: Path) -> Path:
+    """Where a link points, without Windows' long-path prefix."""
+    return Path(str(link.readlink()).removeprefix("\\\\?\\"))
+
+
 def test_links_follow_the_results_into_the_saved_project(tmp_path: Path) -> None:
     """Photos gathered for COLMAP are links; those into the unsaved
     session's scratch folder (video frames) move with it on the first save."""
@@ -94,8 +99,8 @@ def test_links_follow_the_results_into_the_saved_project(tmp_path: Path) -> None
     project.save_as(tmp_path / "p.hyl")
     moved = project.data_dir / "images" / "c" / "original"
     assert (moved / "f_000.jpg").read_bytes() == b"jpg"
-    assert (moved / "f_000.jpg").readlink() == project.data_dir / "video" / "c" / "f_000.jpg"
-    assert (moved / "photo.jpg").readlink() == outside
+    assert _target(moved / "f_000.jpg") == project.data_dir / "video" / "c" / "f_000.jpg"
+    assert _target(moved / "photo.jpg") == outside
 
 
 def test_open_repairs_links_left_into_a_gone_scratch_folder(tmp_path: Path) -> None:
