@@ -1168,3 +1168,7 @@ uv run pytest       # test suite (runs headless via QT_QPA_PLATFORM=offscreen)
 uv run ruff check .
 uv run mypy src
 ```
+
+## License
+
+Hylomorph Studio is free software under the [GNU General Public License v3.0 or later](LICENSE): you may use, study, share and change it; versions you distribute must stay under the same licence, with their source.
