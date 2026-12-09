@@ -13,7 +13,13 @@ from PySide6.QtWidgets import QMessageBox
 from hylomorph.core import provenance
 from hylomorph.core.chunk import ReconstructionStatus
 from hylomorph.engines.colmap import sfm
-from hylomorph.ui.dialogs import format_duration, record_stage_time, stage_factor
+from hylomorph.ui.dialogs import (
+    calibrated_seconds,
+    format_duration,
+    part_factors,
+    record_part_time,
+    record_stage_time,
+)
 from hylomorph.ui.progress import StageProgressDialog
 from hylomorph.ui.task_manager import ERROR, RUNNING, STOPPED, SUCCESS
 from hylomorph.ui.window.base import WindowPart
@@ -31,7 +37,7 @@ class StagesMixin(WindowPart):
         args: tuple,
         on_succeeded,
         kwargs: dict | None = None,
-        estimate: tuple[str, float] | None = None,
+        estimate: tuple[str, float | dict[str, float]] | None = None,
         log_dir: Path | None = None,
         step: tuple[str, object, dict | None] | None = None,
         live=None,
@@ -40,9 +46,11 @@ class StagesMixin(WindowPart):
         (overall bar from the time estimate, step bar from real counts),
         live Console output, a log file and a Cancel button.
 
-        `estimate` is (calibration key, model seconds): the dialog shows the
-        model times this PC's learned factor, and a successful run updates
-        that factor. `live`: a GUI-side handler for what the stage sends
+        `estimate` is (calibration key, model seconds or {part: seconds}):
+        the dialog shows the model times this PC's learned factor, and a
+        successful run updates that factor. Given in parts, the dialog
+        revises the time left as the parts go by, and each part learns
+        its own factor. `live`: a GUI-side handler for what the stage sends
         to its `preview` callback (the model as it forms); the viewport's
         live picture is let go when the stage ends.
         """
@@ -62,6 +70,7 @@ class StagesMixin(WindowPart):
         self._set_workflow_actions_enabled(False)
 
         self._stage_estimate = estimate
+        model_parts = estimate[1] if estimate and isinstance(estimate[1], dict) else None
         # Processing record: (stage, settings, context) of a main stage, so a
         # success adds a step to the chunk's flow (core.provenance).
         self._stage_step = None
@@ -77,7 +86,7 @@ class StagesMixin(WindowPart):
                 import pycolmap
 
                 pycolmap.set_random_seed(provenance.SEED)
-        shown = estimate[1] * stage_factor(estimate[0]) if estimate else None
+        shown = calibrated_seconds(*estimate) if estimate else None
         if shown:
             self.console_panel.append_stage(f"Estimated time: {format_duration(shown)}")
         self._stage_cancelled, self._stage_error = False, ""
@@ -101,8 +110,15 @@ class StagesMixin(WindowPart):
         if live is not None:
             self._stage_worker.show_live(live)
 
-        self._progress = StageProgressDialog(label, shown, self._stage_worker.cancellable, self)
+        calibrated_parts = None
+        if estimate is not None and model_parts is not None:
+            factors = part_factors(estimate[0], model_parts)
+            calibrated_parts = {p: s * factors[p] for p, s in model_parts.items()}
+        self._progress = StageProgressDialog(
+            label, shown, self._stage_worker.cancellable, self, parts=calibrated_parts
+        )
         self._progress.cancel_requested.connect(self._cancel_stage)
+        self._progress.summary.connect(self._show_stage_summary)
         self._progress.show()
         self._step_started = time.monotonic()
 
@@ -143,6 +159,27 @@ class StagesMixin(WindowPart):
             if self._stage_log is not None:
                 chunk.processing_steps[-1]["log"] = str(self._stage_log)
             self._step_awaits_commit = True
+
+    def _show_stage_summary(self, text: str) -> None:
+        """The running stage in the status bar; a click shows its window."""
+        button = getattr(self, "_stage_button", None)
+        if button is None:
+            from PySide6.QtWidgets import QPushButton
+
+            button = QPushButton(self)
+            button.setFlat(True)
+            button.setToolTip("Show the running stage")
+            button.clicked.connect(self._show_stage_window)
+            self.statusBar().addPermanentWidget(button)
+            self._stage_button = button
+        button.setText(f"⏵ {text}")
+        button.show()
+
+    def _show_stage_window(self) -> None:
+        if self._progress is not None:
+            self._progress.show()
+            self._progress.raise_()
+            self._progress.activateWindow()
 
     def _update_progress_dialog(self, message: str) -> None:
         """Step bar: a real fraction when the message carries counts
@@ -239,8 +276,17 @@ class StagesMixin(WindowPart):
         )
         self.console_panel.stop_file()
         if self._stage_ok and self._stage_estimate is not None:
-            record_stage_time(self._stage_estimate[0], elapsed, self._stage_estimate[1])
+            key, model = self._stage_estimate
+            parts = model if isinstance(model, dict) else None
+            record_stage_time(key, elapsed, sum(parts.values()) if parts else float(model))
+            clock = self._progress.clock if self._progress is not None else None
+            if parts and clock is not None:
+                for part, seconds in clock.durations(elapsed).items():
+                    record_part_time(key, part, seconds, parts[part])
         self.resources_panel.project_changed()
+        button = getattr(self, "_stage_button", None)
+        if button is not None:
+            button.hide()
         if self._progress is not None:
             self._progress.finish()
             self._progress.close()
@@ -259,7 +305,7 @@ class StagesMixin(WindowPart):
         self._stage_thread = None
         self._stage_worker = None
         self.viewport.end_live()
-        self._update_action_states()
+        self._set_workflow_actions_enabled(True)
         self._update_history_actions()
         after, self._after_stage = self._after_stage, None
         if after is not None:

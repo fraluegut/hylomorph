@@ -8,12 +8,16 @@ forth.
 
 StageProgressDialog shows two of them: the overall stage, from the time
 estimate (labelled as an estimate), and the current step, from real
-counts reported by the engine (photo 12/148…) when there are any.
+counts reported by the engine (photo 12/148…) when there are any. When
+the estimate comes in parts (features, matching, structure-from-motion…)
+a PhaseClock follows the stage through them and keeps revising what is
+left: the part running from its own pace, the parts to come as planned.
 """
 
 from __future__ import annotations
 
 import math
+import re
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
@@ -57,6 +61,9 @@ class BrickProgressBar(QWidget):
 
     def set_fraction(self, value: float | None) -> None:
         self._value = None if value is None else min(max(value, 0.0), 1.0)
+
+    def fraction(self) -> float | None:
+        return self._value
 
     def _tick(self) -> None:
         if self._value is not None:
@@ -145,8 +152,80 @@ def format_clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
+def _stem(part: str) -> str:
+    """What a part's messages say: its first word, to four letters
+    ("copy from Windows" -> "copy", matching "Copying photos…")."""
+    return re.split(r"[\s(]", part.lower(), maxsplit=1)[0][:4]
+
+
+class PhaseClock:
+    """Where a stage estimated in parts is, and what is left.
+
+    `parts` is {name: seconds}, in the order they run. A step message
+    whose words start like a part's name ("Extracting SIFT features",
+    "Matching…", "Structure-from-Motion: 434/898…") starts that part;
+    parts only go forward. The part running is projected from its own
+    counts once it has some (elapsed / fraction done), otherwise from its
+    plan; the parts still to come count as planned."""
+
+    MIN_FRACTION = 0.02
+    MIN_SECONDS = 10.0
+
+    def __init__(self, parts: dict[str, float]) -> None:
+        self.planned = dict(parts)
+        self.order = list(parts)
+        self._stems = [_stem(p) for p in self.order]
+        self.starts: dict[str, float] = {}
+        self.current = -1
+        self.fraction: float | None = None
+
+    def _part_of(self, text: str) -> int | None:
+        words = re.findall(r"[a-z][a-z-]*", text.lower())
+        for i in range(max(self.current, 0), len(self.order)):
+            if any(w.startswith(self._stems[i]) for w in words):
+                return i
+        return None
+
+    def step(self, now: float, text: str, done: int | None = None, total: int | None = None):
+        index = self._part_of(text)
+        if index is None:
+            return
+        if index > self.current:
+            self.current = index
+            self.starts[self.order[index]] = now
+            self.fraction = None
+        if done is not None and total:
+            self.fraction = min(done / total, 1.0)
+
+    def remaining(self, now: float) -> float:
+        if self.current < 0:
+            return sum(self.planned.values())
+        part = self.order[self.current]
+        ran = now - self.starts[part]
+        if self.fraction and self.fraction >= self.MIN_FRACTION and ran >= self.MIN_SECONDS:
+            left = ran / self.fraction - ran
+        else:
+            left = max(self.planned[part] - ran, 0.0)
+        return left + sum(self.planned[p] for p in self.order[self.current + 1 :])
+
+    def durations(self, end: float) -> dict[str, float]:
+        """How long each part that ran took (the last one until `end`)."""
+        started = [p for p in self.order if p in self.starts]
+        out = {}
+        for i, part in enumerate(started):
+            stop = self.starts[started[i + 1]] if i + 1 < len(started) else end
+            out[part] = stop - self.starts[part]
+        return out
+
+
 class StageProgressDialog(QDialog):
+    """Not modal: the window stays usable behind it, and *Keep Working*
+    hides it (the stage goes on; `summary` feeds a status-bar button
+    that brings it back)."""
+
     cancel_requested = Signal()
+    #: One line for the status bar: "Aligning… · 42% · about 18:12 left".
+    summary = Signal(str)
 
     def __init__(
         self,
@@ -154,14 +233,19 @@ class StageProgressDialog(QDialog):
         estimate_seconds: float | None,
         cancellable: bool,
         parent: QWidget | None = None,
+        parts: dict[str, float] | None = None,
     ):
+        """`parts`: the estimate by part, this PC's correction applied, to
+        revise the time left as the stage goes (see PhaseClock)."""
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.setWindowModality(Qt.WindowModality.WindowModal)
+        self.setWindowModality(Qt.WindowModality.NonModal)
+        self._title = title
         self.setMinimumWidth(620)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self._estimate = estimate_seconds
         self._started = time.monotonic()
+        self.clock = PhaseClock(parts) if parts and len(parts) > 1 else None
 
         layout = QVBoxLayout(self)
         heading = QLabel(f"<b>{title}</b>")
@@ -181,6 +265,12 @@ class StageProgressDialog(QDialog):
 
         row = QHBoxLayout()
         row.addStretch(1)
+        self.hide_button = QPushButton("Keep Working")
+        self.hide_button.setToolTip(
+            "Hide this window: the stage goes on, and the button in the status bar brings it back"
+        )
+        self.hide_button.clicked.connect(self.hide)
+        row.addWidget(self.hide_button)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.setVisible(cancellable)
         self.cancel_button.clicked.connect(self._on_cancel)
@@ -189,12 +279,15 @@ class StageProgressDialog(QDialog):
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._update_overall)
+        self._timer.timeout.connect(self._emit_summary)
         self._timer.start(500)
         self._update_overall()
 
     def set_step(self, text: str, done: int | None = None, total: int | None = None) -> None:
         self.step_label.setText(text)
         self.step.set_fraction(done / total if done is not None and total else None)
+        if self.clock is not None:
+            self.clock.step(time.monotonic() - self._started, text, done, total)
 
     def set_cancelling(self) -> None:
         self.cancel_button.setEnabled(False)
@@ -209,6 +302,9 @@ class StageProgressDialog(QDialog):
         if not self._estimate:
             self.overall.set_fraction(None)
             self.overall_label.setText(f"Elapsed {format_clock(elapsed)}")
+            return
+        if self.clock is not None and self.clock.current >= 0:
+            self._update_revised(elapsed)
             return
         fraction = elapsed / self._estimate
         if fraction < 0.97:
@@ -227,6 +323,33 @@ class StageProgressDialog(QDialog):
                 f"({format_clock(self._estimate)})…"
             )
         self.overall.set_fraction(fraction)
+
+    def _update_revised(self, elapsed: float) -> None:
+        """The estimate revised from how the stage is going: what is left,
+        the total it makes now, and the first estimate beside it."""
+        assert self.clock is not None and self._estimate
+        left = self.clock.remaining(elapsed)
+        total = elapsed + left
+        first = format_clock(self._estimate)
+        if abs(total - self._estimate) < 0.1 * self._estimate:
+            tail = f"(estimated total {first})"
+        else:
+            tail = f"(total now ~{format_clock(total)}; first estimate {first})"
+        self.overall_label.setText(
+            f"Elapsed {format_clock(elapsed)}  ·  about {format_clock(left)} left {tail}"
+        )
+        self.overall.set_fraction(min(elapsed / max(total, 1.0), 0.99))
+
+    def _emit_summary(self) -> None:
+        text = self.overall_label.text().split("  ·  ")
+        left = next((t for t in text if "left" in t), "")
+        left = left.split(" (")[0]
+        fraction = self.overall.fraction()
+        parts = [self._title]
+        if fraction is not None and self._estimate:
+            parts.append(f"{100 * fraction:.0f}%")
+        parts.append(left or text[0])
+        self.summary.emit("  ·  ".join(p for p in parts if p))
 
     def finish(self) -> None:
         self.overall.set_fraction(1.0)
