@@ -10,9 +10,30 @@
 **Beyond Geometry.** Open-source photogrammetry, 3D reconstruction, semantic
 segmentation, material identification and physics-ready model preparation.
 
+![A doorway reconstructed from a phone video: the textured model in the viewport, the frames below](docs/screenshots/model.jpg)
 
-cd /root/dev/hylomorph
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/cloud.jpg" alt="The dense cloud and the cameras of the video, aligned"></td>
+    <td width="50%"><img src="docs/screenshots/studio.jpg" alt="Drawing Studio: the doorway drawn as an elevation, with shadows and the parts recognised"></td>
+  </tr>
+  <tr>
+    <td>Dense cloud and the 113 aligned cameras</td>
+    <td>Drawing Studio: an elevation with shadows, layers and the parts the AI recognised</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/graph.jpg" alt="The processing graph: photos, alignment, dense cloud, model and texture as nodes"></td>
+  </tr>
+  <tr>
+    <td colspan="2">Processing graph: every step a node, with its settings, log and results</td>
+  </tr>
+</table>
+
+```bash
+git clone https://github.com/fraluegut/hylomorph.git
+cd hylomorph
 uv run hylomorph
+```
 
 ## Status
 
