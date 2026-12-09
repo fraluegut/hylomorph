@@ -7,6 +7,8 @@ dependencies. `is_available()` must be checked before calling `align_photos`.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import sqlite3
 import threading
@@ -407,6 +409,95 @@ def _choose_pairing(chunk: Chunk, settings: AlignmentSettings, database_path: Pa
     return choice
 
 
+#: Written beside an alignment's database: what its features and matches
+#: were made from, so a later alignment of the same photos can start
+#: from them instead of from an empty database.
+REUSE_FILE = "reuse.json"
+
+
+def _reuse_keys(
+    chunk: Chunk,
+    settings: AlignmentSettings,
+    names: dict[str, str],
+    image_dir: Path,
+    mask_dir: Path | None,
+) -> dict[str, str]:
+    """Fingerprints of what decides the features (the photo files, their
+    size, the key points, the lens model, masks, chessboard calibrations)
+    and, on top of those, the matches (the pair preselection and what
+    Auto picks it from). Equal fingerprints, equal database."""
+
+    def digest(value: object) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+    photos = []
+    for name in sorted(names.values()):
+        try:
+            stat = (image_dir / name).stat()
+            photos.append((name, stat.st_size, int(stat.st_mtime)))
+        except OSError:
+            photos.append((name, -1, -1))
+    masks = []
+    if mask_dir is not None and mask_dir.is_dir():
+        masks = sorted(
+            (p.name, p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest()[:16])
+            for p in mask_dir.iterdir()
+        )
+    features = digest(
+        {
+            "version": 1,
+            "image_dir": str(image_dir),
+            "photos": photos,
+            "max_image_size": ACCURACY_PRESETS.get(settings.accuracy, -1),
+            "max_num_features": settings.max_num_features,
+            "camera_model": settings.camera_model,
+            "masks": masks,
+            "calibrations": chunk.lens_calibrations,
+        }
+    )
+    gps = sum(1 for img in chunk.images.values() if img.exif.gps_latitude is not None)
+    matches = digest(
+        {
+            "features": features,
+            "pairing": settings.pair_preselection,
+            "photos": chunk.photo_count,
+            "gps": gps,
+            "vocab": VOCAB_TREE_NEIGHBOURS,
+            "sequential": SEQUENTIAL_OVERLAP,
+        }
+    )
+    return {"features": features, "matches": matches}
+
+
+def _reusable_database(workspace_dir: Path, keys: dict[str, str]) -> tuple[Path, str] | None:
+    """The newest earlier alignment beside this one whose database can be
+    reused: (its folder, "matches" or "features")."""
+    best: tuple[Path, str] | None = None
+    candidates = sorted(
+        (d for d in workspace_dir.parent.iterdir() if d.is_dir() and d != workspace_dir),
+        key=lambda d: d.name,
+        reverse=True,
+    )
+    for folder in candidates:
+        try:
+            saved = json.loads((folder / REUSE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not (folder / "database.db").is_file():
+            continue
+        if saved.get("matches") == keys["matches"]:
+            return folder, "matches"
+        if best is None and saved.get("features") == keys["features"]:
+            best = (folder, "features")
+    return best
+
+
+def _drop_matches(database_path: Path) -> None:
+    with sqlite3.connect(database_path) as db:
+        db.execute("DELETE FROM matches")
+        db.execute("DELETE FROM two_view_geometries")
+
+
 def align_photos(
     chunk: Chunk,
     workspace_dir: Path,
@@ -511,6 +602,21 @@ def align_photos(
         else:
             mask_dir = None
 
+    # -- an earlier alignment of the same photos: start from its database
+    keys = _reuse_keys(chunk, settings, names, image_dir, mask_dir)
+    reused = _reusable_database(workspace_dir, keys) if extend is None else None
+    if reused is not None:
+        source, level = reused
+        shutil.copyfile(source / "database.db", database_path)
+        if level == "features":
+            _drop_matches(database_path)
+            report(f"Reusing the features of {source.name} (same photos and key points).")
+        else:
+            report(
+                f"Reusing the features and matches of {source.name} "
+                "(same photos, key points and pairs): straight to structure-from-motion."
+            )
+
     # -- features: one call per camera group (all photos at once is far
     # faster than one call per photo, and each group gets ONE shared camera)
     extraction_options = pycolmap.FeatureExtractionOptions()
@@ -528,15 +634,16 @@ def align_photos(
                 "No new photos to add: every photo of the chunk is already in the alignment."
             )
         report(f"Adding {new_count} photo(s) to the alignment of {total - new_count}.")
-    report(
-        f"Extracting SIFT features from {new_count} photos "
-        f"({len(groups)} camera group(s), shared lens calibration per group)…"
-    )
+    if new_count:
+        report(
+            f"Extracting SIFT features from {new_count} photos "
+            f"({len(groups)} camera group(s), shared lens calibration per group)…"
+        )
     start = time.monotonic()
     calibrated_groups = fixed_groups = 0
     with _DatabaseProgress(database_path, "keypoints", total, "Extracting SIFT features", report):
         for group, new in zip(groups, todo, strict=True):
-            if not new:
+            if not new and extend is not None:
                 continue
             reader_options = pycolmap.ImageReaderOptions()
             model = lens_model([by_name[n] for n in group], settings.camera_model)
@@ -561,6 +668,8 @@ def align_photos(
                 report(
                     f"{len(group)} photo(s) with a {model.replace('_', ' ').lower()} lens model."
                 )
+            if not new:
+                continue  # reused: only the calibrations above were needed
             if mask_dir is not None:
                 reader_options.mask_path = str(mask_dir)
             pycolmap.extract_features(
@@ -573,12 +682,15 @@ def align_photos(
                 cancellation_token=colmap_token(cancel_token),
             )
             check(cancel_token)
-    report(f"Feature extraction done ({time.monotonic() - start:.0f}s elapsed).")
+    if new_count:
+        report(f"Feature extraction done ({time.monotonic() - start:.0f}s elapsed).")
 
     # -- matching
     pairing = _choose_pairing(chunk, settings, database_path)
     match_start = time.monotonic()
-    if pairing == "Reference (GPS)":
+    if reused is not None and reused[1] == "matches":
+        pairing = "reused"
+    elif pairing == "Reference (GPS)":
         report("Matching each photo with its GPS neighbours (reference preselection)…")
         pairing_options = pycolmap.SpatialPairingOptions()
         pairing_options.min_num_neighbors = 20
@@ -618,13 +730,16 @@ def align_photos(
             pairing_options=pairing_options,
             cancellation_token=colmap_token(cancel_token),
         )
-    elif pairing not in ("Reference (GPS)", "Vocabulary tree"):
+    elif pairing not in ("Reference (GPS)", "Vocabulary tree", "reused"):
         report(
             f"Matching all {total * (total - 1) // 2:,} photo pairs (exhaustive) — no per-pair progress…"
         )
         pycolmap.match_exhaustive(database_path, cancellation_token=colmap_token(cancel_token))
     check(cancel_token)
-    report(f"Matching done ({time.monotonic() - match_start:.0f}s elapsed).")
+    if pairing != "reused":
+        report(f"Matching done ({time.monotonic() - match_start:.0f}s elapsed).")
+    if extend is None:
+        (workspace_dir / REUSE_FILE).write_text(json.dumps(keys), encoding="utf-8")
 
     # -- mapping
     map_start = time.monotonic()

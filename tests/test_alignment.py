@@ -200,3 +200,40 @@ def test_viewport_draws_an_alignment_live_then_lets_it_go(qtbot):
     view.end_live()
     assert view._live is None and view._source_cloud is own and view._camera_poses == []
     view.end_live()  # nothing live: no-op
+
+
+@pytest.mark.skipif(
+    not sfm.is_available() or len(SAMPLES) < 100, reason="needs pycolmap and the sample photos"
+)
+def test_an_alignment_of_the_same_photos_reuses_the_database(tmp_path: Path):
+    """Quick then Precise on the same photos: the features and matches are
+    made once; other key points mean new features."""
+    chunk = Chunk(name="c")
+    chunk.add_photos(SAMPLES[::3])
+    staging = tmp_path / "staging"
+    root = tmp_path / "sparse"
+    quick = sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096, mapper="Global")
+    sfm.align_photos(chunk, root / "align_1", staging, settings=quick)
+
+    messages: list[str] = []
+    precise = sfm.AlignmentSettings(accuracy="Medium", max_num_features=4096)
+    result = sfm.align_photos(
+        chunk, root / "align_2", staging, settings=precise, progress=messages.append
+    )
+    assert any("Reusing the features and matches of align_1" in m for m in messages)
+    assert not any(m.startswith("Extracting SIFT") for m in messages)
+    assert result.cameras_aligned >= 8
+
+    messages.clear()
+    pairs = sfm.AlignmentSettings(
+        accuracy="Medium", max_num_features=4096, pair_preselection="Sequential"
+    )
+    sfm.align_photos(chunk, root / "align_3", staging, settings=pairs, progress=messages.append)
+    assert any("Reusing the features of align_" in m for m in messages)
+    assert any(m.startswith("Matching each photo with the next") for m in messages)
+
+    messages.clear()
+    more = sfm.AlignmentSettings(accuracy="Medium", max_num_features=8192)
+    sfm.align_photos(chunk, root / "align_4", staging, settings=more, progress=messages.append)
+    assert not any("Reusing" in m for m in messages)
+    assert any(m.startswith("Extracting SIFT") for m in messages)
