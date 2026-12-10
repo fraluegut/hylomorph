@@ -64,7 +64,7 @@ class Memory:
 
 def _meminfo(path: Path = Path("/proc/meminfo")) -> dict[str, int] | None:
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="ascii")
     except OSError:
         return None
     out: dict[str, int] = {}

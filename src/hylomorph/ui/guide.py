@@ -142,7 +142,12 @@ class GuideDialog(QDialog):
         buttons.rejected.connect(self.reject)
         if start_tour is not None:
             tour = buttons.addButton(i18n.tr("Guided Tour"), QDialogButtonBox.ButtonRole.ActionRole)
-            tour.clicked.connect(lambda: (self.accept(), start_tour()))
+
+            def take_tour() -> None:
+                self.accept()
+                start_tour()
+
+            tour.clicked.connect(take_tour)
         layout = QVBoxLayout(self)
         layout.addWidget(text)
         layout.addWidget(buttons)
