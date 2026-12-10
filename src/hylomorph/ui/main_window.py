@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import time
@@ -1429,6 +1430,17 @@ class MainWindow(
         )
         ai_menu.addSeparator()
         ai_menu.addActions(self.experimental_menus)
+        ai_menu.addSeparator()
+        self.act_ai_control = QAction("Allow AI Control", self, checkable=True)
+        self.act_ai_control.setToolTip(
+            "Let an AI model connected through MCP (hylomorph mcp) drive this window: "
+            "open projects, add photos, run steps. Off until you turn it on."
+        )
+        self.act_ai_control.toggled.connect(self._set_ai_control)
+        ai_menu.addAction(self.act_ai_control)
+        self.act_ai_connect = QAction("Connect an AI Model…", self)
+        self.act_ai_connect.triggered.connect(self._show_ai_connect)
+        ai_menu.addAction(self.act_ai_connect)
 
         help_menu = menubar.addMenu("&Help")
         self._help_menu = help_menu
@@ -1460,6 +1472,82 @@ class MainWindow(
         about_action = QAction("About Hylomorph", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
+
+    # -- AI control (MCP) -------------------------------------------------------
+
+    def _set_ai_control(self, on: bool) -> None:
+        """Start or stop the host an MCP server talks to (hylomorph.automation)."""
+        from hylomorph.automation.host import Host
+
+        host = getattr(self, "_ai_host", None)
+        if on and host is None:
+            host = Host(self, mode="window")
+            try:
+                host.start()
+            except RuntimeError as exc:
+                host.deleteLater()
+                self.act_ai_control.blockSignals(True)
+                self.act_ai_control.setChecked(False)
+                self.act_ai_control.blockSignals(False)
+                QMessageBox.warning(self, "Allow AI Control", str(exc))
+                return
+            host.connected.connect(self._show_ai_state)
+            self._ai_host = host
+            self._show_ai_state(False)
+        elif not on and host is not None:
+            host.stop()
+            host.deleteLater()
+            self._ai_host = None
+            label = getattr(self, "_ai_label", None)
+            if label is not None:
+                label.hide()
+
+    def _show_ai_state(self, connected: bool) -> None:
+        from PySide6.QtWidgets import QLabel
+
+        label = getattr(self, "_ai_label", None)
+        if label is None:
+            label = QLabel(self)
+            self.statusBar().addPermanentWidget(label)
+            self._ai_label = label
+        label.setText(i18n.tr("AI connected") if connected else i18n.tr("AI control on"))
+        label.setStyleSheet("color: #FF7A1A; padding: 0 6px;" if connected else "padding: 0 6px;")
+        label.show()
+
+    def _show_ai_connect(self) -> None:
+        """How to add Hylomorph to an MCP client, with this installation's command."""
+        import shlex
+
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        command = [sys.executable, "-m", "hylomorph.cli.main", "mcp"]
+        desktop = (
+            '{\n  "mcpServers": {\n    "hylomorph": {\n'
+            f'      "command": {json.dumps(command[0])},\n'
+            f'      "args": {json.dumps(command[1:])}\n'
+            "    }\n  }\n}"
+        )
+        text = (
+            "Claude Code:\n"
+            f"  claude mcp add hylomorph -- {shlex.join(command)}\n\n"
+            "Claude Desktop (claude_desktop_config.json) and other MCP clients:\n"
+            f"{desktop}\n\n"
+            "With this window open, turn on AI > Allow AI Control: the model then works "
+            "here, in front of you. With no window open, it starts a Hylomorph without one."
+        )
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Connect an AI Model")
+        dialog.resize(640, 380)
+        box = QPlainTextEdit(text, dialog)
+        box.setReadOnly(True)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
+        buttons.rejected.connect(dialog.reject)
+        copy = buttons.addButton("Copy", QDialogButtonBox.ButtonRole.ActionRole)
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(text))
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(box)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     # -- first show: layout, memory watch, tour ---------------------------------
 

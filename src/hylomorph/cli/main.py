@@ -5,6 +5,8 @@
                                                folders), processed without a window
     hylomorph run project.hyl --batch jobs.json   a saved batch on a saved project
     hylomorph jobs                             the job kinds and their settings
+    hylomorph mcp                              an MCP server (stdio) for AI models
+    hylomorph serve                            no window, driven by `hylomorph mcp`
 
 The command line runs the same stages as Workflow > Batch Process (the
 same code, with the window hidden), so a project made here opens in the
@@ -100,10 +102,34 @@ def gui() -> int:
 
     window = MainWindow()
     window.show()
+    _mark_window_open(app, window)
     if first_run.check_at_start():
         window.check_for_updates(quiet=True)
 
     return app.exec()
+
+
+def _mark_window_open(app, window) -> None:
+    """While the window is open, `hylomorph mcp` finds it (and asks for its
+    permission) instead of starting a Hylomorph without a window."""
+    from hylomorph.automation import protocol
+
+    try:
+        protocol.write_private(protocol.WINDOW_FILE, str(os.getpid()))
+    except OSError:
+        return
+
+    def closing() -> None:
+        host = getattr(window, "_ai_host", None)
+        if host is not None:
+            host.stop()
+        try:
+            if protocol.WINDOW_FILE.read_text().strip() == str(os.getpid()):
+                protocol.WINDOW_FILE.unlink()
+        except OSError:
+            pass
+
+    app.aboutToQuit.connect(closing)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -156,6 +182,9 @@ def _parser() -> argparse.ArgumentParser:
     _common(run)
 
     sub.add_parser("jobs", help="list the job kinds and their settings")
+    sub.add_parser("mcp", help="an MCP server on stdio, for AI models (Claude and others)")
+    serve = sub.add_parser("serve", help="Hylomorph without a window, driven by `hylomorph mcp`")
+    serve.add_argument("--parent", type=int, default=0, help="end when this process ends")
     return parser
 
 
@@ -391,6 +420,35 @@ def headless(args: argparse.Namespace) -> int:
     return outcome["status"]
 
 
+def serve(parent: int = 0) -> int:
+    """A hidden window under AI control (see hylomorph.automation), ended
+    when `parent` (the MCP server) ends."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from hylomorph.automation import protocol
+    from hylomorph.automation.host import Host
+    from hylomorph.ui.main_window import MainWindow
+
+    _plugins()
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    app.setApplicationName("Hylomorph Studio")
+    window = MainWindow(sample_project=False)
+    window.headless = True
+    host = Host(window, mode="headless")
+    host.start()
+    print(f"Hylomorph {__version__} serving on 127.0.0.1:{host.port}", flush=True)
+    watch = QTimer()
+    watch.setInterval(2000)
+    watch.timeout.connect(lambda: parent and not protocol.process_alive(parent) and app.quit())
+    watch.start()
+    try:
+        return app.exec()
+    finally:
+        host.stop()
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
@@ -400,6 +458,12 @@ def main(argv: list[str] | None = None) -> int:
         return gui()
     if args.command == "jobs":
         return _list_jobs()
+    if args.command == "mcp":
+        from hylomorph.automation import mcp_server
+
+        return mcp_server.main()
+    if args.command == "serve":
+        return serve(args.parent)
     if args.command == "run" and args.batch is None and args.steps is None:
         raise SystemExit("hylomorph run: give --batch or --steps")
     return headless(args)
