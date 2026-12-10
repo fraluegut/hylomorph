@@ -347,7 +347,7 @@ class Commands:
         buffer = QBuffer(data)
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         image.save(buffer, "PNG")
-        return {"png_base64": base64.b64encode(bytes(data)).decode("ascii")}
+        return {"png_base64": base64.b64encode(data.data()).decode("ascii")}
 
 
 class Host(QObject):
@@ -416,7 +416,7 @@ class Host(QObject):
     def _read(self, sock: QTcpSocket) -> None:
         if sock not in self._clients:
             return
-        buffer = self._clients[sock] + bytes(sock.readAll())
+        buffer = self._clients[sock] + sock.readAll().data()
         while b"\n" in buffer:
             line, _, buffer = buffer.partition(b"\n")
             answer = self.handle(line)
