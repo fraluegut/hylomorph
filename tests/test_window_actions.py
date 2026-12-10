@@ -12,7 +12,10 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox
 
 from hylomorph.resources import sample_photo_paths
-from hylomorph.ui import file_dialogs  # noqa: F401  (loaded, to be patched)
+from hylomorph.ui import (
+    file_dialogs,  # noqa: F401  (loaded, to be patched)
+    updates_ui,
+)
 from hylomorph.ui.main_window import MainWindow
 
 #: Actions left out: they end the program or leave it.
@@ -34,6 +37,9 @@ def cancelling(monkeypatch):
     for name in ("getText", "getItem", "getInt", "getDouble"):
         monkeypatch.setattr(QInputDialog, name, lambda *a, **k: (None, False))
     monkeypatch.setattr("PySide6.QtGui.QDesktopServices.openUrl", lambda url: True)
+    # no network: the answer would land after the test, its window gone and
+    # the real QMessageBox back
+    monkeypatch.setattr(updates_ui.UpdateChecker, "check", lambda self, quiet: None)
     # the app's own file pickers, wherever a module imported them
     answers = {"pick_photos": [], "pick_file": None, "pick_folder": None}
     for module in list(sys.modules.values()):
@@ -55,6 +61,8 @@ def _trigger_all(qtbot, window: MainWindow) -> list[str]:
             qtbot.wait(5)
         assert not errors, f"{text!r} raised: {errors[0][1]!r}"
         triggered.append(text)
+    # nothing started here may outlive the window
+    qtbot.waitUntil(lambda: window._stage_thread is None, timeout=60_000)
     return triggered
 
 
