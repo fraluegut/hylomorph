@@ -10,20 +10,89 @@ application stays open and says so.
 The stage function must be importable (a module-level function) and its
 arguments and result picklable. Its messages come back through a queue
 as they are said; Cancel reaches it through an event the child watches.
+
+Large arrays (clouds) do not go through the pipe: pickling them would
+make one more copy in the window's process just when memory is short.
+Each goes to a temporary .npy file the child maps copy-on-write, so its
+pages are read from disk (or the system's cache) as they are used.
+
+Stages that record their outcome on a project object they are given (a
+chunk's status and paths) do it on the child's copy: the fields of the
+pydantic models among the arguments that the stage changed are sent back
+with the result and set on the originals, so the stage needs no change.
 """
 
 from __future__ import annotations
 
 import inspect
+import io
 import multiprocessing as mp
+import os
+import pickle
 import queue
+import shutil
 import signal
+import sys
+import tempfile
 import threading
 import traceback
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from hylomorph.engines.cancel import CancelToken, StageCancelled
+
+#: Arrays from this size go through a mapped file, not the pipe.
+MAP_BYTES = 64 * 1024 * 1024
+
+
+def _load_mapped(path: str) -> np.ndarray:
+    return np.load(path, mmap_mode="c")  # copy-on-write: a stage may write into it
+
+
+class _Pickler(pickle.Pickler):
+    """Pickles large arrays as a mapped file in `folder`."""
+
+    def __init__(self, file, folder: Path) -> None:
+        super().__init__(file, protocol=pickle.HIGHEST_PROTOCOL)
+        self.folder = folder
+        self.count = 0
+
+    def reducer_override(self, obj):
+        if (
+            type(obj) is np.ndarray
+            and obj.nbytes >= MAP_BYTES
+            and obj.dtype.kind in "biufc"
+            and not obj.dtype.hasobject
+        ):
+            path = self.folder / f"array_{self.count}.npy"
+            self.count += 1
+            np.save(path, np.ascontiguousarray(obj))
+            return _load_mapped, (str(path),)
+        return NotImplemented
+
+
+def _scratch() -> Path:
+    """A folder on disk for the mapped arrays: /tmp is often in memory
+    (tmpfs), which would defeat the purpose."""
+    if sys.platform == "win32":
+        base = Path(tempfile.gettempdir())
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    folder = base / "hylomorph" / "stages"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return Path(tempfile.gettempdir())
+    return folder
+
+
+def _dump(value, folder: Path) -> bytes:
+    buffer = io.BytesIO()
+    _Pickler(buffer, folder).dump(value)
+    return buffer.getvalue()
 
 
 class StageProcessError(RuntimeError):
@@ -35,8 +104,36 @@ class StageProcessError(RuntimeError):
         self.out_of_memory = out_of_memory
 
 
-def _child(fn, args, kwargs, out, cancel_event) -> None:
+def _models(args: tuple, kwargs: dict) -> dict:
+    """The pydantic models among the arguments, by position or name."""
+    from pydantic import BaseModel
+
+    found = {i: a for i, a in enumerate(args) if isinstance(a, BaseModel)}
+    found.update({k: v for k, v in kwargs.items() if isinstance(v, BaseModel)})
+    return found
+
+
+def _changes(before: dict, models: dict) -> dict:
+    out = {}
+    for key, model in models.items():
+        now = model.model_dump(mode="python")
+        changed = {f: getattr(model, f) for f, v in now.items() if before[key].get(f) != v}
+        if changed:
+            out[key] = changed
+    return out
+
+
+def _apply(changes: dict, args: tuple, kwargs: dict) -> None:
+    for key, fields in changes.items():
+        model = args[key] if isinstance(key, int) else kwargs[key]
+        for name, value in fields.items():
+            setattr(model, name, value)
+
+
+def _child(payload, out, cancel_event) -> None:
     from hylomorph.engines import memory
+
+    fn, args, kwargs = pickle.loads(payload)
 
     token = CancelToken()
 
@@ -45,6 +142,8 @@ def _child(fn, args, kwargs, out, cancel_event) -> None:
         token.cancel()
 
     threading.Thread(target=watch, daemon=True).start()
+    models = _models(args, kwargs)
+    before = {k: m.model_dump(mode="python") for k, m in models.items()}
     if "cancel_token" in inspect.signature(fn).parameters:
         kwargs = {**kwargs, "cancel_token": token}
     try:
@@ -57,7 +156,7 @@ def _child(fn, args, kwargs, out, cancel_event) -> None:
         else:
             out.put(("error", str(exc), traceback.format_exc(), memory.is_out_of_memory(exc)))
     else:
-        out.put(("ok", result))
+        out.put(("ok", result, _changes(before, models)))
     out.close()
     out.join_thread()
 
@@ -74,8 +173,18 @@ def run(
     ctx = mp.get_context("spawn")  # never fork a Qt application
     out = ctx.Queue()
     cancel_event = ctx.Event()
-    proc = ctx.Process(target=_child, args=(fn, args, kwargs, out, cancel_event), daemon=True)
-    proc.start()
+    folder = Path(tempfile.mkdtemp(prefix="stage_", dir=_scratch()))
+    try:
+        payload = _dump((fn, args, kwargs), folder)
+        proc = ctx.Process(target=_child, args=(payload, out, cancel_event), daemon=True)
+        del payload
+        proc.start()
+        return _follow(proc, out, cancel_event, args, kwargs, progress, cancel_token)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _follow(proc, out, cancel_event, args, kwargs, progress, cancel_token) -> Any:
     try:
         while True:
             if cancel_token is not None and cancel_token.cancelled:
@@ -94,6 +203,7 @@ def run(
             if kind == "log":
                 progress(msg[1])
             elif kind == "ok":
+                _apply(msg[2], args, kwargs)
                 return msg[1]
             elif kind == "cancelled":
                 raise StageCancelled("Cancelled")
