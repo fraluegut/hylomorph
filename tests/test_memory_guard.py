@@ -282,3 +282,39 @@ def test_guide_and_guided_tour(qtbot) -> None:
             break
         tour.next.click()
     assert not tour.isVisible()
+
+
+def stage_records_on_chunk(chunk, progress, note=None):
+    chunk.name = "Built"
+    chunk.texture_dir = "/somewhere/texture"
+    return "done"
+
+
+def test_what_a_stage_records_on_its_chunk_comes_back() -> None:
+    from hylomorph.core.chunk import Chunk
+
+    chunk = Chunk(name="Chunk 1")
+    chunk.mesh_path = "/kept/model.ply"
+    assert isolated.run(stage_records_on_chunk, (chunk,), {}, lambda m: None) == "done"
+    assert chunk.name == "Built" and chunk.texture_dir == "/somewhere/texture"
+    assert chunk.mesh_path == "/kept/model.ply"  # untouched fields stay
+
+
+def stage_sums(points, progress, extra=None):
+    import numpy as np
+
+    mapped = isinstance(points, np.memmap)
+    points[0, 0] += 1.0  # copy-on-write: allowed, not written back to the file
+    return float(points.sum()), mapped, float(extra.sum()) if extra is not None else 0.0
+
+
+def test_large_arrays_reach_the_stage_through_a_mapped_file(monkeypatch) -> None:
+    import numpy as np
+
+    monkeypatch.setattr(isolated, "MAP_BYTES", 1024)
+    points = np.arange(30_000, dtype=np.float64).reshape(-1, 3)
+    small = np.ones(10)
+    total, mapped, extra = isolated.run(stage_sums, (points,), {"extra": small}, lambda m: None)
+    assert mapped and total == points.sum() + 1.0 and extra == 10.0
+    assert points[0, 0] == 0.0  # the caller's array is untouched
+    assert not any(isolated._scratch().glob("stage_*"))  # files removed
