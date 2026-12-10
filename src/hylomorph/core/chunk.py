@@ -126,6 +126,8 @@ class Chunk(BaseModel):
     splats_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
     splats_path: str | None = None
     splats_count: int = 0
+    #: 2DGS: the mesh fused from the flat splats' depth (splat_surface.ply).
+    splat_surface_path: str | None = None
 
     texture_status: ReconstructionStatus = ReconstructionStatus.NOT_BUILT
     texture_size: int = 0

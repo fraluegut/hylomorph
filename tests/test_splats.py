@@ -171,3 +171,112 @@ def test_viewport_draws_a_training_live_then_lets_it_go(qtbot):
     view.end_live()
     assert view._splat_item is None and view._splat_path is None and not view._splats_active
     view.end_live()  # nothing live: no-op
+
+
+@pytest.mark.skipif(not AVAILABLE, reason=WHY)
+def test_2dgs_disc_depth_and_normal_where_it_is():
+    """A disc facing the camera 4 units away: its median depth is 4 and
+    its normal points back at the camera."""
+    import torch
+
+    def t(a):
+        return torch.tensor(np.asarray(a, np.float32), device="cuda")
+
+    disc = {
+        "means": t([[0.0, 0.0, 4.0]]),
+        "scales": t(np.log([[0.5, 0.5, 1e-6]])),
+        "quats": t([[1, 0, 0, 0]]),
+        "opacities": t([8.0]),
+        "sh0": t([[[1.0, 1.0, 1.0]]]),
+        "shN": torch.zeros(1, 0, 3, device="cuda"),
+    }
+    K = t([[100, 0, 50], [0, 100, 50], [0, 0, 1]])
+    out, _info = splats._render_2dgs(disc, t(np.eye(4)), K, 100, 100, 0, distortion=False)
+    assert float(out["alpha"][50, 50, 0]) > 0.9
+    assert abs(float(out["median"][50, 50, 0]) - 4.0) < 0.05
+    assert abs(float(out["normals"][50, 50, 2])) > 0.95
+
+
+def test_surface_voxel_and_blocks_follow_the_scene():
+    assert splats._auto_voxel(5.12) == pytest.approx(0.01)
+    rng = np.random.default_rng(0)
+    wall = np.c_[rng.uniform(0, 4, 5000), rng.uniform(0, 2, 5000), np.zeros(5000)]
+    voxel = 0.02
+    blocks = splats._surface_blocks(np.r_[wall, [[500.0, 500.0, 500.0]]], voxel)
+    side = voxel * (splats.SURFACE_BLOCK - 1)
+    corners = np.array(blocks)
+    # every point of the wall is inside a block; the stray far point made none
+    for p in wall[::250]:
+        assert np.any(np.all((corners <= p) & (p < corners + side), axis=1))
+    assert np.abs(corners).max() < 10
+
+
+@pytest.mark.skipif(not AVAILABLE, reason=WHY)
+def test_2dgs_surface_of_a_wall_of_discs(tmp_path):
+    """Discs tiling a wall, seen by a few cameras: the fused surface is a
+    flat sheet where the wall is."""
+    import torch
+
+    from hylomorph.reconstruction.splats import _Views
+
+    xs, ys = np.meshgrid(np.linspace(-1, 1, 41), np.linspace(-0.6, 0.6, 25))
+    n = xs.size
+    means = np.c_[xs.ravel(), ys.ravel(), np.full(n, 3.0)].astype(np.float32)
+
+    def t(a):
+        return torch.tensor(np.asarray(a, np.float32), device="cuda")
+
+    wall = {
+        "means": t(means),
+        "scales": t(np.log(np.tile([0.05, 0.05, 1e-6], (n, 1)))),
+        "quats": t(np.tile([1, 0, 0, 0], (n, 1))),
+        "opacities": t(np.full(n, 8.0)),
+        "sh0": t(np.zeros((n, 1, 3))),
+        "shN": torch.zeros(n, 0, 3, device="cuda"),
+    }
+    viewmats = []
+    for x in (-0.4, 0.0, 0.4):
+        m = np.eye(4)
+        m[0, 3] = -x  # camera at (x, 0, 0) looking down +z
+        viewmats.append(m)
+    K = [[120, 0, 80], [0, 120, 60], [0, 0, 1]]
+    views = _Views(
+        images=[torch.full((120, 160, 3), 128, dtype=torch.uint8) for _ in viewmats],
+        viewmats=t(viewmats),
+        Ks=t([K] * 3),
+        names=["a", "b", "c"],
+        points=means,
+        colours=np.full((n, 3), 0.5, np.float32),
+        scene_scale=1.0,
+    )
+    path, faces = splats.fuse_surface(wall, views, tmp_path / "s.ply", 0.02, lambda m: None)
+    assert faces > 1000
+    import open3d as o3d
+
+    z = np.asarray(o3d.io.read_triangle_mesh(str(path)).vertices)[:, 2]
+    assert np.percentile(np.abs(z - 3.0), 95) < 0.03
+
+
+def test_the_splat_surface_becomes_the_model(qtbot, tmp_path):
+    import open3d as o3d
+
+    from hylomorph.core.chunk import ReconstructionStatus
+    from hylomorph.ui.main_window import MainWindow
+
+    window = MainWindow()
+    window.headless = True
+    qtbot.addWidget(window)
+    window.project.save_as(tmp_path / "p.hyl")
+    chunk = window.project.active_chunk
+    window._refresh_all()
+    assert not window.act_splat_surface.isEnabled()
+    surface = tmp_path / "splat_surface.ply"
+    o3d.io.write_triangle_mesh(str(surface), o3d.geometry.TriangleMesh.create_box())
+    chunk.splat_surface_path = str(surface)
+    chunk.texture_status, chunk.texture_dir = ReconstructionStatus.BUILT, str(tmp_path)
+    window._refresh_all()
+    assert window.act_splat_surface.isEnabled()
+    window.act_splat_surface.trigger()
+    assert chunk.mesh_path == str(surface) and chunk.mesh_face_count == 12
+    assert chunk.mesh_status == ReconstructionStatus.BUILT
+    assert chunk.texture_status == ReconstructionStatus.NOT_BUILT and chunk.texture_dir is None
