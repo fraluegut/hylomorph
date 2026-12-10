@@ -42,6 +42,37 @@ fit, as a share of the scene's size (95th percentile: 0.86 % and 0.38 %).
 The time is the GPU's work per photo (~0.6 s), not reading images:
 little to gain inside COLMAP. The GPU draws 63 W of 320 W at this size.
 
+## Memory: the orthomosaic that failed
+
+Build Orthomosaic (26,040 × 8,880 px, 329 photos) failed in the window
+with `[Errno 12] Cannot allocate memory` during band 2 of 5. Run alone,
+the same map finishes; measured (resident memory of the process):
+
+| Run | Bands × block | Photos decoded | Peak | Time |
+| --- | --- | --- | --- | --- |
+| As before, alone | 5 × 2048² | 10 | 2.9 GB | 22 min |
+| 400 MB budget, 3 allocation failures injected | 18 × 768² | 4 (1 after a failure) | 1.2 GB | 12.6 min |
+
+Both TIFFs are identical, pixel for pixel. (The machine was busier
+during the first run: the times do not compare.) The stage never needed
+much; it ran inside the window, on top of all the window holds, on a
+machine already full (24 GB, other heavy programs). Changes:
+
+- DEM and orthomosaic run in their own process (`engines/isolated.py`):
+  their memory is not added to the window's and goes back when they end;
+  if the system stops them, the window stays and says why.
+- Bands, blocks and photos kept decoded are sized from the memory free
+  at the start (`engines/memory.py`); before each block the stage waits
+  for the memory it needs, and a block whose allocation fails is redone
+  in four smaller ones (down to 256²), keeping fewer photos for a while.
+- tifffile kept up to 512 MB of raw tiles before writing: now 32 MB, so
+  the file grows as the bands are done.
+- A failed stage writes its whole traceback to the Console, its log and
+  the session log.
+- A watcher warns when the RAM is saturated (save; *Check and Wait*
+  goes on once it eases), and a main stage asks before starting on a
+  saturated machine. A reference save is kept before each main stage.
+
 ## Where our own code stands
 
 From the stage logs: the long stages are COLMAP, GLOMAP, patch-match,

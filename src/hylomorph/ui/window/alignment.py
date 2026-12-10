@@ -630,13 +630,14 @@ class AlignmentMixin(WindowPart):
         if asked, the undo history itself so older results can go too."""
         if self.project is None or self._stage_thread is not None:
             return
-        from hylomorph.core import storage
+        from hylomorph.core import references, storage
 
         root = self.project.processing_dir
+        kept = references.all_states(self.project)  # reference saves keep their results
         unused = storage.unreferenced(
-            root, self.project.history.all_states() + [self.project.snapshot()]
+            root, self.project.history.all_states() + [self.project.snapshot(), *kept]
         )
-        old = storage.unreferenced(root, [self.project.snapshot()])
+        old = storage.unreferenced(root, [self.project.snapshot(), *kept])
         unused_bytes = sum(storage.size_of(p) for p in unused)
         old_bytes = sum(storage.size_of(p) for p in old)
         box = QMessageBox(self)

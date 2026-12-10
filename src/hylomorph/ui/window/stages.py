@@ -42,6 +42,7 @@ class StagesMixin(WindowPart):
         step: tuple[str, object, dict | None] | None = None,
         live=None,
         background: bool = False,
+        isolated: bool = False,
     ) -> None:
         """Run an engine stage off the GUI thread, with a progress dialog
         (overall bar from the time estimate, step bar from real counts),
@@ -55,10 +56,25 @@ class StagesMixin(WindowPart):
         to its `preview` callback (the model as it forms); the viewport's
         live picture is let go when the stage ends. `background`: no progress
         window at first, only the status-bar button that opens it.
+        `isolated`: the stage runs in its own process (engines.isolated), so
+        its memory is not added to the window's and goes back when it ends.
+
+        A main stage (one with a `step`, or isolated) first checks the
+        machine's memory: saturated, the user chooses to wait or to start
+        anyway. It also keeps a reference save of the project as it was.
         """
         if self._stage_thread is not None:
             QMessageBox.information(self, label, "Another stage is already running.")
             return
+        main = step is not None or isolated
+        if main and not self.headless and self._batch is None:
+            from hylomorph.ui import memory_guard
+
+            if not memory_guard.ready_for_stage(self, label, self._save_project):
+                self.statusBar().showMessage(f"{label}: not started (memory saturated)", 8000)
+                return
+        if main and self.project is not None:
+            self._reference_save(f"Before {step[0] if step else label}")
 
         self.bottom_tabs.setCurrentWidget(self.console_panel)
         stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -106,7 +122,7 @@ class StagesMixin(WindowPart):
         self._stage_started = time.monotonic()
         self._stage_ok = False
         self._stage_thread = QThread(self)
-        self._stage_worker = StageWorker(fn, *args, **(kwargs or {}))
+        self._stage_worker = StageWorker(fn, *args, isolated=isolated, **(kwargs or {}))
         self._stage_worker.moveToThread(self._stage_thread)
         self._stage_label = label
         if live is not None:
@@ -142,6 +158,19 @@ class StagesMixin(WindowPart):
 
         self._stage_thread.start()
         self._update_history_actions()  # no undo while a stage runs
+
+    def _reference_save(self, label: str) -> None:
+        """A copy of the project's state to come back to (File > Reference
+        Saves); never written over the project file."""
+        from hylomorph.core import references
+
+        try:
+            ref = references.save(self.project, label)
+        except OSError as exc:
+            logger.warning("Reference save failed: %s", exc)
+            return
+        if ref is not None:
+            self.console_panel.append_stage(f"Reference save: {ref.label}")
 
     def _mark_stage_ok(self, result) -> None:
         self._stage_ok = True

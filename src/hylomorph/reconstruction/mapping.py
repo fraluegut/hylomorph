@@ -41,6 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
+from hylomorph.engines import memory
 from hylomorph.engines.cancel import CancelToken, check
 
 NODATA = -32767.0
@@ -79,6 +80,14 @@ LABEL_CELLS_MAX = 2_000_000
 #: The automatic resolution is coarsened to keep the map under this size.
 AUTO_MAX_PIXELS = 600_000_000
 PHOTO_CACHE = 10
+#: Measured working memory of the colouring per map pixel of a block
+#: (coordinates, projections, colours; float64 where numpy needs it).
+BLOCK_BYTES_PER_PIXEL = 300
+#: Smallest block the colouring splits down to when memory runs out.
+MIN_BLOCK = 256
+#: Raw tiles tifffile gathers before compressing and writing them (its
+#: default, 512 MB, kept the whole band in memory and the file empty).
+WRITE_BUFFER = 32 * 1024 * 1024
 
 
 # ------------------------------------------------------------------- frame
@@ -299,6 +308,7 @@ def write_georeferenced(
         dtype=dtype,
         tile=(TILE, TILE),
         compression="zlib",
+        buffersize=WRITE_BUFFER,
         bigtiff=big,
         photometric=photometric,
         extrasamples=extrasamples,
@@ -846,7 +856,24 @@ def _photos(chunk, model_dir: Path, frame: MapFrame) -> list[_Photo]:
 class _PhotoCache:
     def __init__(self, size: int = PHOTO_CACHE) -> None:
         self.size = size
+        self.target = size  # the size chosen at the start, grown back to
         self.items: OrderedDict[str, np.ndarray] = OrderedDict()
+
+    @classmethod
+    def for_memory(cls, photos: list[_Photo], share: int) -> _PhotoCache:
+        """As many decoded photos as fit in `share` bytes (2 to PHOTO_CACHE)."""
+        each = max((p.width * p.height * 3 for p in photos), default=1)
+        return cls(int(np.clip(share // max(each, 1), 2, PHOTO_CACHE)))
+
+    def shrink(self) -> None:
+        """Memory ran out: keep fewer photos for a while."""
+        self.size = max(1, self.size // 2)
+        while len(self.items) > self.size:
+            self.items.popitem(last=False)
+
+    def grow(self) -> None:
+        """A part went well: one photo more, up to the size chosen."""
+        self.size = min(self.size + 1, self.target)
 
     def get(self, photo: _Photo) -> np.ndarray:
         if photo.image_id in self.items:
@@ -1198,8 +1225,18 @@ def build_orthomosaic(
             weights[int(lab)] = w.astype(np.float32)
     say(f"{len(weights)} photos contribute; colouring the map…")
 
-    # ---- full-resolution bands
-    cache = _PhotoCache()
+    # ---- full-resolution bands, sized from the memory free now: a full
+    # machine makes them smaller and slower, never fails the map.
+    budget = memory.budget(0.5)
+    cache = _PhotoCache.for_memory([photos[k] for k in weights], budget // 3)
+    block = int(np.clip(np.sqrt(budget / 2 / BLOCK_BYTES_PER_PIXEL), MIN_BLOCK, BAND))
+    block = max(MIN_BLOCK, block // MIN_BLOCK * MIN_BLOCK)
+    band_rows = int(np.clip(budget / 6 / max(width * 4, 1), TILE, BAND)) // TILE * TILE
+    now = memory.read()
+    say(
+        f"Working in {band_rows}-row bands of {block} × {block} blocks, "
+        f"{cache.size} photos kept decoded (memory: {now.describe() if now else 'unknown'})"
+    )
     pstep = max(1, int(np.ceil(max(width, height) / PREVIEW_PX)))
     preview = np.zeros((int(np.ceil(height / pstep)), int(np.ceil(width / pstep)), 4), np.uint8)
     covered = 0
@@ -1207,16 +1244,18 @@ def build_orthomosaic(
 
     def bands() -> Iterator[np.ndarray]:
         nonlocal covered
-        n_bands = int(np.ceil(height / BAND))
+        n_bands = int(np.ceil(height / band_rows))
         for b in range(n_bands):
-            r0 = b * BAND
-            rows = min(BAND, height - r0)
+            r0 = b * band_rows
+            rows = min(band_rows, height - r0)
             band = np.zeros((rows, width, 4), np.uint8)
             say(f"Colouring the orthomosaic: band {b + 1}/{n_bands}")
-            for c0 in range(0, width, BAND):
-                check(cancel_token)
-                cols = min(BAND, width - c0)
-                band[:, c0 : c0 + cols] = _block(r0, c0, rows, cols)
+            for br in range(0, rows, block):
+                for c0 in range(0, width, block):
+                    check(cancel_token)
+                    h, cols = min(block, rows - br), min(block, width - c0)
+                    band[br : br + h, c0 : c0 + cols] = _fit_block(r0 + br, c0, h, cols)
+            cache.grow()
             covered += int((band[..., 3] > 0).sum())
             small = band[::pstep, ::pstep]
             preview[r0 // pstep : r0 // pstep + small.shape[0], : small.shape[1]] = small
@@ -1227,6 +1266,27 @@ def build_orthomosaic(
                     part = band[tr : tr + TILE, tc : tc + TILE]
                     tile[: part.shape[0], : part.shape[1]] = part
                     yield tile
+
+    def _fit_block(r0: int, c0: int, rows: int, cols: int) -> np.ndarray:
+        """A block, after waiting for the memory it needs; when an
+        allocation still fails, in four smaller blocks (down to MIN_BLOCK)."""
+        memory.wait_for_memory(
+            rows * cols * BLOCK_BYTES_PER_PIXEL, say, cancel_token, patience=600.0
+        )
+        try:
+            return _block(r0, c0, rows, cols)
+        except (MemoryError, OSError) as exc:
+            if not memory.is_out_of_memory(exc) or max(rows, cols) <= MIN_BLOCK:
+                raise
+        cache.shrink()
+        say(f"Short of memory: this block again in smaller parts ({cache.size} photos kept)")
+        out = np.zeros((rows, cols, 4), np.uint8)
+        hr, hc = max(rows // 2, 1), max(cols // 2, 1)
+        for rr, h in ((0, hr), (hr, rows - hr)):
+            for cc, w in ((0, hc), (hc, cols - hc)):
+                if h > 0 and w > 0:
+                    out[rr : rr + h, cc : cc + w] = _fit_block(r0 + rr, c0 + cc, h, w)
+        return out
 
     def _block(r0: int, c0: int, rows: int, cols: int) -> np.ndarray:
         yy = y0 - (r0 + np.arange(rows) + 0.5) * resolution
