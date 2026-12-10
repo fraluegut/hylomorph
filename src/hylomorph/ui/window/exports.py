@@ -86,6 +86,7 @@ class ExportsMixin(WindowPart):
                 "dem",
                 mapping.dem_estimate_seconds(len(dense) if dense is not None else 1_000_000),
             ),
+            isolated=True,
         )
 
     def _on_dem_built(self, result: mapping.DemResult) -> None:
@@ -183,14 +184,21 @@ class ExportsMixin(WindowPart):
                 "dem_dir": dem_dir,
                 "frame": frame,
                 "mesh_path": Path(chunk.mesh_path) if has_mesh else None,
-                "tie_points": sparse.xyz if sparse is not None else None,
-                "dense_points": dense.xyz if dense is not None else None,
+                # Only what the chosen surface uses: the stage runs in its
+                # own process and every array given is copied there.
+                "tie_points": sparse.xyz
+                if sparse is not None and settings.surface == "Plane"
+                else None,
+                "dense_points": dense.xyz
+                if dense is not None and settings.surface == "Dense cloud"
+                else None,
                 "region": corners,
                 "materials": (self._mat_sites, self._mat_map)
                 if settings.materials and has_materials
                 else None,
             },
             estimate=("ortho", estimate),
+            isolated=True,
         )
 
     def _export_points(self) -> None:

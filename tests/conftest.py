@@ -12,3 +12,7 @@ os.environ["APPDATA"] = os.environ["XDG_CONFIG_HOME"]  # the same on Windows
 from PySide6.QtCore import QSettings
 
 QSettings("Hylomorph", "Hylomorph Studio").setValue("workflow/quick_look_after_import", False)
+# No window that waits for an answer while tests run: the memory warning
+# (the test machine may well be short of memory) and the tour offer.
+QSettings("Hylomorph", "Hylomorph Studio").setValue("memory/warn", False)
+QSettings("Hylomorph", "Hylomorph Studio").setValue("help/tour_offered", True)

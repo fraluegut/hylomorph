@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
-from PySide6.QtCore import QProcess, QSettings, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QProcess, QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QScrollArea,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -254,7 +255,13 @@ class MainWindow(
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, properties_dock)
 
         materials_dock = QDockWidget("Materials", self)
-        materials_dock.setWidget(self.materials_panel)
+        # Scrolled: its controls are wide, and the docks tabbed with it
+        # must not keep the viewer narrow for it.
+        materials_scroll = QScrollArea()
+        materials_scroll.setWidgetResizable(True)
+        materials_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        materials_scroll.setWidget(self.materials_panel)
+        materials_dock.setWidget(materials_scroll)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, materials_dock)
         self.tabifyDockWidget(properties_dock, materials_dock)
         from hylomorph.ui.panels.resources_panel import ResourcesPanel, referenced_paths
@@ -315,6 +322,9 @@ class MainWindow(
         self.bottom_tabs.addTab(self.quality_panel, "Quality")
         self.bottom_tabs.addTab(self.precision_panel, "Precision")
         self.bottom_tabs.addTab(self.console_panel, "Console")
+        # Low by default (the tallest tab, the Script Editor, would set it):
+        # the viewer comes first; the panels can be dragged taller.
+        self.bottom_tabs.setMinimumHeight(120)
         bottom_dock = QDockWidget("Dock", self)
         bottom_dock.setWidget(self.bottom_tabs)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, bottom_dock)
@@ -1199,6 +1209,12 @@ class MainWindow(
 
         file_menu = menubar.addMenu("&File")
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
+        self.act_references = QAction("Reference Saves…", self)
+        self.act_references.setToolTip(
+            "Go back to the project as it was before a main stage (kept automatically)"
+        )
+        self.act_references.triggered.connect(self._show_reference_saves)
+        file_menu.addAction(self.act_references)
         file_menu.addSeparator()
         file_menu.addActions([self.act_import_photos, self.act_add_folder, self.act_import_video])
         file_menu.addSeparator()
@@ -1297,6 +1313,7 @@ class MainWindow(
             panes.addAction(dock.toggleViewAction())
 
         workflow_menu = menubar.addMenu("&Workflow")
+        self._workflow_menu = workflow_menu
         workflow_menu.addActions(
             [self.act_import_photos, self.act_add_folder, self.act_import_video]
         )
@@ -1414,6 +1431,16 @@ class MainWindow(
         ai_menu.addActions(self.experimental_menus)
 
         help_menu = menubar.addMenu("&Help")
+        self._help_menu = help_menu
+        self.act_guide = QAction("Guide…", self)
+        self.act_guide.setShortcut(QKeySequence("F1"))
+        self.act_guide.triggered.connect(self._show_guide)
+        help_menu.addAction(self.act_guide)
+        self.act_tour = QAction("Guided Tour", self)
+        self.act_tour.setToolTip("Lights each button of a first project, one at a time")
+        self.act_tour.triggered.connect(self.start_tour)
+        help_menu.addAction(self.act_tour)
+        help_menu.addSeparator()
         self.act_check_updates = QAction("Check for Updates…", self)
         self.act_check_updates.triggered.connect(lambda: self.check_for_updates(quiet=False))
         help_menu.addAction(self.act_check_updates)
@@ -1433,6 +1460,130 @@ class MainWindow(
         about_action = QAction("About Hylomorph", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
+
+    # -- first show: layout, memory watch, tour ---------------------------------
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if getattr(self, "_shown_once", False):
+            return
+        self._shown_once = True
+        from hylomorph.ui import memory_guard
+
+        self._ram_watcher = memory_guard.RamWatcher(self, self._save_project)
+        self._ram_watcher.eased.connect(
+            lambda: self.statusBar().showMessage("Memory has eased: you can go on", 10000)
+        )
+        QTimer.singleShot(0, self._initial_layout)
+        QTimer.singleShot(600, self._offer_tour)
+
+    def _initial_layout(self) -> None:
+        """The viewer gets most of the window: side panels narrow, the
+        bottom panels low (each can still be dragged wider)."""
+        w, h = max(self.width(), 800), max(self.height(), 600)
+        side = [d for d in (self._docks["workspace"],) if d.isVisible()]
+        right = [
+            d
+            for d in (self._docks["properties"], self._docks["materials"], self._docks["resources"])
+            if d.isVisible() and not d.visibleRegion().isEmpty()
+        ]
+        docks, sizes = [], []
+        if side:
+            docks.append(side[0])
+            sizes.append(max(220, int(w * 0.15)))
+        if right:
+            docks.append(right[0])
+            sizes.append(max(240, int(w * 0.17)))
+        if docks:
+            self.resizeDocks(docks, sizes, Qt.Orientation.Horizontal)
+        if self._docks["bottom"].isVisible():
+            self.resizeDocks(
+                [self._docks["bottom"]], [max(170, int(h * 0.2))], Qt.Orientation.Vertical
+            )
+
+    def _offer_tour(self) -> None:
+        from hylomorph.ui import guide
+
+        if guide.tour_offered() or self.headless:
+            return
+        guide.set_tour_offered()
+        answer = QMessageBox.question(
+            self,
+            "Guided Tour",
+            "Would you like a short guided tour? It lights each button of a first "
+            "project, one at a time. (Help > Guided Tour starts it at any time.)",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.start_tour()
+
+    def start_tour(self) -> None:
+        from hylomorph.ui import guide
+
+        old = getattr(self, "_tour", None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:
+                pass
+        self._tour = guide.TourOverlay(self, guide.standard_steps(self))
+        self._tour.start()
+
+    def _show_guide(self) -> None:
+        from hylomorph.ui import guide
+
+        guide.GuideDialog(self, self.start_tour).exec()
+
+    def _show_reference_saves(self) -> None:
+        """The reference saves, newest first; one brings the project back
+        to that state (an undo step, so it can be undone)."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QVBoxLayout
+
+        from hylomorph.core import references
+
+        if self.project is None:
+            return
+        if self._stage_thread is not None:
+            self._notice("Reference Saves", "Wait for the running stage to end.")
+            return
+        refs = references.listed(self.project)
+        if not refs:
+            self._notice(
+                "Reference Saves",
+                "No reference saves yet. One is kept before each main stage once the "
+                "project has been saved.",
+            )
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Reference Saves")
+        dialog.resize(460, 360)
+        items = QListWidget(dialog)
+        for ref in refs:
+            items.addItem(f"{ref.when}   {ref.label}")
+        items.setCurrentRow(0)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Restore")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        items.itemDoubleClicked.connect(lambda _item: dialog.accept())
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(items)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted.value or items.currentRow() < 0:
+            return
+        ref = refs[items.currentRow()]
+        try:
+            state = references.state(ref)
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.critical(self, "Reference Saves", f"Could not read {ref.path}: {exc}")
+            return
+        self.project.restore(state)
+        self.project.commit(f"Restore reference save ({ref.label})")  # undoable
+        self._load_saved_results()
+        self._refresh_all()
+        self._update_history_actions()
+        self.statusBar().showMessage(f"Restored: {ref.when} {ref.label}", 8000)
 
     def _build_toolbar(self) -> None:
         toolbar = self.addToolBar("Main")
