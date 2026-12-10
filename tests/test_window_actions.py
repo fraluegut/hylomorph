@@ -8,6 +8,7 @@ from __future__ import annotations
 import sys
 
 import pytest
+import shiboken6
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox
 
@@ -53,6 +54,8 @@ def _trigger_all(qtbot, window: MainWindow) -> list[str]:
     triggered = []
     actions = {id(a): a for a in window.findChildren(QAction)}.values()
     for action in actions:
+        if not shiboken6.isValid(action):
+            continue  # a menu rebuilt by an earlier action (Recent Projects)
         text = action.text().replace("&", "").rstrip("…").strip()
         if not text or text in SKIP or not action.isEnabled():
             continue

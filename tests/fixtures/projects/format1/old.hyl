@@ -1,0 +1,93 @@
+{
+  "format_version": 1,
+  "name": "Old project",
+  "created_at": "2026-12-10T17:25:29.864443+00:00",
+  "modified_at": "2026-12-10T17:25:29.864456+00:00",
+  "chunks": {
+    "8651958f": {
+      "id": "8651958f",
+      "name": "Chunk 1",
+      "images": {},
+      "sparse_cloud_status": "not_built",
+      "sparse_point_count": 0,
+      "camera_count_aligned": 0,
+      "mean_reprojection_error": 0.0,
+      "mean_track_length": 0.0,
+      "active_photo_set": "original",
+      "photo_sets": {},
+      "alignment_dir": null,
+      "sparse_model_dir": null,
+      "alignment_image_dir": null,
+      "alignment_photo_set": "original",
+      "texture_photo_set": null,
+      "sections": [],
+      "elements_path": null,
+      "elements_cloud_path": null,
+      "dense_cloud_status": "built",
+      "dense_point_count": 3,
+      "dense_dir": null,
+      "dense_cloud_path": "/home/someone/projects/old_data/dense/fused.ply",
+      "dense_quality": null,
+      "mesh_status": "built",
+      "mesh_vertex_count": 0,
+      "mesh_face_count": 0,
+      "mesh_path": "C:\\Users\\someone\\Documents\\old_data\\meshes\\model.ply",
+      "mesh_detail_path": null,
+      "splats_status": "not_built",
+      "splats_path": null,
+      "splats_count": 0,
+      "splat_surface_path": null,
+      "texture_status": "not_built",
+      "texture_size": 0,
+      "texture_dir": null,
+      "up_axis": "+Z",
+      "model_rotation": [
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "model_translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "region_center": null,
+      "region_size": null,
+      "region_removed": false,
+      "ground_level": 0.0,
+      "metres_per_unit": null,
+      "scale_source": null,
+      "materials_features_path": null,
+      "materials_labels_path": null,
+      "materials_cloud_path": null,
+      "materials_pbr_dir": null,
+      "masks_dir": null,
+      "masks_enabled": true,
+      "precision_path": null,
+      "dem_path": null,
+      "ortho_path": null,
+      "orthomosaics": [],
+      "drawings": [],
+      "lens_calibrations": [],
+      "markers": [],
+      "marker_crs": null,
+      "gcp_fit": null,
+      "chunk_alignment": null,
+      "processing_steps": [],
+      "graph": null
+    }
+  },
+  "active_chunk_id": "8651958f"
+}

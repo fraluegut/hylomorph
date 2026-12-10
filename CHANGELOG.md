@@ -13,6 +13,14 @@ Each release is a git tag `vX.Y.Z…` on the commit it was made from.
 
 ### Added
 
+- Projects that travel: paths inside the data folder are saved as
+  `@data/…`, so a project moved or copied to another folder, drive or
+  machine opens with all its results (format 2; format-1 projects open
+  and are relocated too). The format is documented in
+  `docs/project-format.md`, with a migration per version.
+- Crash recovery: unsaved changes are kept every two minutes and after
+  each step, and offered back when the project opens after a crash.
+  Closing, starting a new project or opening another asks to save first.
 - Watch Gaussian splats form: with *Show while building* (on by default)
   the 3D view draws the splats while they train, once a second, from any
   angle.

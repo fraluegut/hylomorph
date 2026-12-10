@@ -16,3 +16,4 @@ QSettings("Hylomorph", "Hylomorph Studio").setValue("workflow/quick_look_after_i
 # (the test machine may well be short of memory) and the tour offer.
 QSettings("Hylomorph", "Hylomorph Studio").setValue("memory/warn", False)
 QSettings("Hylomorph", "Hylomorph Studio").setValue("help/tour_offered", True)
+QSettings("Hylomorph", "Hylomorph Studio").setValue("project/ask_unsaved", False)
