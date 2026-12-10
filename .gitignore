@@ -14,3 +14,7 @@ dist/
 src/hylomorph/resources/bb/
 src/hylomorph/resources/campo/
 src/hylomorph/resources/fotos1/
+
+# Fixture projects: every released format must keep opening
+!tests/fixtures/projects/**/*.hyl
+!tests/fixtures/projects/**/*_data/
