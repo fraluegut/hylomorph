@@ -52,6 +52,9 @@ splats = [
     "gsplat>=1.5",
     "torch>=2.7",
 ]
+mcp = [
+    "mcp>=1.2",
+]
 
 [tool.uv]
 # Both install the `pycolmap` module: never together (the CPU build would

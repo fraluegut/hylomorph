@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  EXTRAS: --extra dev --extra vision --extra mesh --extra colmap
+  EXTRAS: --extra dev --extra vision --extra mesh --extra colmap --extra mcp
 
 jobs:
   lint:

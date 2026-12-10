@@ -678,6 +678,38 @@ load the list as JSON.
   or skipped.
 - Cancelling a step stops the batch.
 
+## AI models (MCP)
+
+`hylomorph mcp` is an [MCP](https://modelcontextprotocol.io) server: an AI
+model such as Claude can open projects, add photos, run steps, follow
+them and read their logs. Install it with `pip install 'hylomorph[mcp]'`,
+then add it to the client. *AI > Connect an AI Model* shows the exact
+lines for this installation, for example:
+
+```
+claude mcp add hylomorph -- hylomorph mcp
+```
+
+**Where the work happens.**
+
+- With the window open, turn on *AI > Allow AI Control*: the model works
+  in that window, in front of you, and the status bar shows when it is
+  connected. It is off at every start. Replacing a project with unsaved
+  changes asks you first.
+- With no window open, the server starts a Hylomorph without a window and
+  ends it when it ends.
+- With the window open but control not allowed, the model is told to ask
+  you; no second Hylomorph is started behind your back.
+
+**Tools:** `status`, `new_project`, `open_project`, `save_project`,
+`add_photos`, `list_steps`, `run_steps`, `wait`, `cancel`, `log`, and
+`screenshot` (the 3D view, window only). Steps are the batch's jobs, with
+the same settings (`list_steps`), and run the same way: in the background,
+with progress, Cancel and the memory checks of any stage.
+
+The link is a socket on 127.0.0.1 with a token kept in a file only you can
+read (`~/.local/state/hylomorph/automation.json`).
+
 ## Processing graph
 
 The **Graph Editor** tab of the bottom dock (*Workflow > Processing
