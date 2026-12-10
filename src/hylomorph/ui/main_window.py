@@ -628,6 +628,12 @@ class MainWindow(
             tip="3D Gaussian Splatting on the GPU: a photographic view of the scene to look at and fly through "
             "(not a surface: measure on the dense cloud or the model)",
         )
+        self.act_splat_surface = make(
+            "Use Splat Surface as Model",
+            self._use_splat_surface,
+            tip="The mesh fused from flat (2DGS) splats becomes the model: smooth walls and floors "
+            "where the dense cloud has holes or noise (the previous model stays in the history)",
+        )
         self.act_export_splats = make(
             "Export Gaussian Splats…",
             self._export_splats,
@@ -1331,6 +1337,7 @@ class MainWindow(
                 self.act_clean_model,
                 self.act_build_texture,
                 self.act_build_splats,
+                self.act_splat_surface,
             ]
         )
         workflow_menu.addAction(self.unimplemented_workflow[0])  # Tiled Model
@@ -2365,6 +2372,7 @@ class MainWindow(
             and chunk.splats_status == ReconstructionStatus.BUILT
             and bool(chunk.splats_path)
         )
+        self.act_splat_surface.setEnabled(chunk is not None and bool(chunk.splat_surface_path))
         self.act_refine.setEnabled(
             meshing.is_available()
             and chunk is not None

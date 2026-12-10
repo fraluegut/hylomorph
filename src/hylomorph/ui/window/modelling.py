@@ -315,6 +315,15 @@ class ModellingMixin(WindowPart):
             )
             intro.setWordWrap(True)
             form.addRow(intro)
+            kind = QComboBox(dialog)
+            kind.addItem("Ellipsoids (3DGS): the best pictures", "3DGS")
+            kind.addItem("Flat discs (2DGS): pictures and a surface", "2DGS")
+            kind.setToolTip(
+                "Flat discs lie on the surfaces, so their depth can be fused into a mesh "
+                "(Use Splat Surface as Model): smooth walls and floors where the dense cloud "
+                "has holes or noise. The pictures are a little less sharp."
+            )
+            form.addRow("Kind:", kind)
             quality = QComboBox(dialog)
             for name, steps in splats_module.QUALITY_ITERATIONS.items():
                 quality.addItem(f"{name} ({steps:,} steps)", name)
@@ -363,6 +372,7 @@ class ModellingMixin(WindowPart):
                 quality=quality.currentData(),
                 max_gaussians=cap.value(),
                 max_image_size=size.value(),
+                kind=kind.currentData(),
             )
         output_dir = (
             self.project.processing_dir / "splats" / chunk.id / self._version_name("splats")
@@ -419,11 +429,43 @@ class ModellingMixin(WindowPart):
         chunk.splats_path = str(result.ply_path)
         chunk.splats_count = result.gaussian_count
         chunk.splats_status = ReconstructionStatus.BUILT
+        chunk.splat_surface_path = str(result.surface_path) if result.surface_path else None
         self._commit(f"Build Gaussian Splats ({result.gaussian_count:,})")
         self._refresh_all()
         self._set_display_mode("splats")
         if self.viewport.splat_note:
             self.console_panel.append_stage(f"Splats shown as points: {self.viewport.splat_note}")
+        if result.surface_path:
+            self.console_panel.append_stage(
+                f"Surface from the splats: {result.surface_faces:,} faces. "
+                "Workflow > Use Splat Surface as Model shows it and makes it the model."
+            )
+
+    def _use_splat_surface(self) -> None:
+        """The mesh fused from the 2DGS splats becomes the model (the
+        previous one stays in the history and the reference saves)."""
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.splat_surface_path:
+            return
+        path = Path(chunk.splat_surface_path)
+        if not path.exists():
+            self._notice("Use Splat Surface as Model", f"The surface file is missing: {path}")
+            return
+        import open3d as o3d
+
+        mesh = o3d.io.read_triangle_mesh(path)
+        self._reference_save("Before Use Splat Surface as Model")
+        chunk.mesh_status = ReconstructionStatus.BUILT
+        chunk.mesh_path = str(path)
+        chunk.mesh_detail_path = None
+        chunk.mesh_vertex_count = len(mesh.vertices)
+        chunk.mesh_face_count = len(mesh.triangles)
+        # The old texture's UVs belong to the previous mesh.
+        chunk.texture_status = ReconstructionStatus.NOT_BUILT
+        chunk.texture_dir = None
+        self._commit(f"Use Splat Surface as Model ({chunk.mesh_face_count:,} faces)")
+        self._refresh_all()
+        self._set_display_mode("solid")
 
     def _export_splats(self) -> None:
         chunk = self.project.active_chunk if self.project else None

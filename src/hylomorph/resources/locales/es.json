@@ -455,5 +455,11 @@
 "AI connected": "IA conectada",
 "AI control on": "Control por IA activado",
 "Copy": "Copiar",
-"AI Control": "Control por IA"
+"AI Control": "Control por IA",
+"Use Splat Surface as Model": "Usar superficie de splats como modelo",
+"The mesh fused from flat (2DGS) splats becomes the model: smooth walls and floors where the dense cloud has holes or noise (the previous model stays in the history)": "La malla fusionada de los splats planos (2DGS) pasa a ser el modelo: paredes y suelos lisos donde la nube densa tiene huecos o ruido (el modelo anterior queda en el historial)",
+"Kind:": "Tipo:",
+"Ellipsoids (3DGS): the best pictures": "Elipsoides (3DGS): las mejores imágenes",
+"Flat discs (2DGS): pictures and a surface": "Discos planos (2DGS): imágenes y una superficie",
+"Flat discs lie on the surfaces, so their depth can be fused into a mesh (Use Splat Surface as Model): smooth walls and floors where the dense cloud has holes or noise. The pictures are a little less sharp.": "Los discos planos se apoyan en las superficies, así que su profundidad se puede fusionar en una malla (Usar superficie de splats como modelo): paredes y suelos lisos donde la nube densa tiene huecos o ruido. Las imágenes salen algo menos nítidas."
 }

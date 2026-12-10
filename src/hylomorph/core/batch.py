@@ -101,9 +101,13 @@ JOB_TYPES: dict[str, JobType] = {
         JobType(
             "Build Gaussian Splats",
             splats.SplatSettings,
-            {"quality": tuple(splats.QUALITY_ITERATIONS), "sh_degree": (0, 1, 2, 3)},
-            help="3D Gaussian Splatting on the GPU: photographic views to fly through (iterations 0 = "
-            "from the quality)",
+            {
+                "quality": tuple(splats.QUALITY_ITERATIONS),
+                "sh_degree": (0, 1, 2, 3),
+                "kind": splats.KINDS,
+            },
+            help="Gaussian Splatting on the GPU: photographic views to fly through; 2DGS also fuses a "
+            "surface (iterations 0 = from the quality; voxel 0 = automatic)",
         ),
         JobType(
             "Build DEM",

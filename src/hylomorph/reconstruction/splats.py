@@ -20,6 +20,16 @@ The result is a standard 3DGS `.ply` (positions, scales, rotations,
 opacities, SH colours) that SuperSplat, Postshot, Blender add-ons and web
 viewers open; coordinates are the reconstruction's, like the clouds.
 
+**Surfaces (2DGS).** With `kind="2DGS"` the Gaussians are flat discs
+(surfels, each with a normal: 2D Gaussian Splatting, Huang et al. 2024),
+trained with two more terms: the rendered normals must agree with the
+normals of the rendered depth, and each ray's weight must gather at one
+depth (distortion). Their depth is then a surface: rendered (median
+depth) from every aligned photo and fused into a mesh with a TSDF
+(`splat_surface.ply`). Where photogrammetry is weakest — plain walls,
+floors, plaster, glass — every photo constrains each disc at once, so
+the surface stays flat and closed where the dense cloud is thin.
+
 `SplatRenderer` draws a `.ply` from any camera for the 3D view.
 """
 
@@ -39,6 +49,13 @@ import numpy as np
 from hylomorph.engines.cancel import CancelToken, check
 
 QUALITY_ITERATIONS = {"Draft": 7000, "Standard": 15000, "High": 30000}
+KINDS = ("3DGS", "2DGS")
+#: 2DGS regularisers (weights and the step each starts at, as a fraction
+#: of the run: geometry is constrained once the colours have settled).
+NORMAL_WEIGHT = 0.05
+NORMAL_START = 0.25
+DISTORTION_WEIGHT = 0.01
+DISTORTION_START = 0.1
 SH_C0 = 0.28209479177387814
 #: Steps per progress message.
 REPORT_EVERY = 100
@@ -53,6 +70,14 @@ class SplatSettings:
     #: Longest side of the training photos (pixels).
     max_image_size: int = 1600
     sh_degree: int = 3
+    #: "3DGS" (ellipsoids: the best pictures) or "2DGS" (flat discs: a
+    #: surface that can be measured, and a mesh made from it).
+    kind: str = "3DGS"
+    #: 2DGS: fuse the rendered depth into a mesh (splat_surface.ply).
+    surface: bool = True
+    #: Surface voxel size in the reconstruction's units; 0: automatic
+    #: (from the scene's size).
+    voxel: float = 0.0
 
     def steps(self) -> int:
         return (
@@ -68,6 +93,10 @@ class SplatResult:
     psnr: float
     photos: int
     seconds: float
+    kind: str = "3DGS"
+    #: 2DGS: the mesh fused from the splats' depth, and its faces.
+    surface_path: Path | None = None
+    surface_faces: int = 0
 
 
 def _cuda_home() -> None:
@@ -294,7 +323,12 @@ def _prepare(
     if len(xyz) < 10:
         raise ValueError("The alignment has too few tie points to start from")
     centres = np.array(centres)
-    scale = float(np.linalg.norm(centres - centres.mean(axis=0), axis=1).max()) * 1.1 or 1.0
+    # The scene's size, from where the cameras are: the 95th percentile, as a
+    # few photos taken from far away would otherwise make it several times
+    # larger, and gsplat's growth and pruning thresholds (relative to it)
+    # would leave the Gaussians few and large: a blurred, hazy result.
+    spread = np.linalg.norm(centres - np.median(centres, axis=0), axis=1)
+    scale = float(np.percentile(spread, 95)) * 1.1 or 1.0
     return _Views(
         images,
         torch.tensor(np.array(viewmats), dtype=torch.float32, device=device),
@@ -342,6 +376,39 @@ def _initial(points: np.ndarray, colours: np.ndarray, sh_degree: int, scene_scal
     return splats, optimizers, rates
 
 
+def _render_2dgs(splats, viewmat, K, width: int, height: int, sh_degree: int, distortion: bool):
+    """2DGS: colour, alpha, rendered normals, normals of the rendered
+    depth, distortion and median depth, (H, W, ·) each, and the info."""
+    import torch
+    from gsplat import rasterization_2dgs
+
+    colours = torch.cat([splats["sh0"], splats["shN"]], 1)
+    rgb, alpha, normals, surf_normals, distort, median, info = rasterization_2dgs(
+        means=splats["means"],
+        quats=splats["quats"],
+        scales=splats["scales"].exp(),
+        opacities=splats["opacities"].sigmoid(),
+        colors=colours,
+        viewmats=viewmat[None],
+        Ks=K[None],
+        width=width,
+        height=height,
+        sh_degree=sh_degree,
+        packed=False,
+        render_mode="RGB+ED",
+        distloss=distortion,
+    )
+    return {
+        "image": rgb[0, ..., :3],
+        "depth": rgb[0, ..., 3:4],
+        "alpha": alpha[0],
+        "normals": normals[0],
+        "surf_normals": surf_normals[0],
+        "distort": distort[0],
+        "median": median[0],
+    }, info
+
+
 def _render(splats, viewmat, K, width: int, height: int, sh_degree: int):
     import torch
     from gsplat import rasterization
@@ -386,6 +453,9 @@ def train(
 
     say = progress or (lambda _m: None)
     s = settings or SplatSettings()
+    if s.kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+    flat = s.kind == "2DGS"
     steps = s.steps()
     started = time.monotonic()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -410,7 +480,11 @@ def train(
         views.points, views.colours, s.sh_degree, views.scene_scale
     )
     strategy = DefaultStrategy(
-        refine_start_iter=500, refine_stop_iter=int(steps * 0.5), refine_every=100, reset_every=3000
+        refine_start_iter=500,
+        refine_stop_iter=int(steps * 0.5),
+        refine_every=100,
+        reset_every=3000,
+        key_for_gradient="gradient_2dgs" if flat else "means2d",
     )
     strategy.check_sanity(splats, optimizers)
     state = strategy.initialize_state(scene_scale=views.scene_scale)
@@ -427,11 +501,25 @@ def train(
         target = views.images[k].to("cuda", non_blocking=True).float() / 255.0
         height, width = target.shape[:2]
         degree = min(step // 1000, s.sh_degree)
-        image, info = _render(splats, views.viewmats[k], views.Ks[k], width, height, degree)
+        if flat:
+            out, info = _render_2dgs(
+                splats,
+                views.viewmats[k],
+                views.Ks[k],
+                width,
+                height,
+                degree,
+                distortion=step >= DISTORTION_START * steps,
+            )
+            image = out["image"]
+        else:
+            image, info = _render(splats, views.viewmats[k], views.Ks[k], width, height, degree)
         strategy.step_pre_backward(splats, optimizers, state, step, info)
         l1 = (image - target).abs().mean()
         ssim = _ssim(image.permute(2, 0, 1)[None], target.permute(2, 0, 1)[None])
         loss = 0.8 * l1 + 0.2 * (1 - ssim)
+        if flat:
+            loss = loss + _geometry_loss(out, step, steps)
         loss.backward()
         for optimizer in optimizers.values():
             optimizer.step()
@@ -469,20 +557,51 @@ def train(
         psnr = []
         for k in range(len(views.images)):
             target = views.images[k].to("cuda").float() / 255.0
-            image, _info = _render(
-                splats,
-                views.viewmats[k],
-                views.Ks[k],
-                target.shape[1],
-                target.shape[0],
-                s.sh_degree,
-            )
+            if flat:
+                out, _info = _render_2dgs(
+                    splats,
+                    views.viewmats[k],
+                    views.Ks[k],
+                    target.shape[1],
+                    target.shape[0],
+                    s.sh_degree,
+                    distortion=False,
+                )
+                image = out["image"]
+            else:
+                image, _info = _render(
+                    splats,
+                    views.viewmats[k],
+                    views.Ks[k],
+                    target.shape[1],
+                    target.shape[0],
+                    s.sh_degree,
+                )
             psnr.append(
                 -10 * math.log10(max(float(((image.clamp(0, 1) - target) ** 2).mean()), 1e-10))
             )
+    if flat:
+        # Viewers draw 3DGS ellipsoids: a disc is one with no thickness.
+        result.scales[:, 2] = np.minimum(result.scales[:, :2].min(axis=1), -12.0)
     ply = write_ply(result, output_dir / "splats.ply")
+    surface_path, faces = None, 0
+    if flat and s.surface:
+        voxel = s.voxel if s.voxel > 0 else _auto_voxel(views.scene_scale)
+        surface_path, faces = fuse_surface(
+            splats, views, output_dir / "splat_surface.ply", voxel, say, cancel_token
+        )
     seconds = time.monotonic() - started
-    out = SplatResult(ply, len(result), steps, float(np.mean(psnr)), len(views.images), seconds)
+    out = SplatResult(
+        ply,
+        len(result),
+        steps,
+        float(np.mean(psnr)),
+        len(views.images),
+        seconds,
+        s.kind,
+        surface_path,
+        faces,
+    )
     (output_dir / "splats.json").write_text(
         json.dumps(
             {
@@ -499,6 +618,152 @@ def train(
         f"{len(result):,} Gaussians, PSNR {out.psnr:.1f} dB on the photos, in {seconds / 60:.1f} min."
     )
     return out
+
+
+def _geometry_loss(out: dict, step: int, steps: int):
+    """2DGS regularisers: rendered normals against the normals of the
+    rendered depth (weighted by coverage), and depth distortion."""
+    loss = 0.0
+    if step >= NORMAL_START * steps:
+        normals = out["normals"]
+        from_depth = out["surf_normals"] * out["alpha"].detach()
+        loss = loss + NORMAL_WEIGHT * (1 - (normals * from_depth).sum(dim=-1)).mean()
+    if step >= DISTORTION_START * steps:
+        loss = loss + DISTORTION_WEIGHT * out["distort"].mean()
+    return loss
+
+
+#: The surface's voxels: the scene (cameras' spread) split this many times
+#: over twice its size, as 2DGS's own mesh extraction does.
+SURFACE_DIVISIONS = 1024
+#: The truncation of the signed distance, in voxels.
+SURFACE_TRUNCATION = 5
+#: Voxels a side of the blocks the volume is fused in.
+SURFACE_BLOCK = 160
+#: Bytes a voxel of a block takes (Open3D: distance, weight, colour).
+VOXEL_BYTES = 48
+
+
+def _auto_voxel(scene_scale: float) -> float:
+    """The surface voxel for a scene of this size."""
+    return max(2 * scene_scale / SURFACE_DIVISIONS, 1e-6)
+
+
+def _surface_blocks(points: np.ndarray, voxel: float) -> list[np.ndarray]:
+    """Corners of the blocks of SURFACE_BLOCK voxels a side that hold
+    starting points (and their neighbours): the volume to fuse, without
+    the empty space around the scene. Points outside the 0.5–99.5th
+    percentiles (stray far ones) are left out."""
+    low, high = np.percentile(points, [0.5, 99.5], axis=0)
+    inside = points[np.all((points >= low) & (points <= high), axis=1)]
+    side = voxel * (SURFACE_BLOCK - 1)  # blocks share their border voxels
+    keys = np.unique(np.floor((inside - low) / side).astype(np.int64), axis=0)
+    around = np.array(np.meshgrid([-1, 0, 1], [-1, 0, 1], [-1, 0, 1])).reshape(3, -1).T
+    keys = np.unique((keys[:, None, :] + around[None]).reshape(-1, 3), axis=0)
+    return [low + key * side for key in keys]
+
+
+def fuse_surface(
+    splats,
+    views: _Views,
+    path: Path,
+    voxel: float,
+    say: Callable[[str], None],
+    cancel_token: CancelToken | None = None,
+    alpha_min: float = 0.5,
+) -> tuple[Path, int]:
+    """The 2DGS surface as a mesh: the median depth rendered from every
+    photo, where the splats are opaque, fused into a truncated signed
+    distance volume (Open3D) and its zero level extracted. The volume is
+    fused in blocks, as many at a time as memory allows, each photo's
+    depth rendered once per group. Returns (path, faces).
+
+    (Open3D 0.20's ScalableTSDFVolume integrates nothing from some depth
+    images: the uniform volume, in blocks, works in every version.)"""
+    import open3d as o3d
+    import torch
+
+    from hylomorph.engines import memory
+
+    integration = o3d.pipelines.integration
+    trunc = voxel * SURFACE_TRUNCATION
+    far = views.scene_scale * 4
+    blocks = _surface_blocks(views.points, voxel)
+    per_group = max(1, memory.budget(0.4) // (SURFACE_BLOCK**3 * VOXEL_BYTES))
+    groups = [blocks[i : i + per_group] for i in range(0, len(blocks), per_group)]
+    say(
+        f"Fusing the splats' depth from {len(views.images)} photos into a surface "
+        f"(voxel {voxel:.4g}, {len(blocks)} blocks)…"
+    )
+    pieces = []
+    for g, group in enumerate(groups):
+        volumes = [
+            integration.UniformTSDFVolume(
+                length=voxel * SURFACE_BLOCK,
+                resolution=SURFACE_BLOCK,
+                sdf_trunc=trunc,
+                color_type=integration.TSDFVolumeColorType.RGB8,
+                origin=np.asarray(corner, np.float64).reshape(3, 1),
+            )
+            for corner in group
+        ]
+        with torch.no_grad():
+            for k in range(len(views.images)):
+                if k % 20 == 0:
+                    check(cancel_token)
+                    say(
+                        f"Fusing the surface: {k + 1}/{len(views.images)} photos"
+                        + (f" (blocks {g + 1}/{len(groups)})" if len(groups) > 1 else "")
+                    )
+                height, width = views.images[k].shape[:2]
+                out, _info = _render_2dgs(
+                    splats, views.viewmats[k], views.Ks[k], width, height, 0, distortion=False
+                )
+                depth = out["median"][..., 0]
+                depth = torch.where(
+                    out["alpha"][..., 0] > alpha_min, depth, torch.zeros_like(depth)
+                )
+                depth = depth.clamp(0, far).float().cpu().numpy()
+                rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
+                    o3d.geometry.Image(np.ascontiguousarray(views.images[k].cpu().numpy())),
+                    o3d.geometry.Image(np.ascontiguousarray(depth)),
+                    depth_scale=1.0,
+                    depth_trunc=float(far),
+                    convert_rgb_to_intensity=False,
+                )
+                K = views.Ks[k].cpu().numpy()
+                intrinsic = o3d.camera.PinholeCameraIntrinsic(
+                    width, height, float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2])
+                )
+                extrinsic = views.viewmats[k].cpu().numpy().astype(np.float64)
+                for volume in volumes:
+                    volume.integrate(rgbd, intrinsic, extrinsic)
+        for volume in volumes:
+            piece = volume.extract_triangle_mesh()
+            if len(piece.triangles):
+                pieces.append(piece)
+        del volumes
+    say("Extracting the surface…")
+    mesh = o3d.geometry.TriangleMesh()
+    for piece in pieces:
+        mesh += piece
+    mesh.merge_close_vertices(voxel * 0.01)  # the blocks' shared borders
+    mesh.remove_duplicated_triangles()
+    mesh.remove_degenerate_triangles()
+    mesh.remove_unreferenced_vertices()
+    # Small floating pieces (stray splats) out: keep components with at
+    # least 1 % of the faces of the largest.
+    if len(mesh.triangles):
+        clusters, counts, _areas = mesh.cluster_connected_triangles()
+        clusters, counts = np.asarray(clusters), np.asarray(counts)
+        mesh.remove_triangles_by_mask(counts[clusters] < 0.01 * counts.max())
+        mesh.remove_unreferenced_vertices()
+    mesh.compute_vertex_normals()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    o3d.io.write_triangle_mesh(str(path), mesh)
+    faces = len(mesh.triangles)
+    say(f"Surface from the splats: {faces:,} faces, voxel {voxel:.4g}")
+    return path, faces
 
 
 def train_chunk(
