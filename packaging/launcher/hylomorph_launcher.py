@@ -141,7 +141,7 @@ def torch_backend() -> str:
 
 def extras() -> list[str]:
     colmap = "colmap-cuda" if (not WINDOWS and nvidia()) else "colmap"
-    return ["ai", colmap, "mesh", "vision"]
+    return ["ai", colmap, "mesh", "vision", "mcp"]
 
 
 def marker() -> Path:

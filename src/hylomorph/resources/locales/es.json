@@ -446,5 +446,14 @@
 "Wait for the running stage to end.": "Espera a que termine la etapa en curso.",
 "Build Orthomosaic": "Crear ortomosaico",
 "Build DEM": "Crear MDE",
-"Memory has eased: you can go on": "La memoria ha mejorado: puedes continuar"
+"Memory has eased: you can go on": "La memoria ha mejorado: puedes continuar",
+
+"Allow AI Control": "Permitir control por IA",
+"Let an AI model connected through MCP (hylomorph mcp) drive this window: open projects, add photos, run steps. Off until you turn it on.": "Deja que un modelo de IA conectado por MCP (hylomorph mcp) maneje esta ventana: abrir proyectos, añadir fotos, ejecutar pasos. Apagado hasta que lo actives.",
+"Connect an AI Model…": "Conectar un modelo de IA…",
+"Connect an AI Model": "Conectar un modelo de IA",
+"AI connected": "IA conectada",
+"AI control on": "Control por IA activado",
+"Copy": "Copiar",
+"AI Control": "Control por IA"
 }
