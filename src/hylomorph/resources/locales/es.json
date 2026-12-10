@@ -469,5 +469,20 @@
 "open another project": "abrir otro proyecto",
 "Recover unsaved changes": "Recuperar cambios sin guardar",
 "Hylomorph closed without saving changes made to {name} (last kept at {when}). Recover them?": "Hylomorph se cerró sin guardar cambios de {name} (los últimos se guardaron a las {when}). ¿Recuperarlos?",
-"Unsaved changes recovered: save to keep them": "Cambios sin guardar recuperados: guarda para conservarlos"
+"Unsaved changes recovered: save to keep them": "Cambios sin guardar recuperados: guarda para conservarlos",
+"Clean Gaussian Splats…": "Limpiar Gaussian Splats…",
+"Clean Gaussian Splats": "Limpiar Gaussian Splats",
+"Remove floaters, what lies outside the region and what adds least to the photos: a lighter, cleaner result": "Quita flotantes, lo que queda fuera de la región y lo que menos aporta a las fotos: un resultado más ligero y limpio",
+"The splats as .ply (SuperSplat, Postshot, Blender…), .spz (compressed, about ten times smaller) or .splat (web viewers)": "Los splats como .ply (SuperSplat, Postshot, Blender…), .spz (comprimido, unas diez veces más pequeño) o .splat (visores web)",
+"Least opacity:": "Opacidad mínima:",
+"Largest size:": "Tamaño máximo:",
+"Prune up to:": "Podar hasta:",
+"Only inside the region": "Solo dentro de la región",
+"Largest axis as a share of the scene; 0 keeps every size. Removes the sky and the far background too, which the photos see": "Eje mayor como fracción de la escena; 0 mantiene todos los tamaños. También quita el cielo y el fondo lejano, que las fotos sí ven",
+"Share of the photos' colour the least contributing Gaussians may take with them; 0 prunes nothing": "Parte del color de las fotos que pueden llevarse las Gaussianas que menos aportan; 0 no poda nada",
+"Colour detail (spherical harmonics):": "Detalle del color (armónicos esféricos):",
+"3: full view-dependent colour": "3: color completo según el punto de vista",
+"2: lighter": "2: más ligero",
+"1: lighter still": "1: más ligero aún",
+"0: one colour from every side (lightest)": "0: un solo color desde cualquier lado (lo más ligero)"
 }

@@ -20,6 +20,7 @@ from hylomorph.reconstruction import (
     meshing,
     refine_mesh,
     retopology,
+    splat_clean,
     splats,
     texturing,
 )
@@ -108,6 +109,12 @@ JOB_TYPES: dict[str, JobType] = {
             },
             help="Gaussian Splatting on the GPU: photographic views to fly through; 2DGS also fuses a "
             "surface (iterations 0 = from the quality; voxel 0 = automatic)",
+        ),
+        JobType(
+            "Clean Gaussian Splats",
+            splat_clean.CleanSettings,
+            help="Remove floaters, what lies outside the region and the Gaussians that add least "
+            "to the photos (prune: share of their colour given up)",
         ),
         JobType(
             "Build DEM",

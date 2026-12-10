@@ -794,12 +794,24 @@ def train_chunk(
     )
 
 
-def export(source: Path, target: Path) -> Path:
-    """The splats as `.ply` (a copy) or `.splat` (web viewers: 32 bytes a
-    Gaussian, no view-dependent colour)."""
+def export(source: Path, target: Path, sh_degree: int | None = None) -> Path:
+    """The splats as `.ply` (the 3DGS standard), `.spz` (compressed, about
+    ten times smaller) or `.splat` (web viewers: 32 bytes a Gaussian, no
+    view-dependent colour). `sh_degree`: keep the view-dependent colour
+    up to this degree (lighter files); None keeps it all."""
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.suffix.lower() == ".splat":
+    suffix = target.suffix.lower()
+    if suffix == ".spz" or (suffix in (".ply", "") and sh_degree is not None):
+        from hylomorph.reconstruction import splat_files
+
+        splats = read_ply(source)
+        if sh_degree is not None:
+            splats = splat_files.with_degree(splats, sh_degree)
+        if suffix == ".spz":
+            return splat_files.write_spz(splats, target)
+        return write_ply(splats, target.with_suffix(".ply"))
+    if suffix == ".splat":
         splats = read_ply(source)
         order = np.argsort(-(np.exp(splats.scales).prod(axis=1) / (1 + np.exp(-splats.opacities))))
         n = len(splats)

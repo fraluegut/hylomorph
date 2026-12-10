@@ -116,6 +116,7 @@ class BatchFlowMixin(WindowPart):
             "Refine Mesh": self._refine_mesh,
             "Build Texture": self._build_texture,
             "Build Gaussian Splats": self._build_splats,
+            "Clean Gaussian Splats": self._clean_splats,
             "Enhance Photos": self._enhance_photos,
             "Build DEM": self._build_dem,
             "Build Orthomosaic": self._build_orthomosaic,

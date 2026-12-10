@@ -280,3 +280,149 @@ def test_the_splat_surface_becomes_the_model(qtbot, tmp_path):
     assert chunk.mesh_path == str(surface) and chunk.mesh_face_count == 12
     assert chunk.mesh_status == ReconstructionStatus.BUILT
     assert chunk.texture_status == ReconstructionStatus.NOT_BUILT and chunk.texture_dir is None
+
+
+def test_spz_round_trip_within_its_quantisation(tmp_path):
+    from hylomorph.reconstruction import splat_files
+
+    rng = np.random.default_rng(1)
+    n = 500
+    quats = rng.normal(size=(n, 4)).astype(np.float32)
+    quats /= np.linalg.norm(quats, axis=1, keepdims=True)
+    original = splats.Splats(
+        means=rng.uniform(-50, 50, (n, 3)).astype(np.float32),
+        scales=rng.uniform(-6, 1, (n, 3)).astype(np.float32),
+        quats=quats,
+        opacities=rng.uniform(-4, 4, n).astype(np.float32),
+        sh0=rng.uniform(-1.5, 1.5, (n, 1, 3)).astype(np.float32),
+        shN=rng.uniform(-0.4, 0.4, (n, 15, 3)).astype(np.float32),
+    )
+    path = splats.export(splats.write_ply(original, tmp_path / "s.ply"), tmp_path / "s.spz")
+    raw = splat_files.gzip.decompress(path.read_bytes())
+    assert raw[:4] == b"NGSP" and raw[4] == 3 and raw[12] == 3  # version 3, degree 3
+    assert path.stat().st_size < (tmp_path / "s.ply").stat().st_size / 3
+    back = splat_files.read_spz(path)
+    assert np.abs(back.means - original.means).max() <= 0.5 / 4096 + 1e-6
+    assert np.abs(back.scales - original.scales).max() <= 1 / 32 + 1e-6
+    assert np.abs(back.sh0 - original.sh0).max() <= 0.5 / (255 * 0.15) + 1e-6
+    alpha = lambda o: 1 / (1 + np.exp(-o))
+    assert np.abs(alpha(back.opacities) - alpha(original.opacities)).max() <= 0.5 / 255 + 1e-6
+    # a quaternion and its negative are the same rotation
+    dots = np.abs((back.quats * original.quats).sum(axis=1))
+    assert dots.min() > 0.999
+    assert np.abs(back.shN[:, :3] - original.shN[:, :3]).max() <= 4.5 / 128 + 1e-6
+    assert np.abs(back.shN[:, 3:] - original.shN[:, 3:]).max() <= 8.5 / 128 + 1e-6
+
+
+def test_lighter_ply_with_fewer_harmonics(tmp_path):
+    source = splats.write_ply(_few(5, degree=3), tmp_path / "s.ply")
+    light = splats.export(source, tmp_path / "light.ply", sh_degree=1)
+    back = splats.read_ply(light)
+    assert back.sh_degree == 1 and np.allclose(back.shN, splats.read_ply(source).shN[:, :3])
+    assert light.stat().st_size < source.stat().st_size
+
+
+def _wall_views(n_cams=3):
+    import torch
+
+    from hylomorph.reconstruction.splats import _Views
+
+    viewmats = []
+    for x in np.linspace(-0.4, 0.4, n_cams):
+        m = np.eye(4)
+        m[0, 3] = -x
+        viewmats.append(m)
+    K = [[120, 0, 80], [0, 120, 60], [0, 0, 1]]
+    return _Views(
+        images=[torch.full((120, 160, 3), 200, dtype=torch.uint8) for _ in viewmats],
+        viewmats=torch.tensor(np.array(viewmats), dtype=torch.float32, device="cuda"),
+        Ks=torch.tensor(np.array([K] * n_cams), dtype=torch.float32, device="cuda"),
+        names=[str(i) for i in range(n_cams)],
+        points=np.zeros((10, 3), np.float32),
+        colours=np.zeros((10, 3), np.float32),
+        scene_scale=1.0,
+    )
+
+
+def _scene() -> splats.Splats:
+    """A wall of opaque Gaussians 3 units in front of the cameras, one
+    hidden behind it, one faint, one huge, one far to the side."""
+    xs, ys = np.meshgrid(np.linspace(-3, 3, 61), np.linspace(-2.2, 2.2, 45))
+    wall = np.c_[xs.ravel(), ys.ravel(), np.full(xs.size, 3.0)]
+    extra = np.array([[0, 0, 5.0], [0.2, 0.1, 2.0], [0, 0, 2.5], [40, 0, 3.0]])
+    means = np.r_[wall, extra].astype(np.float32)
+    n = len(means)
+    scales = np.full((n, 3), np.log(0.08), np.float32)
+    scales[-2] = np.log(3.0)  # huge
+    opacities = np.full(n, 6.0, np.float32)
+    opacities[-3] = -6.0  # faint
+    colour = ((200 / 255 - 0.5) / splats.SH_C0) * np.ones((n, 1, 3), np.float32)
+    return splats.Splats(
+        means=means,
+        scales=scales,
+        quats=np.tile(np.array([1, 0, 0, 0], np.float32), (n, 1)),
+        opacities=opacities,
+        sh0=colour.astype(np.float32),
+        shN=np.zeros((n, 0, 3), np.float32),
+    )
+
+
+@pytest.mark.skipif(not AVAILABLE, reason=WHY)
+def test_hidden_and_unseen_gaussians_contribute_nothing():
+    from hylomorph.reconstruction import splat_clean
+
+    scene = _scene()
+    weight = splat_clean.contribution(scene, _wall_views(), [0, 1, 2], lambda m: None)
+    wall = weight[: len(scene) - 4]
+    seen = np.median(wall[wall > 0])
+    assert seen > 1
+    assert weight[-4] < 1e-3 * seen  # behind the wall
+    assert weight[-1] == 0  # outside every photo
+
+
+@pytest.mark.skipif(not AVAILABLE, reason=WHY)
+def test_cleaning_removes_floaters_and_keeps_the_picture(tmp_path, monkeypatch):
+    from hylomorph.reconstruction import splat_clean
+
+    scene = _scene()
+    source = splats.write_ply(scene, tmp_path / "s.ply")
+    monkeypatch.setattr(splats, "_prepare", lambda *a, **k: _wall_views())
+    region = np.ones(len(scene), bool)
+    region[-1] = False
+    out = splat_clean.clean(
+        source,
+        tmp_path / "clean",
+        tmp_path,
+        tmp_path,
+        splat_clean.CleanSettings(min_opacity=0.02, max_size=0.5, prune=0.001),
+        region_mask=region,
+    )
+    assert out.removed["nearly transparent"] == 1 and out.removed["too large"] == 1
+    assert out.removed["outside the region"] == 1
+    assert out.removed["adding little to the photos"] >= 1  # the hidden one
+    assert out.after == len(scene) - 4 - (out.removed["adding little to the photos"] - 1)
+    assert out.bytes_after < out.bytes_before
+    assert out.psnr_after > 40  # the picture is still the wall
+
+
+def test_export_offers_spz_and_a_lighter_colour(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    from hylomorph.core.chunk import ReconstructionStatus
+    from hylomorph.ui.main_window import MainWindow
+
+    window = MainWindow()
+    window.headless = True
+    qtbot.addWidget(window)
+    chunk = window.project.active_chunk
+    chunk.splats_path = str(splats.write_ply(_few(4, degree=3), tmp_path / "s.ply"))
+    chunk.splats_status = ReconstructionStatus.BUILT
+    target = tmp_path / "out.spz"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    monkeypatch.setattr(
+        QInputDialog, "getItem", lambda parent, t, label, items, *a: (items[2], True)
+    )
+    window._export_splats()
+    from hylomorph.reconstruction import splat_files
+
+    assert splat_files.read_spz(target).sh_degree == 1

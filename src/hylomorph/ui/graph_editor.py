@@ -114,7 +114,7 @@ CATEGORIES: dict[str, tuple[QColor, tuple[str, ...]]] = {
     "Dense": (QColor("#25609a"), ("Build Dense Cloud", "Analyse Precision")),
     "Mesh": (QColor("#a2541b"), ("Build Model", "Clean Model", "Refine Mesh")),
     "Texture": (QColor("#963d54"), ("Build Texture",)),
-    "Splats": (QColor("#7e3a8c"), ("Build Gaussian Splats",)),
+    "Splats": (QColor("#7e3a8c"), ("Build Gaussian Splats", "Clean Gaussian Splats")),
     "Maps": (QColor("#2c7550"), ("Build DEM", "Build Orthomosaic")),
     "Export": (QColor("#474c55"), ("Export DEM", "Export Orthomosaic", "Export Cameras")),
 }
@@ -129,6 +129,7 @@ DISPLAY = {
     "Refine Mesh": "solid",
     "Build Texture": "textured",
     "Build Gaussian Splats": "splats",
+    "Clean Gaussian Splats": "splats",
 }
 STATE_WORDS = {
     G.DONE: "Done with these settings: nothing to compute.",
