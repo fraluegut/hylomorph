@@ -461,5 +461,13 @@
 "Kind:": "Tipo:",
 "Ellipsoids (3DGS): the best pictures": "Elipsoides (3DGS): las mejores imágenes",
 "Flat discs (2DGS): pictures and a surface": "Discos planos (2DGS): imágenes y una superficie",
-"Flat discs lie on the surfaces, so their depth can be fused into a mesh (Use Splat Surface as Model): smooth walls and floors where the dense cloud has holes or noise. The pictures are a little less sharp.": "Los discos planos se apoyan en las superficies, así que su profundidad se puede fusionar en una malla (Usar superficie de splats como modelo): paredes y suelos lisos donde la nube densa tiene huecos o ruido. Las imágenes salen algo menos nítidas."
+"Flat discs lie on the surfaces, so their depth can be fused into a mesh (Use Splat Surface as Model): smooth walls and floors where the dense cloud has holes or noise. The pictures are a little less sharp.": "Los discos planos se apoyan en las superficies, así que su profundidad se puede fusionar en una malla (Usar superficie de splats como modelo): paredes y suelos lisos donde la nube densa tiene huecos o ruido. Las imágenes salen algo menos nítidas.",
+"Unsaved changes": "Cambios sin guardar",
+"Save the changes to {name} before you {doing}?": "¿Guardar los cambios de {name} antes de {doing}?",
+"close": "cerrar",
+"start a new project": "empezar un proyecto nuevo",
+"open another project": "abrir otro proyecto",
+"Recover unsaved changes": "Recuperar cambios sin guardar",
+"Hylomorph closed without saving changes made to {name} (last kept at {when}). Recover them?": "Hylomorph se cerró sin guardar cambios de {name} (los últimos se guardaron a las {when}). ¿Recuperarlos?",
+"Unsaved changes recovered: save to keep them": "Cambios sin guardar recuperados: guarda para conservarlos"
 }

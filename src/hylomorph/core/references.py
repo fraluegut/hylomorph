@@ -48,7 +48,7 @@ def save(project, label: str, keep: int = KEEP) -> Reference | None:
     now = time.time()
     slug = re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_").lower()[:40] or "save"
     path = root / f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}_{slug}.json"
-    payload = {"label": label, "saved": now, "state": project.snapshot()}
+    payload = {"label": label, "saved": now, "state": project.portable(project.snapshot())}
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload), encoding="utf-8")
     tmp.replace(path)
@@ -72,8 +72,11 @@ def listed(project) -> list[Reference]:
     return sorted(out, key=lambda r: -r.saved)
 
 
-def state(reference: Reference) -> dict:
-    return json.loads(reference.path.read_text(encoding="utf-8"))["state"]
+def state(reference: Reference, project=None) -> dict:
+    """The reference's state; with `project`, its paths pointed into the
+    project's data folder (wherever the project is now)."""
+    saved = json.loads(reference.path.read_text(encoding="utf-8"))["state"]
+    return project.local(saved) if project is not None else saved
 
 
 def all_states(project) -> list[dict]:
@@ -81,7 +84,7 @@ def all_states(project) -> list[dict]:
     out = []
     for ref in listed(project):
         try:
-            out.append(state(ref))
+            out.append(state(ref, project))
         except (OSError, ValueError, KeyError):
             continue
     return out

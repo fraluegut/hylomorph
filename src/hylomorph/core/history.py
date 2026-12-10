@@ -123,11 +123,14 @@ class History:
 
     # -- persistence -------------------------------------------------------
 
-    def save(self, path: Path) -> None:
+    def save(self, path: Path, convert=None) -> None:
+        """`convert`: applied to each state as it is written (the
+        project's paths made portable)."""
+        convert = convert or (lambda state: state)
         payload = {
             "index": self._index,
             "entries": [
-                {"label": e.label, "timestamp": e.timestamp, "state": e.state}
+                {"label": e.label, "timestamp": e.timestamp, "state": convert(e.state)}
                 for e in self._entries
             ],
         }

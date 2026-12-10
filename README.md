@@ -54,8 +54,9 @@ uv run hylomorph
 
 ## Status
 
-**Beta — version 0.1.0b1.** Working end to end on real photos; anything
-may still change, including the project format. See
+**Beta — version 0.1.0b1.** Working end to end on real photos. The
+project format is versioned and every older project opens in later
+releases ([docs/project-format.md](docs/project-format.md)). See
 [CHANGELOG.md](CHANGELOG.md) for what each version brings.
 
 Releases are tagged `vX.Y.Z` (betas `vX.Y.ZbN`); the version lives in

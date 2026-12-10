@@ -1565,6 +1565,10 @@ class MainWindow(
         self._shown_once = True
         from hylomorph.ui import memory_guard
 
+        self._recovery_timer = QTimer(self)
+        self._recovery_timer.setInterval(self.RECOVERY_EVERY * 1000)
+        self._recovery_timer.timeout.connect(self._save_recovery)
+        self._recovery_timer.start()
         self._ram_watcher = memory_guard.RamWatcher(self, self._save_project)
         self._ram_watcher.eased.connect(
             lambda: self.statusBar().showMessage("Memory has eased: you can go on", 10000)
@@ -1669,7 +1673,7 @@ class MainWindow(
             return
         ref = refs[items.currentRow()]
         try:
-            state = references.state(ref)
+            state = references.state(ref, self.project)
         except (OSError, ValueError, KeyError) as exc:
             QMessageBox.critical(self, "Reference Saves", f"Could not read {ref.path}: {exc}")
             return
@@ -1825,6 +1829,7 @@ class MainWindow(
             self._record_commit(label)
             self.project.commit(label)
             self._update_history_actions()
+            self._save_recovery()
 
     def _record_commit(self, label: str) -> None:
         """Add the edit behind a commit to the chunk's processing record,
@@ -1985,7 +1990,84 @@ class MainWindow(
                 self._set_display_mode(mode)
                 return
 
+    #: Ask before closing or replacing a project with unsaved changes
+    #: (tests turn it off: nobody would answer).
+    ASK_UNSAVED = "project/ask_unsaved"
+    #: Seconds between saves of the state for recovery after a crash.
+    RECOVERY_EVERY = 120
+
+    def _keep_or_drop_changes(self, doing: str) -> bool:
+        """Before closing or replacing the project: if it has unsaved
+        changes, offer to save them. False: the user cancelled."""
+        project = getattr(self, "project", None)
+        if project is None or not project.has_unsaved_changes or self.headless:
+            return True
+        if not QSettings("Hylomorph", "Hylomorph Studio").value(self.ASK_UNSAVED, True, type=bool):
+            return True
+        answer = QMessageBox.question(
+            self,
+            i18n.tr("Unsaved changes"),
+            i18n.tr("Save the changes to {name} before you {doing}?").format(
+                name=project.name, doing=i18n.tr(doing)
+            ),
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            self._save_project()
+            return not project.has_unsaved_changes
+        if answer == QMessageBox.StandardButton.Discard:
+            project.discard_recovery()
+            return True
+        return False
+
+    def _save_recovery(self) -> None:
+        """The state, unsaved changes included, to the project's recovery
+        file: offered back if the program ends without saving."""
+        project = getattr(self, "project", None)
+        if project is not None and project.has_unsaved_changes:
+            project.save_recovery()
+
+    def _offer_recovery(self) -> None:
+        """Changes a crash left in the recovery file, offered back."""
+        project = self.project
+        found = project.recovery() if project is not None else None
+        if found is None or self.headless:
+            return
+        when, state = found
+        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(when))
+        answer = QMessageBox.question(
+            self,
+            i18n.tr("Recover unsaved changes"),
+            i18n.tr(
+                "Hylomorph closed without saving changes made to {name} (last kept at "
+                "{when}). Recover them?"
+            ).format(name=project.name, when=stamp),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            project.restore(state)
+            project.commit("Recovered unsaved changes")
+            self._refresh_all()
+            self._update_history_actions()
+            self.statusBar().showMessage(
+                i18n.tr("Unsaved changes recovered: save to keep them"), 15000
+            )
+        else:
+            project.discard_recovery()
+
+    def closeEvent(self, event) -> None:
+        if not self._keep_or_drop_changes("close"):
+            event.ignore()
+            return
+        super().closeEvent(event)
+
     def _new_project(self) -> None:
+        if not self._keep_or_drop_changes("start a new project"):
+            return
         self.documents.close_all()
         self.project = Project.new()
         self._refresh_all()
@@ -2010,6 +2092,8 @@ class MainWindow(
         self.statusBar().showMessage(f"New project: {self.project.name}")
 
     def _open_project(self) -> None:
+        if not self._keep_or_drop_changes("open another project"):
+            return
         path_str, _ = QFileDialog.getOpenFileName(
             self, "Open Project", "", "Hylomorph Project (*.hyl)"
         )
@@ -2062,6 +2146,7 @@ class MainWindow(
         self.statusBar().showMessage(f"Opened {path}")
         self.project_opened.emit(True)
         self.resources_panel.project_changed()
+        self._offer_recovery()
 
     def _save_project(self) -> None:
         if self.project is None:
