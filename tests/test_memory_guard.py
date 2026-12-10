@@ -312,9 +312,27 @@ def test_large_arrays_reach_the_stage_through_a_mapped_file(monkeypatch) -> None
     import numpy as np
 
     monkeypatch.setattr(isolated, "MAP_BYTES", 1024)
+    before = set(isolated._scratch().glob("stage_*"))
     points = np.arange(30_000, dtype=np.float64).reshape(-1, 3)
     small = np.ones(10)
     total, mapped, extra = isolated.run(stage_sums, (points,), {"extra": small}, lambda m: None)
     assert mapped and total == points.sum() + 1.0 and extra == 10.0
     assert points[0, 0] == 0.0  # the caller's array is untouched
-    assert not any(isolated._scratch().glob("stage_*"))  # files removed
+    assert set(isolated._scratch().glob("stage_*")) == before  # its files removed
+
+
+def test_files_left_by_a_killed_stage_are_removed_later(tmp_path, monkeypatch) -> None:
+    import os
+    import time
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    folder = tmp_path / "hylomorph" / "stages"
+    old, recent = folder / "stage_old", folder / "stage_recent"
+    for f in (old, recent):
+        f.mkdir(parents=True)
+        (f / "a.npy").write_bytes(b"x")
+    past = time.time() - isolated.STALE_SECONDS - 60
+    os.utime(old, (past, past))
+    if sys.platform != "win32":
+        assert isolated._scratch() == folder
+        assert not old.exists() and recent.exists()

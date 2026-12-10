@@ -35,6 +35,7 @@ import signal
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -86,7 +87,24 @@ def _scratch() -> Path:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError:
         return Path(tempfile.gettempdir())
+    _forget_stale(folder)
     return folder
+
+
+#: A stage's files older than this were left by a run that was killed.
+STALE_SECONDS = 24 * 3600
+
+
+def _forget_stale(folder: Path) -> None:
+    """Remove the folders of stages killed before they could clean up
+    (the program closed by force, the machine switched off)."""
+    now = time.time()
+    for old in folder.glob("stage_*"):
+        try:
+            if now - old.stat().st_mtime > STALE_SECONDS:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _dump(value, folder: Path) -> bytes:
