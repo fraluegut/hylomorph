@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QInputDialog,
     QLabel,
     QMessageBox,
     QSpinBox,
@@ -467,6 +468,112 @@ class ModellingMixin(WindowPart):
         self._refresh_all()
         self._set_display_mode("solid")
 
+    def _clean_splats(self) -> None:
+        """Crop, remove floaters and prune the splats in use; the result
+        becomes the splats in use (the previous ones stay in the history)."""
+        chunk = self.project.active_chunk if self.project else None
+        if chunk is None or not chunk.splats_path or not chunk.sparse_model_dir:
+            return
+        from hylomorph.reconstruction import splat_clean
+        from hylomorph.reconstruction import splats as splats_module
+
+        settings = self._preset("Clean Gaussian Splats")
+        if settings is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Clean Gaussian Splats")
+            form = QFormLayout(dialog)
+            intro = QLabel(
+                f"Remove what does not help the {chunk.splats_count:,} Gaussians: nearly "
+                "transparent and very large ones (floaters, sky), those outside the region, and "
+                "those that add least to the photos. The PSNR before and after says what it cost."
+            )
+            intro.setWordWrap(True)
+            form.addRow(intro)
+            defaults = splat_clean.CleanSettings()
+            opacity = QDoubleSpinBox(dialog)
+            opacity.setRange(0.0, 0.5)
+            opacity.setDecimals(3)
+            opacity.setSingleStep(0.01)
+            opacity.setValue(defaults.min_opacity)
+            form.addRow("Least opacity:", opacity)
+            size = QDoubleSpinBox(dialog)
+            size.setRange(0.0, 2.0)
+            size.setDecimals(2)
+            size.setSingleStep(0.05)
+            size.setValue(defaults.max_size)
+            size.setToolTip(
+                "Largest axis as a share of the scene; 0 keeps every size. Removes the sky and "
+                "the far background too, which the photos see"
+            )
+            form.addRow("Largest size:", size)
+            prune = QDoubleSpinBox(dialog)
+            prune.setRange(0.0, 20.0)
+            prune.setDecimals(1)
+            prune.setSingleStep(0.5)
+            prune.setSuffix(" %")
+            prune.setValue(defaults.prune * 100)
+            prune.setToolTip(
+                "Share of the photos' colour the least contributing Gaussians may take with them; "
+                "0 prunes nothing"
+            )
+            form.addRow("Prune up to:", prune)
+            region = QCheckBox("Only inside the region", dialog)
+            has_region = self.viewport.points_in_region(np.zeros((1, 3), np.float32)) is not None
+            region.setChecked(has_region)
+            region.setEnabled(has_region)
+            form.addRow("", region)
+            buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+            )
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            form.addRow(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            settings = splat_clean.CleanSettings(
+                min_opacity=opacity.value(),
+                max_size=size.value(),
+                prune=prune.value() / 100,
+                crop_to_region=region.isChecked(),
+            )
+        mask = None
+        if settings.crop_to_region:
+            mask = self.viewport.points_in_region(
+                splats_module.read_ply(Path(chunk.splats_path)).means
+            )
+        output_dir = (
+            self.project.processing_dir / "splats" / chunk.id / self._version_name("splats_clean")
+        )
+        self._run_stage(
+            f"Cleaning the Gaussian splats of {chunk.name}",
+            splat_clean.clean,
+            (
+                Path(chunk.splats_path),
+                output_dir,
+                Path(chunk.sparse_model_dir),
+                Path(chunk.alignment_image_dir),
+            ),
+            self._on_splats_cleaned,
+            step=("Clean Gaussian Splats", settings, None),
+            kwargs={"settings": settings, "region_mask": mask},
+        )
+
+    def _on_splats_cleaned(self, result) -> None:
+        if self.project is None or self.project.active_chunk is None:
+            return
+        chunk = self.project.active_chunk
+        chunk.splats_path = str(result.ply_path)
+        chunk.splats_count = result.after
+        self._commit(f"Clean Gaussian Splats ({result.before:,} -> {result.after:,})")
+        self._refresh_all()
+        self._set_display_mode("splats")
+        why = ", ".join(f"{count:,} {reason}" for reason, count in result.removed.items() if count)
+        self.console_panel.append_stage(
+            f"Splats cleaned: {result.before:,} -> {result.after:,} Gaussians ({why}); "
+            f"{result.bytes_before / 1e6:.0f} -> {result.bytes_after / 1e6:.0f} MB; "
+            f"PSNR on the photos {result.psnr_before:.2f} -> {result.psnr_after:.2f} dB"
+        )
+
     def _export_splats(self) -> None:
         chunk = self.project.active_chunk if self.project else None
         if chunk is None or not chunk.splats_path:
@@ -477,12 +584,33 @@ class ModellingMixin(WindowPart):
             self,
             "Export Gaussian Splats",
             f"{chunk.name}_splats.ply",
-            "Gaussian splats (*.ply);;Web viewers (*.splat)",
+            "Gaussian splats (*.ply);;Compressed splats (*.spz);;Web viewers (*.splat)",
         )
         if not path:
             return
+        degree = None
+        if Path(path).suffix.lower() in (".ply", ".spz", ""):
+            choices = [
+                "3: full view-dependent colour",
+                "2: lighter",
+                "1: lighter still",
+                "0: one colour from every side (lightest)",
+            ]
+            choice, ok = QInputDialog.getItem(
+                self,
+                "Export Gaussian Splats",
+                "Colour detail (spherical harmonics):",
+                choices,
+                0,
+                False,
+            )
+            if not ok:
+                return
+            degree = int(choice[0])
         try:
-            written = splats_module.export(Path(chunk.splats_path), Path(path))
+            written = splats_module.export(
+                Path(chunk.splats_path), Path(path), None if degree == 3 else degree
+            )
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.warning(self, "Export Gaussian Splats", str(exc))
             return

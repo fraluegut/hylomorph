@@ -637,7 +637,14 @@ class MainWindow(
         self.act_export_splats = make(
             "Export Gaussian Splats…",
             self._export_splats,
-            tip="The splats as .ply (SuperSplat, Postshot, Blender…) or .splat (web viewers)",
+            tip="The splats as .ply (SuperSplat, Postshot, Blender…), .spz (compressed, about ten "
+            "times smaller) or .splat (web viewers)",
+        )
+        self.act_clean_splats = make(
+            "Clean Gaussian Splats…",
+            self._clean_splats,
+            tip="Remove floaters, what lies outside the region and what adds least to the photos: "
+            "a lighter, cleaner result",
         )
         self.act_clean_model = make(
             "Clean Model…",
@@ -1337,6 +1344,7 @@ class MainWindow(
                 self.act_clean_model,
                 self.act_build_texture,
                 self.act_build_splats,
+                self.act_clean_splats,
                 self.act_splat_surface,
             ]
         )
@@ -2458,6 +2466,13 @@ class MainWindow(
             and bool(chunk.splats_path)
         )
         self.act_splat_surface.setEnabled(chunk is not None and bool(chunk.splat_surface_path))
+        self.act_clean_splats.setEnabled(
+            splats_ok
+            and chunk is not None
+            and chunk.splats_status == ReconstructionStatus.BUILT
+            and bool(chunk.splats_path)
+            and bool(chunk.sparse_model_dir)
+        )
         self.act_refine.setEnabled(
             meshing.is_available()
             and chunk is not None
